@@ -385,7 +385,12 @@ type nativeCommandEvidence struct {
 }
 
 func nativeCompletedCommandEvidence(script string, rows []nativeDriverResult) (nativeCommandEvidence, error) {
-	if err := nativeCompletedReplay(script, rows, ""); err != nil {
+	return nativeReplayCommandEvidence(script, rows, "")
+}
+
+// terminal is an independently expected driver stop, never inferred from rows.
+func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, terminal string) (nativeCommandEvidence, error) {
+	if err := nativeCompletedReplay(script, rows, terminal); err != nil {
 		return nativeCommandEvidence{}, err
 	}
 	var full []json.RawMessage
@@ -416,14 +421,18 @@ func nativeCompletedCommandEvidence(script string, rows []nativeDriverResult) (n
 		if raw == nil {
 			return nativeCommandEvidence{}, fmt.Errorf("missing raw evidence")
 		}
-		if row.Operation <= 0 || row.Operation > len(commands) || row.Event != commands[row.Operation-1] {
+		if row.Operation <= 0 || row.Operation > len(commands) || (row.Event != commands[row.Operation-1] && row.Event != terminal) {
 			continue
+		}
+		if row.Event == "boundary.tombstoned-handle" {
+			continue // Identity-only refusal; no native snapshot is emitted.
 		}
 		if raw["rc"] == nil {
 			return nativeCommandEvidence{}, fmt.Errorf("missing command status")
 		}
 		result.snapshots[row.Operation] = raw
-		// Project every completed command, independently of snapshot discovery.
+		// Project completed commands and the expected terminal snapshot.
+		// Snapshot state uses the shared normalized identity projection.
 		diagnostics, ok := raw["diagnostics"].([]any)
 		if !ok {
 			return nativeCommandEvidence{}, fmt.Errorf("missing diagnostics at %d", row.Operation)

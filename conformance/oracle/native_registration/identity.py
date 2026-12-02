@@ -675,7 +675,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         # Assign injective cross-process keys in physical component order, once
         # per generation. Handles select traversal anchors; aliases do not label
         # allocations, and a reused handle gets a new allocation incarnation.
-        if command or operation == 0:
+        # A driver stop is shared evidence even though its request did not
+        # complete. Intermediate observer snapshots remain validation-only.
+        terminal_snapshot = row_index == len(rows) - 1 and event in BOUNDARIES
+        if command or operation == 0 or terminal_snapshot:
             visited = set()
             def walk(g):
                 pending = [g]
@@ -701,9 +704,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     seen.add(g); g = nodes[g]['prev']
                 walk(g)
             for h, b in sorted(bs.items()):
-                if b['generation'] and nodes[b['generation']]['alive']: component(b['generation'])
+                if not unsafe and b['generation'] and nodes[b['generation']]['alive']: component(b['generation'])
             for g, n in nodes.items():
-                if n['alive']: component(g)
+                if n['alive'] and not unsafe: component(g)
             assert len(set(keys.values())) == len(keys), 'ambiguous normalization'
             def ref(g):
                 assert not g or g in keys, 'incomplete normalization'
@@ -712,7 +715,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             for field in ('node_generation', 'source_generation', 'output_generation', 'working_rb_root'):
                 ref(row.get(field, 0))
             for n in nodes.values():
-                if not n['alive']: continue
+                if not n['alive'] or n.get('current') == 'unsafe-native-links': continue
                 for field in ('parent', 'prev', 'next', 'first', 'tail', 'rb_root', 'rb_stored_root'):
                     ref(n.get(field, 0))
                 for member in n.get('rb', []):
@@ -729,7 +732,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                             table['free_chain'], table['free_terminal'])
                 live = {}
                 for g, n in nodes.items():
-                    if n['alive']:
+                    if n['alive'] and n.get('current') == 'unsafe-native-links':
+                        live[ref(g)] = ('unsafe-native-links',)
+                    elif n['alive']:
                         live[ref(g)] = (schema_keys.get(n.get('schema_identity')), n.get('module'), n.get('schema'), n.get('value'), n.get('flags'),
                                         tuple(ref(n.get(f, 0)) for f in ('parent', 'prev', 'next', 'first', 'tail')),
                                         n.get('context_generation', n.get('context')), n.get('nodetype'), n.get('key'),
@@ -743,6 +748,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     {f: ref(row[f]) for f in ('node_generation', 'source_generation', 'output_generation')},
                     row['output_handle'], ref(row.get('working_rb_root', 0)), storage(row.get('table')),
                     sorted({schema_keys[n['schema_identity']] for n in nodes.values() if n['alive'] and 'schema_identity' in n}, key=repr))
+                if unsafe:
+                    # Unsafe links are unavailable, never recovered by walking
+                    # native pointers. Compare the retained live table evidence.
+                    normalized[operation, 'retained.storage'] = [
+                        (ref(table_owners[t][1]) if isinstance(table_owners.get(t), tuple) else 'generic',
+                         entry['alive'], storage(entry.get('storage'))) for t, entry in registry.items()]
         if command or operation == 0: completed_row, completed_nodes, completed_bindings = row, nodes, bs
         previous, previous_tables, bindings, last_nodes = nodes, registry, bs, nodes
     if completed_operation < len(req):

@@ -24,7 +24,8 @@ os.environ["YANG_NATIVE_REGISTRATION_DRIVER"] = str(aux / ".build/driver")
 os.environ["YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER"] = str(aux / ".build/driver-unmodified")
 
 
-REJECTIONS = {'missing-read-completion': 'incomplete native replay',
+REJECTIONS = {'dropped-terminal-snapshot': 'accepted changed terminal snapshot',
+ 'missing-read-completion': 'incomplete native replay',
  'empty-equality-registry': 'accepted incomplete equality identities',
  'ignored-current-hash': 'accepted changed current operand hash',
  'current-context-diagnostics': 'native G2 evidence differs',
@@ -156,7 +157,7 @@ replacements = {}
 for relative, old, new in (
     (completion, 'if err := nativeCompletedReplay(script, results, terminal); err != nil {',
      'if err := error(nil); err != nil {'),
-    (evidence, 'if err := nativeCompletedReplay(script, rows, ""); err != nil {',
+    (evidence, 'if err := nativeCompletedReplay(script, rows, terminal); err != nil {',
      'if err := error(nil); err != nil {'),
 ):
     original = root / relative
@@ -213,6 +214,7 @@ selection_end = identity.index("        if 'nodes' not in row:", selection_begin
 selection_unchecked = identity[:selection_begin] + identity[selection_end:]
 selection_unchecked = selection_unchecked.replace(shape_line, "        if not event.startswith('read.selection.'):\n    " + shape_line)
 mutants = (
+    ('dropped-terminal-snapshot', identity.replace('if command or operation == 0 or terminal_snapshot:', 'if command or operation == 0:'), '^TestNativeTerminalSnapshotEvidence/.*/.*/value$'),
     ('unchecked-selection-identities', selection_unchecked, '^TestNativeG2SelectionContract/(identity|occurrence)/delete$'),
     ('payload-dispatched-equality', identity.replace(shape_line, "        if event != 'read.equal':\n    " + shape_line), '^TestNativeG2EqualityResultContract/add-nodes$'),
     ('dropped-opaque-state', identity.replace("n.get('opaque_name'), n.get('opaque_module'), n.get('opaque_prefix'), n.get('opaque_value')", 'None, None, None, None'), '^TestNativeG2OpaqueOperandContract$'),

@@ -2085,3 +2085,39 @@ The live Go regressions for these contracts are `TestNativeValidationMessageOrig
 `TestNativeEvidenceEntryContracts` and `TestNativeLifetimeIdentityContracts`.
 They exercise native request cases and corrupted-evidence controls; no corpus
 goldens are created or edited.
+
+## Terminal evidence comparison contract
+
+The inventory below covers every early exit in `driver.c`. A successful
+comparison requires the independently expected completed prefix and final record;
+matching truncations or failure exits cannot satisfy it. Python `compare_control`
+and Go `nativeReplayCommandEvidence` compare normalized final snapshot status,
+complete diagnostics/logs (with the existing native-code-specific normalization),
+handle bindings and live state, including schema ancestry, values, links, metadata,
+RB state and generic/owned table storage. Cross-build generations remain local.
+Only intermediate events emitted solely by instrumentation are omitted from
+cross-build state equality. A last snapshot is never omitted for being a boundary.
+
+| Exit / record | Availability and comparison |
+|---|---|
+| `boundary.merge2-driver-safe-prefix` | Both builds, in quiet/events/`--merge2-ub-stop` modes: full terminal snapshot before attachment. All four merge2 scripts exercise it. |
+| `boundary.watchdog.find-next-cycle` | Both builds: full terminal snapshot at the bounded find-next limit; no invented native match/miss. |
+| `boundary.primitive-free-slot-cap` | Both builds: full terminal snapshot before an insertion needing a free slot. |
+| `boundary.tombstoned-semantic-probe` | Both builds: full terminal snapshot before a read/mutation could dereference a retained tombstone. |
+| `boundary.retained-dangling-links` | Both builds: status, diagnostics/logs, bindings, live availability and retained table storage. Non-bootstrap live links/values are explicitly unavailable; comparison never reconstructs them from freed pointers. Bootstrap live state is still compared. |
+| `boundary.new-null` | Both builds on native allocation failure: full terminal snapshot, process exit 5. The success-control comparator rejects exit 5; no deterministic allocation failure is claimed as a live native result. Projection still covers this snapshot. |
+| `boundary.tombstoned-handle` | Both builds: identity-only refusal, without a new snapshot. Validate request, first refused handle, retired generation and availability against the preceding completed snapshot. Added status/diagnostics/nodes are malformed and rejected. |
+| `boundary.remote-last-corrupting-primitive` | Instrumented callback only: `--remote-stop` terminates; `--remote-watchdog` continues to a completed rewind. The untouched build emits no such callback record. A terminal remote-stop cannot satisfy a cross-build control; the intermediate callback is excluded only when both replays complete. |
+| `boundary.merge2-before-uninitialized-continuation`, `boundary.merge2-exhausted-forward-iterator`, `boundary.merge2-successor-schema-precondition` | Instrumented callbacks only, historically selected by `--merge2-ub-stop`. The shared driver safe-prefix guard stops these inputs before native attachment, so these are not shared terminal controls. Unexpected occurrences fail expected-stop comparison. |
+| `boundary.watchdog` / alarm (124) | Both builds: async-signal-safe failure marker only, without a snapshot/request/operation. Always rejected as incomplete evidence, including when both peers match. No unsafe snapshot collection in the signal handler. |
+| Table traversal exits 94/95, discovery/RB/parent traversal exit 97 | Both builds: nonzero failure without a terminal snapshot; never accepted as a successful replay or a native verdict. |
+| Setup 2/3, request admission 4, input I/O 6, observer allocation/identity/occurrence/size/retirement/context/schema limits 90–93/96/98, signal setup 99, reuse setup/cleanup 100 | Failure exits, generally without a terminal snapshot; compare process status and reject incomplete schedules. Constructor-rejection controls at exit 4 compare their explicit bootstrap snapshot and nonempty log. |
+| Normal EOF | Must complete the entire requested schedule, including all required read/public results. Pending reuse state fails with 100. |
+
+`terminal_evidence_test.py` and `TestNativeTerminalSnapshotEvidence` replay both
+native builds, retain accepted controls, and change only the terminal rc,
+one diagnostic or one available live value, on each peer independently. The
+retained-links value probe changes an available bootstrap value. The same
+projection covers allocation-failure snapshots without broadening the accepted
+exit-status contract. No native function, mutation, journal or production work
+budget changes in this comparison fix.

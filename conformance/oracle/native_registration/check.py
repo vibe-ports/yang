@@ -128,9 +128,9 @@ def compared_results(name, rows, evidence=None):
         # evidence is the complete prefix, independently checked on both peers.
         assert len(rows) == 1 and rows[0]['operation'] == 0
         return validate('', rows)
-    if STOPS.get(name, (None, None))[1] == 'boundary.merge2-driver-safe-prefix':
-        # The independently expected stop precedes every public read/result.
-        # Require the entire nonempty constructor prefix and terminal snapshot.
+    if rows and rows[-1]['event'].startswith('boundary.'):
+        # Driver stops may precede every public read/result. Compare their
+        # entire nonempty prefix and normalized terminal snapshot.
         completed = completed_replay(name, rows)
         assert completed, (name, 'empty compared prefix')
         return normalized_reads(name, rows) if evidence is None else evidence
