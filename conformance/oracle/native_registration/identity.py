@@ -55,6 +55,11 @@ STABLE_STORAGE_COMMANDS = frozenset(('dump', 'child', 'schema', 'instance', 'opa
     'null-reads', 'rewind', 'print', 'check-handle', 'find-next-loop', 'context', 'context-keyless',
     'read-schema', 'read-instance', 'read-value', 'read-opaque', 'equal'))
 
+# These stops precede native mutation, or finish a read-only bounded traversal.
+STABLE_STORAGE_BOUNDARIES = frozenset(('boundary.merge2-driver-safe-prefix',
+    'boundary.tombstoned-semantic-probe', 'boundary.primitive-free-slot-cap',
+    'boundary.watchdog.find-next-cycle'))
+
 # Closed command/result dispatch, shared by the checker and Go's comparison.
 COMMAND_RESULTS = {'schema': 'read.schema', 'instance': 'read.instance',
     'opaq-find': 'read.opaque', 'null-reads': 'read.null',
@@ -227,6 +232,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
     reuse_snapshot, reuse_nodes, reuse_tables = None, {}, {}
     for row_index, row in enumerate(rows):
         event, operation = row['event'], row.get('operation', 0)
+        boundary_snapshot = event in BOUNDARIES and 'nodes' in row
         unsafe = event == 'boundary.retained-dangling-links'
         if unsafe:
             assert row is rows[-1] and req[operation - 1][0] in ('free', 'free-root'), 'invalid unsafe boundary'
@@ -571,6 +577,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         registry = {t['identity']: t for t in row['tables']}
         assert len(registry) == len(row['tables']) == row['table_count'], 'missing table registry'
         assert set(registry) == set(range(1, row['table_count'] + 1)), 'invalid/collapsed table identity'
+        if boundary_snapshot and event in STABLE_STORAGE_BOUNDARIES | {'boundary.retained-dangling-links', 'boundary.new-null'}:
+            # Destruction/allocation failure may retire storage, but cannot
+            # allocate a replacement table. Unsafe links expose registry only.
+            assert row['table_count'] <= completed_row['table_count'], 'terminal allocated replacement table identity'
         if unsafe:
             for t, entry in registry.items():
                 if entry['alive']:
@@ -585,7 +595,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 assert not registry[t]['alive'] and not command, 'retired table referenced as live storage'
                 continue
             assert registry[t]['alive'], 'live storage with retired identity'
-            if owner == 'event' and command: owner = 'generic'
+            if owner == 'event' and (command or boundary_snapshot) and table is row.get('table'): owner = 'generic'
             if isinstance(owner, tuple) or owner == 'generic':
                 assert table_owners.setdefault(t, owner) == owner, 'table identity aliases owners'
             assert table['continuity'] in ('observed', 'observed-generic', 'unknown'), 'missing continuity assurance'
@@ -653,18 +663,22 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
             else:
                 assert row['output_handle'] == row['output_generation'] == 0, 'unrequested output binding'
-        if command:
+        if command or boundary_snapshot:
             # Parent children_ht survives insertions, removals and resizing;
             # only destroying its owner ends that table lifetime. Generic new
             # explicitly destroys/replaces the standalone table.
             for g, old in completed_nodes.items():
                 old_table = old.get('table', {})
                 if old['alive'] and nodes[g]['alive'] and old_table.get('present'):
+                    if unsafe and nodes[g].get('current') == 'unsafe-native-links':
+                        # The retained registry is authoritative here. A free
+                        # may retire a foreign table while its owner survives.
+                        continue
                     assert nodes[g].get('table', {}).get('identity') == old_table['identity'], 'mutation replaced owned table identity'
             old_table = completed_row.get('table', {})
-            if old_table.get('present') and event != 'new':
+            if old_table.get('present') and event not in ('new', 'boundary.new-null'):
                 assert row.get('table', {}).get('identity') == old_table['identity'], 'mutation replaced generic table identity'
-        if command and event in STABLE_STORAGE_COMMANDS:
+        if (command or boundary_snapshot) and (event in STABLE_STORAGE_BOUNDARIES or req[operation - 1][0] in STABLE_STORAGE_COMMANDS):
             # Bind result observations to the completed snapshot as well as the
             # preceding one. Fresh local IDs with identical layout are still a
             # storage replacement; they must not disappear in normalization.

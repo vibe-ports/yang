@@ -2,6 +2,7 @@
 """Live terminal snapshot comparison controls for both native builds."""
 import copy
 import json
+import importlib.util
 import os
 import pathlib
 import sys
@@ -26,7 +27,7 @@ CASES = {
 }
 
 
-def terminal_work(validator, script, rows):
+def terminal_work(validator, script, rows, terminal_only=True):
     """Count executed Python lines in the terminal normalization, not wall time."""
     count = 0
     def trace(frame, event, arg):
@@ -35,7 +36,7 @@ def terminal_work(validator, script, rows):
             parent = frame
             while parent and parent.f_code is not validator.__code__:
                 parent = parent.f_back
-            if parent and parent.f_locals.get('operation') == rows[-1]['operation']:
+            if parent and (not terminal_only or parent.f_locals.get('operation') == rows[-1]['operation']):
                 count += 1
         return trace
     sys.settrace(trace)
@@ -52,6 +53,41 @@ def work_replay(size, plain=False):
         f'term {i+101} 100 ll QQ==\n' for i in reversed(range(size)))
     script += 'new 8 0\n' + 'insert 1 7 0\n' * 8 + 'insert 1 7 0\n'
     return script, replay(script, read=False, plain=plain)
+
+
+def replace_table(rows, identity_number):
+    """Retire one table and give its identical storage fresh local identities."""
+    mutant = copy.deepcopy(rows)
+    row = mutant[-1]
+    new = row['table_count'] + 1
+    occurrences = {}
+    def walk(value):
+        if isinstance(value, dict):
+            if value.get('present') and value.get('identity') == identity_number:
+                value['identity'] = new
+                for item in value['chains']:
+                    old = item['occurrence']
+                    item['occurrence'] = occurrences.setdefault(old, 100000 + len(occurrences))
+            else:
+                for item in value.values(): walk(item)
+        elif isinstance(value, list):
+            for item in value: walk(item)
+    entry = next(t for t in row['tables'] if t['identity'] == identity_number)
+    replacement = copy.deepcopy(entry)
+    entry['alive'] = False
+    entry.pop('storage', None)
+    row['tables'].append(replacement)
+    walk(row)
+    replacement['identity'] = new
+    row['table_count'] = new
+    return mutant
+
+
+def archive_case(name, script, rows, mutant):
+    directory = check.root / '.build/round10/terminal-cases'
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / (name.replace('/', '-') + '.json')).write_text(
+        json.dumps(dict(script=script, rows=rows, mutant=mutant)))
 
 
 class TerminalEvidence(unittest.TestCase):
@@ -100,6 +136,98 @@ class TerminalEvidence(unittest.TestCase):
                     self.assertLess(count, 3 * previous)
                 previous = count
                 print(json.dumps(dict(terminal_work_lines=count, size=size, unmodified=plain)))
+
+    def test_terminal_table_continuity(self):
+        # Every shared snapshot kind gets live controls on both peers. Keep a
+        # non-bootstrap generic table even in schedules about owned children.
+        for name, (_, event) in CASES.items():
+            script = (check.root / 'cases' / (name + '.calls')).read_text()
+            if 'new 8 ' not in script:
+                script = 'new 8 0\ninsert 4000 7 0\n' + script
+            for plain in (False, True):
+                rows = replay(script, read=False, plain=plain)
+                self.assertEqual(rows[-1]['event'], event)
+                identity.validate(script, rows)
+                mutant = replace_table(rows, rows[-1]['table']['identity'])
+                for project in (False, True):
+                    with self.subTest(case=name, plain=plain, project=project), self.assertRaisesRegex(AssertionError, 'table identity|generic storage'):
+                        identity.validate(script, mutant, project=project)
+                # Preserve actual controls/mutants for independent pre-fix proof.
+                archive_case(name + str(plain), script, rows, mutant)
+
+    def test_other_boundary_table_continuity(self):
+        # Callback-only boundaries are unreachable after the shared admission
+        # guard. Relabel its native snapshot, without claiming native execution.
+        name = 'merge2-defined'
+        script = 'new 8 0\ninsert 4000 7 0\n' + (check.root / 'cases' / (name + '.calls')).read_text()
+        for plain in (False, True):
+            source = replay(script, read=False, plain=plain)
+            for event in ('boundary.merge2-before-uninitialized-continuation',
+                          'boundary.merge2-exhausted-forward-iterator',
+                          'boundary.merge2-successor-schema-precondition'):
+                rows = copy.deepcopy(source)
+                rows[-1]['event'] = event
+                identity.validate(script, rows)
+                mutant = replace_table(rows, rows[-1]['table']['identity'])
+                archive_case(event + str(plain), script, rows, mutant)
+                with self.subTest(event=event, plain=plain), self.assertRaisesRegex(AssertionError, 'table identity'):
+                    identity.validate(script, mutant)
+        # OOM is synthetic: native new() destroys the old generic table. Owned
+        # children storage must still survive; this is not an accepted exit 0.
+        from identity import request_evidence
+        setup = 'root 10 c\n' + ''.join(f'term {i} 10 ll QQ==\n' for i in range(11, 17))
+        for plain in (False, True):
+            rows = replay(setup, read=False, plain=plain)
+            row = copy.deepcopy(rows[-1])
+            row.update(event='boundary.new-null', operation=row['operation'] + 1, request=request_evidence(['new', '8', '0']), output_handle=0, output_generation=0)
+            rows.append(row)
+            script = setup + 'new 8 0\n'
+            identity.validate(script, rows)
+            owned = next(n['table']['identity'] for n in row['nodes'] if n['id'] == 10)
+            mutant = replace_table(rows, owned)
+            archive_case('boundary.new-null' + str(plain), script, rows, mutant)
+            with self.assertRaisesRegex(AssertionError, 'table identity'):
+                identity.validate(script, mutant)
+        # Terminal remote callbacks have actual instrumented evidence only.
+        check.binary = pathlib.Path(os.environ['YANG_NATIVE_REGISTRATION_DRIVER'])
+        rc, rows = check.run('remote-last', '--remote-stop')
+        self.assertEqual(rc, 0)
+        script = (check.root / 'cases/remote-last.calls').read_text()
+        identity.validate(script, rows)
+        owned = next(n['table']['identity'] for n in rows[-1]['nodes'] if n['alive'] and n['creation_operation'] and n.get('table', {}).get('present'))
+        mutant = replace_table(rows, owned)
+        archive_case('boundary.remote-last-corrupting-primitive', script, rows, mutant)
+        with self.assertRaisesRegex(AssertionError, 'table identity'):
+            identity.validate(script, mutant)
+
+    def test_validation_work_main_head(self):
+        from transport import run
+        source = run(['git', 'show', 'a10a82a:conformance/oracle/native_registration/identity.py'], cwd=check.root, text=True)
+        self.assertEqual(source.returncode, 0, source.stderr)
+        path = check.root / '.build/round10/main_identity.py'
+        path.write_text(source.stdout)
+        spec = importlib.util.spec_from_file_location('main_identity', path)
+        baseline = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(baseline)
+        measured = []
+        for plain in (False, True):
+            previous = 0
+            for size in (16, 32, 64):
+                script, rows = work_replay(size, plain)
+                # main used text strings; decode only the changed wire encoding.
+                main_rows = copy.deepcopy(rows)
+                for row in main_rows:
+                    for record in row.get('nodes', []) + row.get('schemas', []):
+                        for field in ('schema', 'module', 'name', 'value'):
+                            if isinstance(record.get(field), str):
+                                record[field] = bytes.fromhex(record[field]).decode('utf-8')
+                main = terminal_work(baseline.validate, script, main_rows, terminal_only=False)
+                head = terminal_work(identity.validate, script, rows, terminal_only=False)
+                self.assertLessEqual(head, main * 2)
+                if previous: self.assertLess(head, 4 * previous)
+                previous = head
+                measured.append(dict(unmodified=plain, size=size, main=main, head=head))
+        print(json.dumps(dict(validation_work_main_head=measured)), flush=True)
 
     def test_terminal_snapshots(self):
         check.binary = pathlib.Path(os.environ['YANG_NATIVE_REGISTRATION_DRIVER'])

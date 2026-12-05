@@ -2121,3 +2121,42 @@ retained-links value probe changes an available bootstrap value. The same
 projection covers allocation-failure snapshots without broadening the accepted
 exit-status contract. No native function, mutation, journal or production work
 budget changes in this comparison fix.
+
+Round 10 extends table lifetime and storage checks to boundary snapshots in both
+consumers. It adds no native mutation or production code. The comparison driver
+resolver already supports an explicit path in another directory. CLI and Go
+fallback probes now copy both configured executables into temporary sibling
+paths before clearing the explicit comparison setting.
+
+The completed-command check inventory is:
+
+| Check | Terminal boundary decision |
+|---|---|
+| Request/result ordering, matching result status, advancing completed operation | Keep completion-only: a refused request has no completed result. Boundary admission independently checks the request and expected stop. |
+| Required snapshot nodes | Keep the existing closed protocol dispatch: every snapshot boundary requires nodes. Tombstoned-handle and asynchronous watchdog records cannot contain a table snapshot. |
+| Input liveness, historical reuse input, returned output binding, returned allocation incarnation, rewind result | Keep completion-only: a terminal refusal may be caused by a dead input and returns no output. Common binding retention, revision and permitted-output checks still apply to snapshots. |
+| Live link and RB reference liveness | Keep completion-only: stopped native mutations can expose retained foreign links or partially changed native state. All available references still require registered generations; unsafe links remain explicitly unavailable. |
+| Retired table referenced as live storage | Keep the existing distinction: intermediate and boundary evidence can expose retired storage. A completed command cannot claim it as current storage. Registry retirement remains irreversible. |
+| Generic table ownership | Bind the top-level generic table at boundaries too. Retained registry storage is not itself a generic owner. |
+| Owned and generic table lifetime | Enforce at every snapshot boundary. A surviving accessible owner keeps its table identity. `new-null` may destroy the old generic table. Unsafe destruction retains registry evidence without dereferencing unavailable owners. |
+| Stable read storage | Enforce at read boundaries too, and at shared stops before mutation. Keep layout, occurrence IDs and table IDs equal to the completed snapshot. |
+| Registry allocation continuity | Refuse new table identities at shared stops before mutation, bounded read stops, destruction and constructor failure. Compare the dense registry count with the completed checkpoint, so intermediate events cannot launder a replacement. Destruction may retire existing entries. Callback boundaries inside native mutations retain lifetime checks while allowing legitimate allocation and storage changes. |
+| Completed checkpoint update | Keep completion-only: a boundary does not complete its request. Its available snapshot remains in the comparison projection. |
+
+`TestNativeTerminalTableContinuity` and the Python terminal controls retire a
+table, preserve its storage, and substitute fresh table and occurrence IDs on
+one peer. Live controls cover every shared snapshot stop, in both native roles.
+Synthetic controls cover constructor failure and the three historical merge2
+callback boundaries, which the shared guard now makes unreachable. The remote
+callback uses actual instrumented evidence; it does not claim an untouched
+callback counterpart. Identity-only tombstoned-handle and asynchronous watchdog
+records retain their existing closed-layout rejection tests.
+
+`TestNativeComparisonDriverSeparateDirectories` copies the configured binaries
+into different directories and runs the CLI and Go fallback regressions. Both
+probes must complete with real native roles. No original sibling is available.
+The terminal work test compares counted validator lines with `origin/main`
+`a10a82a`, decoding only the previous text wire representation for the baseline.
+It uses duplicate-heavy native input in reverse insertion order at 16, 32 and 64
+nodes. The existing ordinary-work baseline still checks production visits,
+charges and allocations. No production hot path or journal mutation changes.

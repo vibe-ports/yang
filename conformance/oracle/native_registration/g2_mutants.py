@@ -24,7 +24,8 @@ os.environ["YANG_NATIVE_REGISTRATION_DRIVER"] = str(aux / ".build/driver")
 os.environ["YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER"] = str(aux / ".build/driver-unmodified")
 
 
-REJECTIONS = {'dropped-terminal-snapshot': 'accepted changed terminal snapshot',
+REJECTIONS = {'dropped-terminal-table-continuity': 'accepted terminal table replacement',
+ 'dropped-terminal-snapshot': 'accepted changed terminal snapshot',
  'missing-read-completion': 'incomplete native replay',
  'empty-equality-registry': 'accepted incomplete equality identities',
  'ignored-current-hash': 'accepted changed current operand hash',
@@ -214,6 +215,9 @@ selection_end = identity.index("        if 'nodes' not in row:", selection_begin
 selection_unchecked = identity[:selection_begin] + identity[selection_end:]
 selection_unchecked = selection_unchecked.replace(shape_line, "        if not event.startswith('read.selection.'):\n    " + shape_line)
 mutants = (
+    ('dropped-terminal-table-continuity', identity.replace('if command or boundary_snapshot:', 'if command:')
+        .replace("if boundary_snapshot and event in STABLE_STORAGE_BOUNDARIES | {'boundary.retained-dangling-links', 'boundary.new-null'}:", 'if False:')
+        .replace("if (command or boundary_snapshot) and (event in STABLE_STORAGE_BOUNDARIES or req[operation - 1][0] in STABLE_STORAGE_COMMANDS):", 'if command and event in STABLE_STORAGE_COMMANDS:'), '^TestNativeTerminalTableContinuity$'),
     ('dropped-terminal-snapshot', identity.replace('if command or operation == 0 or terminal_snapshot:', 'if command or operation == 0:'), '^TestNativeTerminalSnapshotEvidence/.*/.*/value$'),
     ('unchecked-selection-identities', selection_unchecked, '^TestNativeG2SelectionContract/(identity|occurrence)/delete$'),
     ('payload-dispatched-equality', identity.replace(shape_line, "        if event != 'read.equal':\n    " + shape_line), '^TestNativeG2EqualityResultContract/add-nodes$'),
@@ -257,11 +261,11 @@ native_driver_mutant('raw-opaque-byte-name',
 # Replacing current storage with fresh, internally consistent registry IDs must
 # fail even when its normalized contents match and both peers are corrupted.
 path = work / 'replaced-completed-read-storage.py'
-storage_read_guard = '        if command and event in STABLE_STORAGE_COMMANDS:'
-storage_owner_guard = '        if command:\n            # Parent children_ht survives'
+storage_read_guard = '        if (command or boundary_snapshot) and (event in STABLE_STORAGE_BOUNDARIES or req[operation - 1][0] in STABLE_STORAGE_COMMANDS):'
+storage_owner_guard = '        if command or boundary_snapshot:\n            # Parent children_ht survives'
 assert identity.count(storage_read_guard) == identity.count(storage_owner_guard) == 1
-path.write_text(identity.replace(storage_read_guard, storage_read_guard.replace('if command', 'if False and command')).replace(
-    storage_owner_guard, storage_owner_guard.replace('if command:', 'if False and command:')))
+path.write_text(identity.replace(storage_read_guard, storage_read_guard.replace('if (command', 'if False and (command')).replace(
+    storage_owner_guard, storage_owner_guard.replace('if command or boundary_snapshot:', 'if False:')))
 go_mutant('replaced-completed-read-storage', completion,
           'filepath.Join("..", "conformance", "oracle", "native_registration", "identity.py")',
           json.dumps(str(path)), '^TestNativeG2ReadStorageContinuity$')

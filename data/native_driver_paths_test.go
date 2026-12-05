@@ -46,10 +46,21 @@ func TestNativeComparisonDriverFallbackCommand(t *testing.T) {
 	if driver == "" {
 		t.Skip("set native drivers")
 	}
-	driver, err := filepath.Abs(driver)
-	if err != nil {
-		t.Fatal(err)
+	// The configured comparison may be anywhere. Stage a real sibling pair
+	// before removing its explicit setting to test fallback resolution.
+	directory := t.TempDir()
+	for i, source := range []string{driver, nativeComparisonDriver()} {
+		//nolint:gosec // Explicitly configured local test executables.
+		binary, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		//nolint:gosec // Private copied test executable.
+		if err := os.WriteFile(filepath.Join(directory, []string{"driver", "driver-unmodified"}[i]), binary, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	driver = filepath.Join(directory, "driver")
 	for _, setting := range []string{"unset", "empty"} {
 		t.Run(setting, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -80,5 +91,47 @@ print('comparison_driver_live_fallback: both native peers passed')
 			}
 			t.Logf("%s comparison: Go/Python replay passed with both native peers", setting)
 		})
+	}
+}
+
+func TestNativeComparisonDriverSeparateDirectories(t *testing.T) {
+	nativeVerifyConfiguredDriverRoles(t)
+	directory := t.TempDir()
+	paths := make([]string, 2)
+	for i, original := range []string{os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), nativeComparisonDriver()} {
+		parent := filepath.Join(directory, []string{"primary", "comparison"}[i])
+		if err := os.Mkdir(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		//nolint:gosec // Configured native test executables.
+		binary, err := os.ReadFile(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths[i] = filepath.Join(parent, "selected-driver")
+		//nolint:gosec // Private copied test executable.
+		if err := os.WriteFile(paths[i], binary, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No sibling exists at the primary location. The fallback tests must stage
+	// the explicit comparison rather than silently selecting an original sibling.
+	t.Setenv("YANG_NATIVE_REGISTRATION_DRIVER", paths[0])
+	t.Setenv("YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER", paths[1])
+	if got := nativeComparisonDriver(); got != paths[1] {
+		t.Fatalf("comparison=%q want=%q", got, paths[1])
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	//nolint:gosec // Current test executable with fixed regression selectors.
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run=^TestNative(ComparisonDriverFallbackCommand|EvidenceEntryContracts)$/(test_empty_cli|unset|empty)$")
+	out, err := nativeCommandOutput(cmd)
+	if err != nil || strings.Contains(string(out), "--- SKIP:") {
+		t.Fatalf("separate comparison directory: %v\n%s", err, out)
+	}
+	for _, expected := range []string{"TestNativeComparisonDriverFallbackCommand/unset", "TestNativeComparisonDriverFallbackCommand/empty", "TestNativeEvidenceEntryContracts/test_empty_cli"} {
+		if !strings.Contains(string(out), "--- PASS: "+expected) {
+			t.Fatalf("missing regression %s\n%s", expected, out)
+		}
 	}
 }

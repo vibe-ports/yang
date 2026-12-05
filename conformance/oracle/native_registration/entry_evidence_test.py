@@ -154,12 +154,16 @@ class EntryEvidence(unittest.TestCase):
                 self.assertIn(b'fallback_selected', result.stderr, (entry, result.stderr))
                 self.assertIn(b'native ABI/role mismatch', result.stderr, entry)
         # The positive CLI probe runs the actual unmodified sibling control.
-        env = dict(os.environ)
-        env.pop('YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER', None)
-        self.assertEqual(primary.with_name('driver-unmodified'), plain)
-        result = run(['python3', str(ROOT / 'check.py'), '--comparison-driver', '',
-                      '--lifetime-case', 'recreate-lookup'], env=env, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        with tempfile.TemporaryDirectory(dir=ROOT / '.build') as directory:
+            directory = pathlib.Path(directory)
+            for source, name in ((primary, 'driver'), (plain, 'driver-unmodified')):
+                shutil.copyfile(source, directory / name)
+                (directory / name).chmod(0o700)
+            env = dict(os.environ, YANG_NATIVE_REGISTRATION_DRIVER=str(directory / 'driver'))
+            env.pop('YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER', None)
+            result = run(['python3', str(ROOT / 'check.py'), '--comparison-driver', '',
+                          '--lifetime-case', 'recreate-lookup'], env=env, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_completion_work(self):
         # main's completion consumer runs unchanged against the same actual

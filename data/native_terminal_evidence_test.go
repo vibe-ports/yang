@@ -127,3 +127,84 @@ func TestNativeTerminalPythonEvidence(t *testing.T) {
 	}
 	t.Log(string(out))
 }
+
+// A fresh table and fresh occurrence IDs must not disappear during comparison.
+func TestNativeTerminalTableContinuity(t *testing.T) {
+	for _, tc := range []struct {
+		name, terminal string
+		stop           int
+	}{
+		{"merge2-before", "boundary.merge2-driver-safe-prefix", 11},
+		{"merge2-defined", "boundary.merge2-driver-safe-prefix", 12},
+		{"merge2-successor", "boundary.merge2-driver-safe-prefix", 13},
+		{"merge2-unsorted", "boundary.merge2-driver-safe-prefix", 12},
+		{"find-next-watchdog", "boundary.watchdog.find-next-cycle", 4},
+		{"free-slot-cap", "boundary.primitive-free-slot-cap", 13},
+		{"dead-occurrence", "boundary.tombstoned-semantic-probe", 5},
+		{"lifetime/retained-links", "boundary.retained-dangling-links", 16},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", tc.name+".calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			script := nativeTerminalPrefix(string(source), tc.stop)
+			if !strings.Contains(script, "new 8 ") {
+				script = "new 8 0\ninsert 4000 7 0\n" + script
+			}
+			peers := [][]nativeDriverResult{
+				nativeDriverReplayPath(t, script, tc.terminal, false, os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")),
+				nativeDriverReplayPath(t, script, tc.terminal, false, nativeComparisonDriver()),
+			}
+			a, err := nativeReplayCommandEvidence(script, peers[0], tc.terminal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := nativeReplayCommandEvidence(script, peers[1], tc.terminal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(a.projection, b.projection) {
+				t.Fatal("accepted control differs")
+			}
+			for side, rows := range peers {
+				t.Run([]string{"instrumented", "unmodified"}[side], func(t *testing.T) {
+					changed := false
+					mutant := nativeG2CloneRows(t, rows, func(row map[string]any) {
+						if row["event"] != tc.terminal {
+							return
+						}
+						changed = true
+						table := row["table"].(map[string]any)
+						oldID := table["identity"]
+						newID := row["table_count"].(float64) + 1
+						entries := row["tables"].([]any)
+						for _, item := range entries {
+							entry := item.(map[string]any)
+							if entry["identity"] == oldID {
+								entry["alive"] = false
+								delete(entry, "storage")
+							}
+						}
+						table["identity"] = newID
+						for i, item := range table["chains"].([]any) {
+							item.(map[string]any)["occurrence"] = float64(100000 + i)
+						}
+						entry := map[string]any{"identity": newID, "alive": true}
+						if tc.terminal == "boundary.retained-dangling-links" {
+							entry["storage"] = table
+						}
+						row["tables"] = append(entries, entry)
+						row["table_count"] = newID
+					})
+					if !changed {
+						t.Fatal("did not reach terminal table")
+					}
+					if _, err := nativeReplayCommandEvidence(script, mutant, tc.terminal); err == nil {
+						t.Fatal("accepted terminal table replacement")
+					}
+				})
+			}
+		})
+	}
+}
