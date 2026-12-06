@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container w {config false;list outer {container c {list i {key k;leaf k {type string;}anyxml a;}leaf p {type string;}leaf q {type string;}leaf r {type string;}}}}}
+parse 1 {"m:w":{"outer":[{"c":{"i":[{"k":"K","a":{}}],"p":"P","q":"Q","r":"R"}}]}}
+parse 2 {"m:w":{"outer":[{"c":{"i":[{"k":"K","a":{}}],"p":"P","q":"Q","r":"R"}}]}}
+parse 3 {"m:w":{"outer":[{"c":{"i":[{"k":"K","a":"A"}],"p":"P","q":"Q","r":"R"}}]}}
+child 10 1 0
+child 11 10 0
+child 12 11 0
+child 20 2 0
+child 21 20 0
+child 22 21 0
+child 30 3 0
+child 31 30 0
+child 32 31 0
+U 22
+record-as 21 32 22 0
+read-instance 20 10 2
