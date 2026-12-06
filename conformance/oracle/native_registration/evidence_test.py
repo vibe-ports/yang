@@ -83,8 +83,10 @@ def invalid_contract(script, rows, project, terminal=None):
     return False
 
 
-def request_substitutions(script, left, right):
+def request_substitutions(script, left, right, terminal=None):
     """Every executed line/argument, both peers, validation only (no projection)."""
+    completion(script, left, terminal)
+    completion(script, right, terminal)
     fields = requests(script)
     executed = {r['operation'] for r in left} | {r['operation'] for r in right}
     count = 0
@@ -99,7 +101,7 @@ def request_substitutions(script, left, right):
                 changed[index - 1][argument] = replacement
                 substituted = '\n'.join(' '.join(r) for r in changed) + '\n'
                 for peer in (left, right):
-                    assert invalid_contract(substituted, peer, False), ('accepted substituted request', index, argument, request)
+                    assert invalid_contract(substituted, peer, False, terminal), ('accepted substituted request', index, argument, request)
                 count += 1
         mandatory = MANDATORY_INPUTS.get(request[0], ())
         if request[0] in ('free', 'free-root') and len(request) > 2: mandatory += (2,)
@@ -117,7 +119,7 @@ def request_substitutions(script, left, right):
                     row['request'] = request_evidence(changed[index - 1])
                     if row['event'].startswith('read.selection.') and argument == 2:
                         row['target_generation'] = 0
-                assert invalid_contract(substituted, forged, False), ('accepted mandatory NULL request', index, argument, request)
+                assert invalid_contract(substituted, forged, False, terminal), ('accepted mandatory NULL request', index, argument, request)
             count += 1
     return count
 
@@ -422,15 +424,15 @@ def main():
         ('root 1 c\nterm 2 1 p A\n# reuse-free 2 self\nfree 2\n# reuse-next self\nterm 2 1 p B\nequal 2 2 0\n', True),
         ('root 1 c\nterm 2 1 p A\nequal 2 2 0\nfree 2\ncheck-handle 2\n', True),
         ((ROOT / 'cases/read/read-retained-diagnostics.calls').read_text(), True),
-        ((ROOT / 'cases/remote-nonlast.calls').read_text(), False),
+        ((ROOT / 'cases/lifetime/retained-reads.calls').read_text(), False),
         ('root 1 c\nterm 2 1 v 1\nschema 1 2\ninstance 2 2\nopaq-find 2 u\nrewind 2\nprint 1\nunlink 2\nnull-reads 1 2\n', False),
     ]
     for script, read in scripts:
         rows = replay(script, read=read)
         plain = replay(script, read=read, plain=True)
         assert validate(script, rows) == validate(script, plain), 'positive native peers differ'
-        total['request_substitutions_both'] += request_substitutions(script, rows, plain)
         terminal = (5, 'boundary.tombstoned-handle') if script.endswith('check-handle 2\n') else None
+        total['request_substitutions_both'] += request_substitutions(script, rows, plain, terminal)
         completion(script, rows, terminal)
         completion(script, plain, terminal)
         counts = sweep(script, rows, plain, terminal)

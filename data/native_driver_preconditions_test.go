@@ -64,6 +64,14 @@ func nativePreconditionRequest(t *testing.T, script string) {
 	}
 	lines := strings.Split(strings.TrimSpace(script), "\n")
 	prefix := strings.Join(lines[:len(lines)-1], "\n") + "\n"
+	nativeRefusedPrefixRequest(t, script, prefix, "--read-schema")
+}
+
+// Refusals emit the exact accepted prefix, including for multi-request suffixes.
+func nativeRefusedPrefixRequest(t *testing.T, script, prefix string, schemaOptions ...string) {
+	t.Helper()
+	nativeVerifyConfiguredDriverRoles(t)
+	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
 	for build, path := range map[string]string{"instrumented": driver, "unmodified": nativeComparisonDriver()} {
 		for _, mode := range []string{"--quiet", "--events"} {
 			t.Run(build+"/"+mode, func(t *testing.T) {
@@ -72,7 +80,7 @@ func nativePreconditionRequest(t *testing.T, script string) {
 					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 					defer cancel()
 					//nolint:gosec // Opt-in native driver and repository-owned bounded requests.
-					cmd := exec.CommandContext(ctx, path, mode, "--read-schema")
+					cmd := exec.CommandContext(ctx, path, append([]string{mode}, schemaOptions...)...)
 					cmd.Env = append(os.Environ(), "GLIBC_TUNABLES=glibc.malloc.tcache_count=7")
 					cmd.Stdin = strings.NewReader(input)
 					return nativeCommandOutput(cmd)
@@ -101,7 +109,7 @@ func nativePreconditionRequest(t *testing.T, script string) {
 				// mutation hook, a read result, or a completed command snapshot.
 				decode := func(output []byte) []json.RawMessage {
 					t.Helper()
-					rows, err := nativeDecodePrefix(prefix, output)
+					rows, err := nativeDecodePrefixContext(prefix, output, len(schemaOptions) != 0)
 					if err != nil {
 						t.Fatal(err)
 					}

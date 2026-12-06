@@ -211,11 +211,14 @@ func nativeTranscriptRows(output []byte) ([]json.RawMessage, error) {
 // Admission controls validate the completed prefix against its own requests,
 // then compare every record including primitive events and reuse notices.
 func nativeDecodePrefix(script string, output []byte) ([]json.RawMessage, error) {
+	return nativeDecodePrefixContext(script, output, true)
+}
+
+func nativeDecodePrefixContext(script string, output []byte, readContext bool) ([]json.RawMessage, error) {
 	rows, err := nativeTranscriptRows(output)
 	if err != nil {
 		return nil, err
 	}
-	readContext := true // Admission runners independently select --read-schema.
 	if _, err := nativeIdentityEvidenceRunContext(script, rows, false, &readContext); err != nil {
 		return nil, err
 	}

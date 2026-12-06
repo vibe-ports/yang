@@ -23,7 +23,7 @@ CASES = {
     'find-next-watchdog': (4, 'boundary.watchdog.find-next-cycle'),
     'free-slot-cap': (13, 'boundary.primitive-free-slot-cap'),
     'dead-occurrence': (5, 'boundary.tombstoned-semantic-probe'),
-    'lifetime/retained-links': (16, 'boundary.retained-dangling-links'),
+    'lifetime/retained-links': (13, 'unlink'),
 }
 
 
@@ -141,7 +141,8 @@ class TerminalEvidence(unittest.TestCase):
         # Every shared snapshot kind gets live controls on both peers. Keep a
         # non-bootstrap generic table even in schedules about owned children.
         for name, (_, event) in CASES.items():
-            script = (check.root / 'cases' / (name + '.calls')).read_text()
+            script = (check.accepted_prefix(name) if name in check.REFUSALS else
+                      (check.root / 'cases' / (name + '.calls')).read_text())
             if 'new 8 ' not in script:
                 script = 'new 8 0\ninsert 4000 7 0\n' + script
             for plain in (False, True):
@@ -188,17 +189,38 @@ class TerminalEvidence(unittest.TestCase):
             archive_case('boundary.new-null' + str(plain), script, rows, mutant)
             with self.assertRaisesRegex(AssertionError, 'table identity'):
                 identity.validate(script, mutant)
-        # Terminal remote callbacks have actual instrumented evidence only.
-        check.binary = pathlib.Path(os.environ['YANG_NATIVE_REGISTRATION_DRIVER'])
-        rc, rows = check.run('remote-last', '--remote-stop')
-        self.assertEqual(rc, 0)
-        script = (check.root / 'cases/remote-last.calls').read_text()
-        identity.validate(script, rows)
-        owned = next(n['table']['identity'] for n in rows[-1]['nodes'] if n['alive'] and n['creation_operation'] and n.get('table', {}).get('present'))
-        mutant = replace_table(rows, owned)
-        archive_case('boundary.remote-last-corrupting-primitive', script, rows, mutant)
-        with self.assertRaisesRegex(AssertionError, 'table identity'):
-            identity.validate(script, mutant)
+        # These historical stops are no longer reached by retained-link scripts.
+        # Exercise only their snapshot contracts with explicitly synthetic rows.
+        setup = 'root 10 c\nterm 11 10 p P\nnew 8 0\ninsert 4000 7 0\n'
+        for plain in (False, True):
+            source = replay(setup, read=False, plain=plain)
+            for event, request in (('boundary.remote-last-corrupting-primitive', ['term', '12', '10', 'q', 'Q']),
+                                   ('boundary.retained-dangling-links', ['free-root', '10'])):
+                rows = copy.deepcopy(source)
+                row = copy.deepcopy(rows[-1])
+                row.update(event=event, operation=row['operation'] + 1,
+                           request=request_evidence(request), node_generation=0, source_generation=0,
+                           output_handle=0, output_generation=0)
+                if event == 'boundary.retained-dangling-links':
+                    # Retain registry storage before making current native links
+                    # unavailable, exactly as the driver serializes this layout.
+                    storage = {table['identity']: table for _, table in identity.table_records(row) if table.get('present')}
+                    for entry in row['tables']:
+                        if entry['alive'] and entry['identity'] in storage:
+                            entry['storage'] = copy.deepcopy(storage[entry['identity']])
+                    for node in row['nodes']:
+                        if node['alive'] and node['creation_operation']:
+                            retained = {k: node[k] for k in ('generation', 'id', 'creation_operation',
+                                        'creation_ordinal', 'source', 'attempt', 'alive')}
+                            node.clear()
+                            node.update(retained, current='unsafe-native-links')
+                rows.append(row)
+                script = setup + ' '.join(request) + '\n'
+                identity.validate(script, rows)
+                mutant = replace_table(rows, row['table']['identity'])
+                with self.subTest(event=event, plain=plain), self.assertRaisesRegex(AssertionError, 'table identity|generic storage'):
+                    identity.validate(script, mutant)
+                archive_case(event + str(plain), script, rows, mutant)
 
     def test_validation_work_main_head(self):
         from transport import run

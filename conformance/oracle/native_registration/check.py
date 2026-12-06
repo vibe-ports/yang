@@ -64,6 +64,7 @@ def final_public(rows):
 
 def normalized_reads(name, rows, *, project=True):
     script = (root / "cases" / (name + ".calls")).read_text()
+    if name in REFUSALS: script = accepted_prefix(name)
     if name in ('invalid-capacity', 'invalid-mode'):
         script = ''  # Refused before entry: the completed prefix is bootstrap.
     return validate(script, rows, project=project)
@@ -86,8 +87,11 @@ def assert_lookup_handles(rows, expected):
 # Expected stops are request facts, never inferred from the observed final row.
 STOPS = {
     "merge2-defined": (12, "boundary.merge2-driver-safe-prefix"),
-    "lifetime/retained-links": (16, "boundary.retained-dangling-links"),
-    "remote-last": (14, "boundary.remote-last-corrupting-primitive"),
+    "lifetime/retained-links": (13, "unlink"),
+    "remote-last-results": (13, "unlink"),
+    "remote-last-release": (13, "unlink"),
+    "remote-nonlast": (14, "term"),
+    "remote-last": (13, "unlink"),
     "merge2-before": (11, "boundary.merge2-driver-safe-prefix"),
     "merge2-successor": (13, "boundary.merge2-driver-safe-prefix"),
     "merge2-unsorted": (12, "boundary.merge2-driver-safe-prefix"),
@@ -104,6 +108,41 @@ STOPS = {
 }
 
 
+# Refused before request 14 (15 for remote-nonlast), with no refusal record.
+REFUSALS = frozenset(('lifetime/retained-links', 'remote-last', 'remote-last-results',
+                      'remote-last-release', 'remote-nonlast'))
+
+
+def accepted_prefix(name):
+    script = (root / 'cases' / (name + '.calls')).read_text()
+    count = STOPS[name][0]
+    lines = []
+    for line in script.splitlines(keepends=True):
+        lines.append(line)
+        if line.strip() and not line.lstrip().startswith('#'):
+            count -= 1
+            if not count: break
+    return ''.join(lines)
+
+
+def retained_refusal(name, rc, rows, option='--quiet', unmodified=False):
+    """Require the entire known prefix, unchanged by the refused suffix."""
+    assert name in REFUSALS and rc == 4, (name, 'request acceptance code', rc)
+    script = accepted_prefix(name)
+    result = native_run(plain if unmodified else binary, instrumented=not unmodified,
+                        options=[option], input=script, capture_output=True, timeout=25)
+    assert result.returncode == 0, (name, 'accepted prefix exit', result.returncode)
+    before = decode_rows(result.stdout)
+    completion(script, before)
+    assert rows == before, (name, 'refusal changed accepted prefix')
+    handles = by_handle(rows[-1])
+    owner, moved = handles[1], handles[16]
+    assert moved['parent'] == handles[2]['generation']
+    assert any(x['generation'] == moved['generation'] for x in owner['table']['chains'])
+    assert 17 not in handles, (name, 'refused output was bound')
+    return rows
+
+
 def request_commands(name):
     return [line.split()[0] for line in (root / "cases" / (name + ".calls")).read_text().splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
@@ -112,7 +151,7 @@ def request_commands(name):
 def completed_replay(name, rows, stopped=True):
     script = (root / 'cases' / (name + '.calls')).read_text()
     if name in ('invalid-capacity', 'invalid-mode'): script = ''
-    completion(script, rows, STOPS.get(name) if stopped else None, allow_remote=name.startswith('remote-last'))
+    completion(script, rows, STOPS.get(name) if stopped or name in REFUSALS else None, allow_remote=name.startswith('remote-last'))
     script_commands = {f[0] for f in requests(script)}
     # LOGINT text embeds build-specific C paths/line numbers. Compare command
     # status and diagnostic identity here; validation retains full diagnostics.
@@ -128,7 +167,7 @@ def compared_results(name, rows, evidence=None):
         # evidence is the complete prefix, independently checked on both peers.
         assert len(rows) == 1 and rows[0]['operation'] == 0
         return validate('', rows)
-    if rows and rows[-1]['event'].startswith('boundary.'):
+    if name in REFUSALS or rows and rows[-1]['event'].startswith('boundary.'):
         # Driver stops may precede every public read/result. Compare their
         # entire nonempty prefix and normalized terminal snapshot.
         completed = completed_replay(name, rows)
@@ -143,7 +182,7 @@ def compared_results(name, rows, evidence=None):
 
 
 def compare_control(name, rc, rows, plain_rc, plain_rows, stopped=True):
-    expected_rc = 4 if name in ("invalid-capacity", "invalid-mode") else 0
+    expected_rc = 4 if name in REFUSALS | {"invalid-capacity", "invalid-mode"} else 0
     assert rc == plain_rc == expected_rc, (name, "control exit status")
     # Reject incomplete schedules before walking their retained history. Reuse
     # the two complete projections within this call; never cache mutable traces.
@@ -158,7 +197,10 @@ def control_equal(name, rc, rows, stopped=True):
     plain_rc, plain_rows = run(name, unmodified=True)
     compare_control(name, rc, rows, plain_rc, plain_rows, stopped)
     from evidence_test import request_substitutions
-    substitutions = request_substitutions((root / 'cases' / (name + '.calls')).read_text(), rows, plain_rows)
+    script = accepted_prefix(name) if name in REFUSALS else (root / 'cases' / (name + '.calls')).read_text()
+    if name in ("invalid-capacity", "invalid-mode"): script = ''
+    terminal = STOPS.get(name) if stopped and name not in REFUSALS and script else None
+    substitutions = request_substitutions(script, rows, plain_rows, terminal)
     # Mutate each side independently AND both together: equal truncations and
     # equal empty sets were the original false-positive class.
     def rejected(label, left, right):
@@ -181,7 +223,7 @@ def control_equal(name, rc, rows, stopped=True):
         mutate("missing-command-control", missing_command)
         # Exercise result validation independently of command completeness.
         empty = lambda trace: [r for r in trace if r["event"] not in ("public.result", "validate", "read.schema", "read.first-sibling", "read.instance", "read.opaque", "read.null", "read.equal") and not r['event'].startswith('read.selection.')]
-        if name in ("invalid-capacity", "invalid-mode"):
+        if name in REFUSALS | {"invalid-capacity", "invalid-mode"}:
             empty = lambda trace: []
         if STOPS.get(name, (None, None))[1] == 'boundary.merge2-driver-safe-prefix':
             empty = lambda trace: [r for r in trace if not r['operation']]
@@ -527,10 +569,10 @@ PRIMITIVE_COUNTS = {
     'opaque-eligibility': (5, 4, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0),
     'opaque-separated': (9, 2, 4, 12, 0, 0, 0, 4, 2, 2, 4, 1, 0, 0, 0, 0),
     'opaque-threshold': (6, 1, 4, 5, 0, 0, 0, 4, 1, 3, 1, 0, 0, 0, 0, 0),
-    'remote-last-release': (9, 3, 6, 15, 4, 0, 0, 7, 3, 6, 0, 3, 1, 0, 0, 0),
-    'remote-last-results': (9, 3, 6, 15, 4, 0, 0, 7, 3, 6, 0, 3, 1, 0, 0, 0),
-    'remote-last': (8, 3, 6, 15, 4, 0, 0, 7, 3, 6, 0, 3, 1, 0, 0, 0),
-    'remote-nonlast': (10, 3, 6, 15, 4, 0, 0, 7, 3, 7, 0, 3, 1, 0, 0, 0),
+    'remote-last-release': (8, 3, 6, 15, 4, 0, 0, 7, 3, 5, 0, 3, 1, 0, 0, 0),
+    'remote-last-results': (8, 3, 6, 15, 4, 0, 0, 7, 3, 5, 0, 3, 1, 0, 0, 0),
+    'remote-last': (8, 3, 6, 15, 4, 0, 0, 7, 3, 5, 0, 3, 1, 0, 0, 0),
+    'remote-nonlast': (9, 3, 6, 15, 4, 0, 0, 7, 3, 6, 0, 3, 1, 0, 0, 0),
     'repeated-pointer': (21, 19, 21, 66, 36, 4, 5, 3, 1, 17, 2, 19, 15, 0, 0, 0),
     'resize-disabled': (1, 0, 0, 2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     'retained-address-reuse': (2, 1, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0),
@@ -565,7 +607,7 @@ LIFETIME_COUNTS = {
     'merge2-unsorted': (0, 0, 0, 0),
     'opaque-separated': (1, 0, 0, 0),
     'opaque-threshold': (1, 0, 0, 0),
-    'remote-last-release': (1, 1, 9, 9),
+    'remote-last-release': (1, 0, 0, 0),
     'remote-last-results': (1, 0, 0, 0),
     'remote-last': (1, 0, 0, 0),
     'remote-nonlast': (1, 0, 0, 0),
@@ -655,10 +697,6 @@ def invariants(rows, name, stopped=True):
     assert counts["driver.ready.actual-children-callback"] == 1, (name, "missing ready")
     assert rows[0]["event"] == "driver.ready.actual-children-callback", (name, "late ready")
     for primitive, expected in zip(PRIMITIVES, PRIMITIVE_COUNTS[name], strict=True):
-        # The rewind control completes the insertion that the remote-last
-        # corrupting-primitive control deliberately stops before registration.
-        if name == "remote-last" and "boundary" not in rows[-1]["event"] and primitive == "lyd_insert_hash":
-            expected = 9
         before, after = expected if isinstance(expected, tuple) else (expected, expected)
         assert (counts[primitive + ".before"], counts[primitive + ".after"]) == (before, after), (name, "missing/extra primitive boundary", primitive)
     for event, expected in zip(("table.allocate", "table.retire", "node.retiring", "node.free"), LIFETIME_COUNTS.get(name, (0, 0, 0, 0)), strict=True):
@@ -1059,6 +1097,9 @@ def main():
     binary = args.driver.resolve()
     plain = comparison_driver(binary, args.comparison_driver)
     verify_pair(binary, plain)
+    if not args.lifetime_case and not args.retained_reuse:
+        from candidate_inputs_test import verify
+        verify(binary, plain)
 
 
     if args.retained_reuse:
@@ -1074,7 +1115,7 @@ def main():
         if args.suite == "all":
             from custom_schema_test import sweep
             sweep(binary, plain)
-        for case in ('read-request-binding', 'read-success-payload', 'output-invalid-xml'):
+        for case in ('read-request-binding', 'read-success-payload', 'output-invalid-xml', 'read-empty-parser'):
             name = 'read/' + case
             rc, rows = run(name)
             control_equal(name, rc, rows)
@@ -1090,32 +1131,22 @@ def main():
         lifetime_control(case)
     if args.lifetime_case:
         return
-    rc, rows = run("lifetime/retained-links")
-    control_equal("lifetime/retained-links", rc, rows)
-
-    rc, rows = run("remote-last", "--remote-stop")
-    assert rc == 0 and any(r["event"] == "boundary.remote-last-corrupting-primitive" for r in rows)
-    assert all(r["rc"] == 0 for r in rows if r["event"] in ["term", "root", "dup", "unlink", "attach"])
-    boundary = rows[-1]
-    n = by_handle(boundary)
-    n[17] = next(node for node in boundary["nodes"] if node["attempt"] == 17 and node["creation_operation"] == boundary["operation"])
-    g = {i: node["generation"] for i, node in n.items()}
-    assert (n[11]["prev"], n[16]["next"], n[17]["prev"], n[17]["parent"], n[16]["prev"]) == (g[17], g[17], g[16], g[2], g[16])
-    # Source retains the moved v3 schema occurrence before the local v2 occurrence.
-    schema_hashes = [x["hash"] for x in n[1]["table"]["chains"] if x["node"] == 16]
-    assert schema_hashes and any([x["node"] for x in n[1]["table"]["chains"] if x["hash"] == h][:2] == [16, 14] for h in schema_hashes)
-    invariants(rows, "remote-last")
-    negative_evidence("remote-last", rows)
-    summary("remote-last", rc, rows)
-    rc, rows = run("remote-last", "--remote-watchdog")
-    assert rc == 0 and rows[-1]["event"] == "rewind"
-    assert commands(rows, "read.first-sibling")[-1]["winner"] == by_handle(rows[-1])[2]["first"]
-    invariants(rows, "remote-last", stopped=False)
-    negative_evidence("remote-last", rows, stopped=False)
-    control_equal("remote-last", rc, rows, stopped=False)
-    summary("remote-last-parented-rewind-terminates", rc, rows)
+    for name in sorted(REFUSALS):
+        for option in ('--quiet', '--events', '--remote-stop', '--remote-watchdog'):
+            peers = []
+            for unmodified in (False, True):
+                rc, rows = run(name, option, unmodified=unmodified)
+                retained_refusal(name, rc, rows, option, unmodified)
+                peers.append((rc, rows))
+            compare_control(name, *peers[0], *peers[1])
+            if option == '--events' and name != 'lifetime/retained-links':
+                invariants(peers[0][1], name)
+                negative_evidence(name, peers[0][1])
+                control_equal(name, *peers[0])
+                summary(name, *peers[0])
     for name in ["remote-nonlast", "collision-build", "collision-resize", "repeated-pointer", "driver-lifetime", "internal-build", "collision-history-retained", "collision-history-shrunk", "handle-tombstone", "handle-tombstone-probe", "dead-occurrence", "free-slot-cap", "remote-last-results", "remote-last-release", "opaque-threshold", "opaque-separated", "opaque-eligibility", "resize-disabled", "retained-address-reuse", "list-events", "schema-pointer", "schema-pointer-reverse"]:
-        rc, rows = run(name, "--remote-watchdog" if name == "remote-nonlast" else "--events")
+        if name in REFUSALS: continue
+        rc, rows = run(name, "--events")
         assert rc == 0, (name, rc)
         invariants(rows, name)
         negative_evidence(name, rows)
@@ -1154,20 +1185,6 @@ def main():
             assert [(r["table"]["size"], r["table"]["mode"], r["table"]["used"]) for r in removed] == [(16, 0, 0), (16, 1, 0)]
         if name == "retained-address-reuse":
             retained_reuse_evidence(rows)
-        if name == "remote-last-results":
-            assert_lookup_handles(rows, [(16, 2)])
-            assert len(final_public(rows)) == 2
-        if name == "remote-last-release":
-            assert len(commands(rows, "free-root")) == 3 and all(not n["alive"] for n in rows[-1]["nodes"] if n["id"] and n["id"] not in [13, 15])
-        if name == "remote-nonlast":
-            assert any(r["event"] == "remote.nonlast.before" for r in rows)
-            for row in rows:
-                complete_rb_topology(row)
-            assert not any("boundary" in r["event"] for r in rows)
-            n = by_handle(rows[-1])
-            g = {i: node["generation"] for i, node in n.items()}
-            assert (n[1]["first"], n[1]["tail"], n[2]["first"], n[2]["tail"]) == (g[11], g[14], g[16], g[18])
-            assert (n[11]["prev"], n[14]["next"], n[16]["prev"], n[16]["next"], n[17]["prev"], n[17]["next"], n[17]["parent"], n[18]["prev"], n[18]["next"]) == (g[14], 0, g[18], g[17], g[16], g[18], g[2], g[17], 0)
         if name == "collision-build":
             assert any(r["event"] == "lyd_insert_hash_add.after" and r["rc"] == 6 for r in rows)
             assert any(r["event"] == "lyht_find_next_with_collision_cb.after" and r["rc"] == 6 for r in rows)

@@ -522,22 +522,24 @@ class IdentitySweep(unittest.TestCase):
                             self.assertEqual(validate(script, a), validate(script, b))
 
     def test_retained_links_stop_before_discovery(self):
-        script = (ROOT / 'cases' / 'lifetime' / 'retained-links.calls').read_text()
-        for verbose in (False, True):
-            for rows in self.pair(script, verbose=verbose, terminal='boundary.retained-dangling-links'):
-                last = rows[-1]
-                handles = {b['handle']: b['generation'] for b in last['bindings']}
-                nodes = {n['generation']: n for n in last['nodes']}
-                self.assertFalse(nodes[handles[16]]['alive'])
-                self.assertFalse(nodes[handles[17]]['alive'])
-                self.assertTrue(nodes[handles[1]]['alive'])
-                self.assertEqual(nodes[handles[1]]['current'], 'unsafe-native-links')
-                retained = [x for entry in last['tables'] if entry['alive'] for x in entry['storage']['chains']]
-                self.assertTrue(any(x['generation'] == handles[16] and not x['alive'] for x in retained))
-                self.rejects(script, rows, lambda trace: trace[-1].update(event='free-root'))
-                def missing_storage(trace):
-                    for entry in trace[-1]['tables']: entry.pop('storage', None)
-                self.rejects(script, rows, missing_storage)
+        check.binary, check.plain = pathlib.Path(DRIVER), pathlib.Path(COMPARISON_DRIVER)
+        for name in sorted(check.REFUSALS):
+            script = check.accepted_prefix(name)
+            for verbose in (False, True):
+                mode = '--events' if verbose else '--quiet'
+                for plain in (False, True):
+                    rc, rows = check.run(name, mode, unmodified=plain)
+                    check.retained_refusal(name, rc, rows, mode, plain)
+                    validate(script, rows)
+                    last = rows[-1]
+                    handles = check.by_handle(last)
+                    self.assertTrue(handles[16]['alive'])
+                    self.assertEqual(handles[16]['parent'], handles[2]['generation'])
+                    self.assertNotIn(17, handles)
+                    self.rejects(script, rows, lambda trace: trace[-1].update(event='free-root'))
+                    def missing_storage(trace):
+                        next(n for n in trace[-1]['nodes'] if n['id'] == 1)['table']['chains'] = []
+                    self.rejects(script, rows, missing_storage)
 
     def test_f8_transient_scope(self):
         cases = (

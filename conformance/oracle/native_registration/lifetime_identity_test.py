@@ -97,27 +97,23 @@ class LifetimeIdentity(unittest.TestCase):
                 validate(script, rows)
 
     def test_retained_native_links_are_preserved(self):
-        root = pathlib.Path(__file__).resolve().parent
-        for name, terminal in (('remote-last-release', 'print'),
-                               ('lifetime/retained-links', 'boundary.retained-dangling-links')):
-            script = (root / 'cases' / (name + '.calls')).read_text()
-            for plain in (False, True):
-                for mode in ('--quiet', '--events'):
+        import check
+        from drivers import comparison_driver
+        import os
+        check.binary = pathlib.Path(os.environ['YANG_NATIVE_REGISTRATION_DRIVER'])
+        check.plain = comparison_driver(check.binary)
+        for name in sorted(check.REFUSALS):
+            for mode in ('--quiet', '--events'):
+                peers = []
+                for plain in (False, True):
                     with self.subTest(case=name, plain=plain, mode=mode):
-                        rows = replay(script, plain=plain, mode=mode, read=False)
+                        rc, rows = check.run(name, mode, unmodified=plain)
+                        check.retained_refusal(name, rc, rows, mode, plain)
+                        script = check.accepted_prefix(name)
                         states = validate(script, rows)
-                        self.assertEqual(rows[-1]['event'], terminal)
-                        # Reach the native endpoint discrepancy which caused
-                        # the old validator to reject this supported replay.
-                        term = next(r for r in rows if r['event'] == 'term' and r['operation'] == 14)
-                        nodes = {n['generation']: n for n in term['nodes']}
-                        owner = next(n for n in nodes.values() if n['alive'] and n['id'] == 1)
-                        self.assertNotEqual(nodes[owner['tail']]['parent'], owner['generation'])
-                        self.assertIn((14, 'identity.state'), states)
-                        if terminal.startswith('boundary.'):
-                            self.assertTrue(any(n.get('current') == 'unsafe-native-links' for n in rows[-1]['nodes']))
-                        else:
-                            self.assertEqual(sum(r['event'] == 'free-root' for r in rows), 3)
+                        self.assertIn((check.STOPS[name][0], 'identity.state'), states)
+                        peers.append((rc, rows))
+                check.compare_control(name, *peers[0], *peers[1])
 
     def test_deep_walk_is_iterative_and_bounded(self):
         script = 'equal 0 0 1\nroot 1 c\n'

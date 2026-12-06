@@ -654,10 +654,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 h = int(fields[1])
                 assert h in bs, 'missing output binding'
                 assert row['output_handle'] == h and row['output_generation'] == bs[h]['generation'], 'binding differs from returned pointer'
-                if row['rc'] == 0 and event != 'validate':
-                    g = bs[h]['generation']
-                    assert g and nodes[g]['alive'], 'invalid returned binding'
-                if event in ('root', 'term', 'list', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
+                g = bs[h]['generation']
+                if row['rc'] == 0:
+                    assert g or event in ('parse', 'parse-xml', 'validate'), 'invalid returned binding'
+                    if g: assert nodes[g]['alive'], 'invalid returned binding'
+                if g and event in ('root', 'term', 'list', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
                     assert nodes[bs[h]['generation']]['creation_operation'] == operation, 'returned wrong incarnation'
                 if event == 'rewind':
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'

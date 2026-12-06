@@ -23,7 +23,7 @@ func TestNativeTerminalSnapshotEvidence(t *testing.T) {
 		{"find-next-watchdog", "boundary.watchdog.find-next-cycle"},
 		{"free-slot-cap", "boundary.primitive-free-slot-cap"},
 		{"dead-occurrence", "boundary.tombstoned-semantic-probe"},
-		{"lifetime/retained-links", "boundary.retained-dangling-links"},
+		{"lifetime/retained-links", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", tc.name+".calls"))
@@ -34,7 +34,7 @@ func TestNativeTerminalSnapshotEvidence(t *testing.T) {
 			// Later, deliberately unreachable requests are not completed operations.
 			script := string(b)
 			stop := map[string]int{"merge2-before": 11, "merge2-defined": 12, "merge2-successor": 13, "merge2-unsorted": 12,
-				"find-next-watchdog": 4, "free-slot-cap": 13, "dead-occurrence": 5, "lifetime/retained-links": 16}[tc.name]
+				"find-next-watchdog": 4, "free-slot-cap": 13, "dead-occurrence": 5, "lifetime/retained-links": 13}[tc.name]
 			script = nativeTerminalPrefix(script, stop)
 			left := nativeDriverReplayPath(t, script, tc.terminal, false, os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"))
 			right := nativeDriverReplayPath(t, script, tc.terminal, false, nativeComparisonDriver())
@@ -62,7 +62,7 @@ func TestNativeTerminalSnapshotEvidence(t *testing.T) {
 						}
 						changed := false
 						mutant := nativeG2CloneRows(t, source, func(r map[string]any) {
-							if r["event"] != tc.terminal {
+							if r["operation"] != float64(left[len(left)-1].Operation) {
 								return
 							}
 							changed = true
@@ -141,7 +141,7 @@ func TestNativeTerminalTableContinuity(t *testing.T) {
 		{"find-next-watchdog", "boundary.watchdog.find-next-cycle", 4},
 		{"free-slot-cap", "boundary.primitive-free-slot-cap", 13},
 		{"dead-occurrence", "boundary.tombstoned-semantic-probe", 5},
-		{"lifetime/retained-links", "boundary.retained-dangling-links", 16},
+		{"lifetime/retained-links", "", 13},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", tc.name+".calls"))
@@ -171,7 +171,7 @@ func TestNativeTerminalTableContinuity(t *testing.T) {
 				t.Run([]string{"instrumented", "unmodified"}[side], func(t *testing.T) {
 					changed := false
 					mutant := nativeG2CloneRows(t, rows, func(row map[string]any) {
-						if row["event"] != tc.terminal {
+						if row["operation"] != float64(rows[len(rows)-1].Operation) {
 							return
 						}
 						changed = true

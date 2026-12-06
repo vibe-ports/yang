@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+parse-xml 1 <!--empty-->
+parse 2 {}
+parse 3 {"unknown:c":{}}
+parse-xml 1 <!--empty-again-->
+root 1 c
+equal 1 1 1
+print 1

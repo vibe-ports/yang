@@ -2160,3 +2160,159 @@ The terminal work test compares counted validator lines with `origin/main`
 It uses duplicate-heavy native input in reverse insertion order at 16, 32 and 64
 nodes. The existing ordinary-work baseline still checks production visits,
 charges and allocations. No production hot path or journal mutation changes.
+
+## PR #352: transitive candidate input validation and empty parser evidence
+
+Admission checks the nodes that native dispatch can resolve, including retained
+or aliased table entries that are absent from physical children. A live alias
+is an allocation pointer, independent of its handle number. The existing
+retirement boundary checks liveness before these guards dereference candidates.
+All new guards precede output preparation, allocator setup, native entry and
+link writes. Rejection exits 4 with exactly the completed prefix evidence.
+
+| Candidate class and command family | Validation and native dispatch |
+| --- | --- |
+| Equality operands, their physical descendants, and every recursively reachable `children_ht` candidate | `candidate_tree` and `candidate_table` follow both child and table edges. All compared anydata/anyxml nodes must be empty. Any foreign context in the closure requires schema-backed nodes throughout that closure. `equal` preserves native NULL short circuit and operand order; `lyd_compare_single_data` → `lyd_compare_siblings_` → `lyd_find_sibling_first` can select a retained instance before recursively comparing its payload. |
+| Instance lookup frontier and target | `instance` and `read-instance` validate the target, actual first-sibling frontier, parent table and transitive candidate closures under one budget. Value lookup on lists/leaf-lists receives the same guard before native temporary-target construction. NULL start still returns before candidate traversal. |
+| Generic next-record candidates | `find-next-loop` checks its operand and every live native bucket record, including transitive child tables, under one shared budget. Its operand must still occur at the requested hash. Admission does not scan the retained occurrence journal or restart the budget per candidate. |
+| Destination anchors, sorting leaders and existing-key results | `attach`, parented `term`/`list`, `dup` and `dup-to-context` validate the destination closure. Every table candidate must have that table owner's actual parent and context. This prevents a retained node from another tree becoming an insertion anchor, a sorting leader or an existing-key return. Validation applies transitively to nested destinations. |
+| Validation candidates | `validate` applies the same destination guard before native validation can resolve table entries for duplicate checks or expressions. Its existing current-context check remains required. |
+| Schema-only lookup results | `schema`, `read-schema`, and `read-value` without a list/leaf-list value use schema comparison only. Record admission already requires a schema-backed candidate. Native schema comparison supports retained foreign-context schemas; it does not dereference candidate payloads or insert beside the returned node. These paths do not acquire the comparison representation restriction. |
+| Physical opaque lookup, explicit before-anchor and pointer-only table mutation | `opaq-find`/`read-opaque` traverse the checked opaque run. `before` uses the resolved explicit anchor with the existing ancestry/context/alias checks. `record`/`record-as`, generic insertion/removal and hash unlink use pointer equality for mutation. They do not select a semantic candidate through recursive equality. |
+| Printing and duplication sources | `print` uses fixed JSON/SHRINK options and physical children. Its schema-table probe requires `LYD_PRINT_EMPTY_LEAF_LIST`, which this protocol does not enable. Printing nonempty anyxml remains supported. Duplication copies the selected physical source and keys; it does not copy retained child-table entries. Existing mapped-schema/key-prefix checks still apply to copied sources and ancestors. |
+
+`candidate_inputs_test.py` and `TestNativeDriverCandidateInputs` run seventeen
+named requests in `cases/candidates/`, on both drivers in quiet and verbose
+modes. `equal-retained-any` implements the review sequence directly. Controls
+cover both equality orders, nested instance/value lookups, foreign opaque
+candidates in both orders, a cyclic candidate closure, generic next lookup,
+move/constructor/duplication destinations and validation. Every request must
+exit 4 without a native result, mutation event or completed command. Positive
+controls retain schema-only reads, NULL comparison, printing, and supported
+nonempty anyxml output.
+
+Every node visit, table bucket and chain edge consumes the existing 4096-visit
+allowance. This includes empty buckets, repeated aliases and cycle edges.
+Admission allocates nothing and does not change production work accounting or
+journaling. The two comparison operands share one allowance; instance and
+next-record candidates also share one allowance per guard. Destination candidate
+walks share that allowance with duplication mapping/key checks and attachment
+ancestry checks. Frontier children share one ancestry/coverage allowance. The retained
+history length cannot increase this traversal's work.
+
+`TestNativeCandidateWork` compares admission against main
+`a10a82a567a1fc79cb8c01e3479522be4afef932` using the untouched native library.
+Main has no candidate-admission walk: zero visits and zero allocations. With
+16/64/256 physical leaves, this patch charges 83/323/1283 visits. Adding
+32/128/512 repeated aliases charges 243/963/3843 visits. Forward and adverse
+insertion order produce identical counts. At 1024 leaves the guard refuses on
+charge 4097. At 256 leaves and 638 aliases, candidate admission consumes 4095 visits;
+duplication and attachment must then refuse within that same allowance. All
+samples allocate zero bytes during admission. The exact
+flat-tree count is `1 + physical children + buckets + 2 * table records`;
+native schema records are counted as well as instance records.
+
+The caller contracts remain those of the pinned native API:
+
+- [Data manipulation](https://github.com/CESNET/libyang/blob/v5.8.6/src/tree_data.h#L199-L250)
+  requires creation/insertion objects to share a context and expects validation
+  after tree changes. Synthetic retained records do not establish these conditions.
+- [Ordered parsing](https://github.com/CESNET/libyang/blob/v5.8.6/src/parser_data.h#L152-L157)
+  requires the caller to supply schema-ordered data. The driver's JSON parser
+  uses that option; it does not claim that arbitrary synthetic frontiers are
+  valid public API input.
+- [Comparison implementation](https://github.com/CESNET/libyang/blob/v5.8.6/src/tree_data.c#L1664-L1865)
+  assumes compatible schemas and any payload representation at internal calls.
+  The empty-any restriction is this part-1 driver's admission contract, rather
+  than a claim that the public API forbids all nonempty anydata/anyxml.
+- [Parser output](https://github.com/CESNET/libyang/blob/v5.8.6/src/parser_data.h#L247-L261)
+  explicitly permits a NULL tree after successful parsing.
+
+Successful `parse` and `parse-xml` therefore bind generation zero when no data
+nodes remain. Liveness and creation-operation checks apply only to nonzero
+parser outputs. `read/read-empty-parser.calls` covers comment-only XML, empty
+JSON, ignored unknown JSON data and rebinding an empty parser slot, followed by
+a real root construction. Both consumers replay it on both drivers and in both
+observation modes. Generation-zero bindings cannot satisfy any mandatory live
+input. Nine non-parser output controls coherently zero the output pointer and
+binding and must reach `invalid returned binding`; eleven input controls must
+exit 4 with unchanged evidence.
+
+The other nullable success output is `validate`, which may delete the complete
+tree and already allowed zero. Constructors, supported duplication, `child`
+and `rewind` require nonzero successful outputs; `child` rejects a missing child
+before completion. Duplication's native `NO_EXT` empty-success branch requires
+extension-instance data, which the part-1 protocol does not construct. It is
+outside this evidence contract. Nonzero validation outputs must also be live.
+
+Native algorithms, production APIs/budgets, #257 mutation paths, native
+journaling, schema compilation, instrumentation, embedded-any lifetime modeling,
+additional printer flags, extensions and goldens remain outside this change.
+
+### Retained-link request acceptance and evidence expectations
+
+Candidate admission also changes the existing retained-link schedules. This
+section supersedes their earlier completion and boundary claims above. Both
+executables compile the same `driver.c`; instrumentation does not decide which
+requests are accepted. None of these refusals is a native error code.
+
+In all five schedules, `dup 16 31 1 66` creates node 16 under parent 1.
+`attach 2 16` succeeds and moves it to parent 2. Parent 1 retains a table
+record for node 16. `unlink 13` also succeeds. The destination guard correctly
+refuses the later `term 17 1 v 4`: its schema lookup could select that foreign
+insertion anchor. The refusal is not at `attach 2 16`. The candidate belongs
+to a different parent, so admitting the constructor would violate the
+part-1 destination contract. Changing that contract to preserve the old
+constructor result would restore the candidate validation gap.
+
+| Request case | Last accepted request | First refused request | Decision |
+| --- | --- | --- | --- |
+| `lifetime/retained-links` | 13: `unlink 13` | 14: `term 17 1 v 4` | Expect process exit 4; the scheduled print and release are unreachable. |
+| `remote-last` | 13: `unlink 13` | 14: `term 17 1 v 4` | Expect exit 4 in quiet/events/remote-stop/remote-watchdog modes; no corrupting primitive or rewind result is emitted. |
+| `remote-last-results` | 13: `unlink 13` | 14: `term 17 1 v 4` | Expect exit 4; no later public result or schema lookup is claimed. |
+| `remote-last-release` | 13: `unlink 13` | 14: `term 17 1 v 4` | Expect exit 4; no later releases, retirement events or prints are claimed. |
+| `remote-nonlast` | 14: `term 18 2 v 5` | 15: `term 17 1 v 4` | Keep the constructor into parent 2 accepted. Expect exit 4 for the subsequent constructor into parent 1. |
+
+`check.py` checks these independently specified stop positions and exit codes.
+It replays each accepted prefix separately, requires exit 0 for that prefix,
+and requires identical full JSONL for the complete refused schedule. Both
+builds run all four observation modes. Full evidence projection compares the
+prefix across builds. Equal truncation, changed request arguments, missing
+commands, and an empty prefix remain failures. The validator receives the
+explicit accepted-prefix script; its general completion rule is unchanged.
+Fixed primitive and lifetime counts now describe only that accepted prefix.
+Request substitutions also use that accepted-prefix script, so an incomplete
+full schedule cannot make these negative controls pass before argument checking.
+The shared helper first requires a complete positive schedule. Its checker and
+field-sweep callers pass expected terminal boundaries explicitly; constructor
+admission controls use their empty accepted prefix. The sensitivity runner uses
+a complete live-read schedule. `TestNativeRetainedSubstitutionEvidence` checks
+all five retained schedules in both native roles and rejects using their full,
+incomplete schedules as positive argument-substitution controls. Disabling the
+positive-schedule precondition makes that Go regression fail at
+`accepted incomplete request-substitution control`.
+
+The affected Go/Python expectations are:
+
+| Test or consumer | Evidence decision |
+| --- | --- |
+| `TestNativeRetainedRequestAcceptance` | Replay each original full script on both drivers in quiet/events modes; require exit 4 and identical accepted-prefix evidence. |
+| `TestNativeLifetimeIdentityContracts` / `LifetimeIdentity.test_retained_native_links_are_preserved` | Compare live retained node 16 and its table record at the completed prefix. Do not require the former operation-14 endpoint discrepancy. |
+| `TestNativeG2EveryEmittedField` / `evidence_test.py` | Sweep the admitted `lifetime/retained-reads` schedule. Do not require fields from its refused constructor or later requests. |
+| `TestNativeReleaseControlCompletion` | Require all thirteen accepted requests. Check the original full script's refusal without claiming its unreachable three releases or two prints. |
+| `TestNativeReleaseRetirementPaths/retained-foreign` | Require the same refusal before the appended release. Other admitted release-path controls remain completion controls. |
+| `TestNativeIdentitySweep` / `IdentitySweep.test_retained_links_stop_before_discovery` | Require unchanged prefix storage, a live foreign-parent candidate, and no output binding for handle 17. Reject missing table storage or a forged completed release. |
+| `TestNativeObserverEvidence` / `check.py` | Require the original request-family refusals and prefix primitive counts. Do not require read fields from unreachable later operations. |
+| `TestNativeTerminalSnapshotEvidence`, `TestNativeTerminalTableContinuity` | Compare the last accepted `unlink` snapshot and its table identity for retained-links. Keep the existing live terminal-boundary controls for other cases. |
+| `TestNativeTerminalPythonEvidence` / `terminal_evidence_test.py` | Compare refused-script prefixes. Use explicitly synthetic snapshots for the now-unreachable retained-dangling and remote-callback layouts, including table replacement rejection. These are layout tests, not live native boundary results. |
+
+`cases/lifetime/retained-reads.calls` omits the refused constructor and retains
+successful physical printing, schema lookup returning node 16 under parent 2,
+and rewind. It proves these paths remain accepted despite the retained record.
+The original seventeen candidate rejection cases remain unchanged and retain
+their fail-before requirement against `74541d4`. The new retained-family Go
+regression also fails against that driver because it accepts the constructor.
+No native algorithms, production Go paths, #257 mutation paths, traversal
+allowances, provenance headers, public API, policy files or goldens change in
+this integration correction. No new manifest fixture IDs are required; these
+are live-oracle request cases with deterministic inputs and no random seeds.

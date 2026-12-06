@@ -70,67 +70,25 @@ func (r *nativeDriverResult) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, &r.raw)
 }
 
-// Both processes must finish P, Q, R release and still print the two detached
-// allocations. A zero exit status or equal empty result sets proves neither.
+// A refused insertion must retain the complete accepted prefix in both builds.
+// This case no longer reaches its scheduled releases or printing requests.
 func TestNativeReleaseControlCompletion(t *testing.T) {
-	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
-	if driver == "" {
-		t.Skip("set YANG_NATIVE_REGISTRATION_DRIVER after the isolated static build")
-	}
-	comparison := nativeComparisonDriver()
-	script, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "remote-last-release.calls"))
+	source, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "remote-last-release.calls"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for label, path := range map[string]string{"instrumented": driver, "unmodified": comparison} {
+	nativeRefusedPrefixRequest(t, string(source), nativeTerminalPrefix(string(source), 13))
+	script := nativeTerminalPrefix(string(source), 13)
+	for label, path := range map[string]string{"instrumented": os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), "unmodified": nativeComparisonDriver()} {
 		t.Run(label, func(t *testing.T) {
-			rows := nativeDriverReplayPath(t, string(script), "", false, path)
-			var completed []string
-			var released, prints int
-			dead := make(map[int]bool)
-			groups := [][]int{{1, 11, 12, 14}, {2, 16, 17}, {3, 31}}
+			rows := nativeDriverReplayPath(t, script, "", false, path)
+			if len(rows) == 0 || rows[len(rows)-1].Operation != 13 || rows[len(rows)-1].Event != "unlink" {
+				t.Fatal("incomplete accepted prefix")
+			}
 			for _, row := range rows {
-				if strings.HasPrefix(row.Event, "boundary.") {
-					t.Fatalf("early stop at operation %d: %s", row.Operation, row.Event)
+				if row.Event == "free-root" || row.Event == "public.result" || strings.HasPrefix(row.Event, "boundary.") {
+					t.Fatalf("request after refusal was executed: %s", row.Event)
 				}
-				if row.Event == "public.result" {
-					prints++
-					continue
-				}
-				completed = append(completed, row.Event)
-				if row.Event != "free-root" {
-					continue
-				}
-				if released == len(groups) {
-					t.Fatal("extra release")
-				}
-				for _, id := range groups[released] {
-					dead[id] = true
-				}
-				released++
-				seen := make(map[int]bool)
-				for _, node := range row.Nodes {
-					if node.ID == 0 {
-						continue
-					}
-					seen[node.ID] = true
-					if node.Alive == dead[node.ID] {
-						t.Errorf("release %d: handle %d alive=%t", released, node.ID, node.Alive)
-					}
-				}
-				if len(seen) != 11 {
-					t.Errorf("release %d: got %d retained handles, want 11", released, len(seen))
-				}
-			}
-			var expected []string
-			for _, line := range strings.Split(string(script), "\n") {
-				fields := strings.Fields(line)
-				if len(fields) != 0 && !strings.HasPrefix(fields[0], "#") {
-					expected = append(expected, fields[0])
-				}
-			}
-			if !slices.Equal(completed, expected) || released != 3 || prints != 2 {
-				t.Fatalf("incomplete release control: commands=%v want=%v releases=%d prints=%d", completed, expected, released, prints)
 			}
 		})
 	}
@@ -293,6 +251,9 @@ func TestNativeReleaseRetirementPaths(t *testing.T) {
 	if !ok {
 		t.Fatal("missing remote release frontier")
 	}
+	t.Run("retained-foreign", func(t *testing.T) {
+		nativeRefusedPrefixRequest(t, remotePrefix+"free-root 2\n", nativeTerminalPrefix(remotePrefix, 13))
+	})
 	for label, path := range map[string]string{"instrumented": driver, "unmodified": comparison} {
 		t.Run(label, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -302,7 +263,6 @@ func TestNativeReleaseRetirementPaths(t *testing.T) {
 				{"replaced-generic", "root 1 c\nnew 8 0\ninsert 7 7 0\nnew 8 0\nfree 7\nprint 1\n", "print", 6},
 				{"removed-child", "root 1 c\nterm 11 1 p P\nterm 12 1 q Q\nterm 13 1 v 1\nterm 14 1 v 2\nfree 14\nprint 1\n", "print", 7},
 				{"retained-generic", "new 8 0\ninsert 1 7 0\ninsert 1 7 0\nfree 1\nfind-next-loop 1 7 1\n", "boundary.tombstoned-semantic-probe", 5},
-				{"retained-foreign", remotePrefix + "free-root 2\n", "boundary.retained-dangling-links", 15},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					terminal := ""
@@ -688,15 +648,10 @@ func TestNativeObserverEvidence(t *testing.T) {
 		require(name, "removed-internal-allocation-records")
 	}
 	require("driver-lifetime", "removed-rb-topology", "removed-tombstone-records", "removed-table-occurrences", "missing-duplicate-child-suffix", "zero-free-generation")
-	require("remote-last-results", "removed-event-public.result", "removed-event-read.schema", "removed-lookup-before", "removed-lookup-after")
-	require("remote-last", "removed-event-read.first-sibling")
 	require("resize-disabled", "removed-generic-table-new", "removed-generic-table-insert", "removed-generic-table-remove")
 	require("find-next-watchdog", "removed-generic-table-insert", "removed-generic-table-boundary.watchdog.find-next-cycle")
 	require("driver-lifetime", "removed-event-field-allocation.address-reuse-old_generation", "removed-event-field-allocation.address-reuse-new_generation",
 		"zero-reuse-old_generation", "zero-reuse-new_generation")
-	require("remote-last-results", "removed-event-field-public.result-rc", "removed-event-field-public.result-json",
-		"removed-event-field-read.schema-queried_parent", "removed-event-field-read.schema-winner", "removed-event-field-read.schema-current_parent")
-	require("remote-last", "removed-event-field-read.first-sibling-winner")
 	require("internal-build", "removed-record-field-occurrence-bucket", "removed-record-field-occurrence-ordinal", "removed-record-field-rb-color",
 		"removed-record-field-diagnostic-code", "removed-record-field-log-level", "removed-table-buckets", "removed-table-slots", "removed-table-free_chain",
 		"removed-command-diagnostics", "removed-command-logs")
