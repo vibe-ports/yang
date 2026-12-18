@@ -471,8 +471,27 @@ for label, definitions, library in (
     paths.append(binary)
 base_env = dict(os.environ, YANG_NATIVE_REGISTRATION_DRIVER=str(paths[0]),
                 YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER=str(paths[1]))
-result = transport_run(['go', 'test', '-json', '-tags', 'oracle', './data', '-run',
-                         '^TestNativeDriverPreconditions$', '-count=1'],
+# The old driver predates the mixed frontier. Replay its original public
+# setup for these two inputs only. Keep the final requests and the full
+# build/mode inventory identical to the control above.
+test_source = root / 'data/native_driver_preconditions_test.go'
+test_text = test_source.read_text()
+read = 'script, err := os.ReadFile(file)'
+historical = [read]
+for name in ('opaq-find-schema-suffix.calls', 'read-opaque-schema-suffix.calls'):
+    case = aux / 'cases/preconditions' / name
+    original = run(['git', 'show', 'c6e8f97b9e1050dc86aed2492c8e63a26a803d63:' + str(case.relative_to(root))])
+    assert original.returncode == 0, original.stdout
+    assert original.stdout.splitlines()[-1] == case.read_text().splitlines()[-1]
+    historical.append('if filepath.Base(file) == %s { script = []byte(%s) }' %
+                      (json.dumps(name), json.dumps(original.stdout)))
+assert read in test_text
+replacement = work / 'admission-base-test.go'
+replacement.write_text(test_text.replace(read, '\n'.join(historical), 1))
+overlay = work / 'admission-base-test.json'
+overlay.write_text(json.dumps({'Replace': {str(test_source): str(replacement)}}))
+result = transport_run(['go', 'test', '-json', '-tags', 'oracle', '-overlay', str(overlay),
+                         './data', '-run', '^TestNativeDriverPreconditions$', '-count=1'],
                         cwd=root, env=base_env, text=True,
                         timeout=900, check=False)
 result.stdout += result.stderr

@@ -172,7 +172,12 @@ keyed list and a presence container with a second equal-named leaf-list.
 Other requests retain the original schema, including their
 allocator address-reuse setup. `frontier PARENT A B C D` is a **synthetic low-level**
 four-child frontier with real native allocations and untouched schema pointers;
-it provides no evidence of public mixed-schema reachability. Both schema modes
+it provides no evidence of public mixed-schema reachability.
+The optional final token `mixed` permutes exactly four current children
+of a table-free container or list. At least one child must be opaque and
+one compiled. Compiled children keep their relative order. This sets up a
+physical barrier without asking `lyd_insert_before` to create one.
+Both schema modes
 emit stable schema-pointer identities; the event schema also emits module names.
 Every snapshot retains an injective compiled-schema registry with context,
 module, name, node type and compiled-parent identity, including schema-only
@@ -808,17 +813,11 @@ The validator now independently requires the permanent bootstrap table and table
 presence fields for every live inner node. The same control is registered in
 both the Go wrapper and the either-side/both-sides Python mutation lane.
 
-The F7 flag matrix also includes 64 key cases: returning an existing key in a
-supplied parent, copying a list ancestor into a supplied higher container, and
-copying a detached key with WITH_PARENTS (which leaves its native local parent
-null even when a parent argument was supplied). Before the final checker fix,
-all 32 WITH_PARENTS cases failed: a higher matching supplied ancestor overwrote
-the immediate copied parent, and detached keys incorrectly reused the supplied
-parent. The checker now follows lyd_dup_get_local_parent's immediate-parent
-selection, requires the returned copied key to belong to that copied parent,
-and uses the native LYS_LIST kind and contiguous key prefix for shallow copies.
-All 64 cases have independent allocation/return assertions and fixed primitive
-counts, in addition to the original 160 scenarios.
+The F7 flag matrix also includes 64 key cases. Of these, 48 return an
+existing key or copy its list ancestor. The checker verifies parent
+selection, allocation identities and primitive counts. The remaining 16
+combine a detached key with WITH_PARENTS. Both builds now refuse these
+requests in both modes and preserve the accepted prefix (G05).
 
 The first full driver-enabled run exposed the retained-foreign release edge:
 instrumented evidence contained a completed live tail reference to a freed node,
@@ -1950,12 +1949,15 @@ three-context script in both builds/modes; the named `unobserved-context-table`
 mutant restores the re-entry and must fail this test. Native library code is
 unchanged.
 
-The deterministic admission matrix covers 3 contexts and 17 commands: 756
-accepted and 2,774 refused cases (7,320 native process runs including setup
+The deterministic admission matrix covers 3 contexts and 17 commands with 744
+accepted and 2,786 refused cases (7,320 native process runs including setup
 prefixes). The Go sweep regression pins those counts and zero skips. All 62
 named refusal regressions fail on `1b41fab618c3fb6418acdc5f2df2c6f8683e4424`
 in both builds and modes with the same entry probe (248 rejecting subtests), with successful setup
-prefixes; `g2_mutants.py` repeats this sensitivity check.
+prefixes. For the two opaque-suffix probes, `g2_mutants.py` reads the
+original setup from `c6e8f97` when testing the historical driver. It checks
+that each final request is unchanged. The current driver uses the mixed
+frontier because G07 now refuses the original setup.
 
 Main `a10a82a567a1fc79cb8c01e3479522be4afef932` (verified from the remote) and
 this worktree both passed `TestNativeOrdinaryWorkBaseline`. Each entry is
@@ -2193,7 +2195,7 @@ nonempty anyxml output.
 
 Every node visit, table bucket and chain edge consumes the existing 4096-visit
 allowance. This includes empty buckets, repeated aliases and cycle edges.
-Admission allocates nothing and does not change production work accounting or
+The tree walk allocates nothing and does not change production work accounting or
 journaling. The two comparison operands share one allowance; instance and
 next-record candidates also share one allowance per guard. Destination candidate
 walks share that allowance with duplication mapping/key checks and attachment
@@ -2203,26 +2205,39 @@ history length cannot increase this traversal's work.
 `TestNativeCandidateWork` compares admission against main
 `a10a82a567a1fc79cb8c01e3479522be4afef932` using the untouched native library.
 Main has no candidate-admission walk. Both revisions allocate zero times
-during admission. Forward and reverse insertion give the same counts.
+during the tree walks. Counts below use the unmodified library. Values
+separated by a slash show forward and reverse insertion when they differ.
+4097 means the guard refused the next visit.
 
-| Sorted leaves | Extra instance records | Main visits | Comparison visits | Destination visits |
-| --- | --- | --- | --- | --- |
-| 16 / 64 / 256 | 0 | 0 | 83 / 323 / 1283 | 85 / 325 / 1285 |
-| 16 / 64 / 256 | 32 / 128 / 512 | 0 | 243 / 963 / 3843 | 245 / 965 / 3845 |
-| 256 | 637 | 0 | 4093 | 4095 |
-| 256 | 638 | 0 | 4095 | 4097 (refused) |
-| 1024 | 0 | 0 | 4097 (refused) | 4097 (refused) |
+| Sorted leaves | Extra instance records | Main visits | Comparison visits | Destination visits | Validation visits |
+| --- | --- | --- | --- | --- | --- |
+| 16 | 0 | 0 | 83 | 102 | 136 / 137 |
+| 64 | 0 | 0 | 323 | 390 | 535 / 536 |
+| 256 | 0 | 0 | 1283 | 1542 | 2123 / 2122 |
+| 16 | 32 | 0 | 243 | 262 | 294 |
+| 64 | 128 | 0 | 963 | 1030 | 1162 / 1163 |
+| 256 | 510 | 0 | 2815 | 3074 | 3619 / 3618 |
+| 256 | 512 | 0 | 3843 | 4097 | 4097 |
+| 252 | 516 | 0 | 3839 | 4094 | 4097 |
+| 253 | 515 | 0 | 3840 | 4096 | 4097 |
+| 254 | 514 | 0 | 3841 | 4097 | 4097 |
+| 1024 | 0 | 0 | 4097 | 4097 | 4097 |
 
-The comparison count is `1 + physical children + buckets + 2 * table records`.
-It includes schema and instance records. Each sample has one sorted run with
-its schema record first in the bucket. The destination check charges two more
-visits for that bucket and record. At 4095 destination visits, unlink can use
-the last visit. Duplication and attachment each need two more and must refuse.
-The collision test checks the exact limit and reverses the order of two local
-schema records to verify that only the first matching record selects the leader.
-For detached runs of 64, 256 and 1024 leaves, checking the last instance
-costs 63, 255 and 1023 predecessor visits respectively, against zero on main.
-The probe checks both sides of the 4096-visit limit in each insertion order.
+For these leaf-list samples the comparison count is
+`1 + physical children + buckets + 2 * table records`. The destination
+adds two probes for the first schema record, one metadata visit and one
+visit per sorting-tree member. Validation also probes each new instance.
+The collision control reverses two local schema records and checks the
+winner at the exact visit limit. The removal projection costs four visits
+for the first leaf in these samples. The 17-child key check costs 17 visits.
+Checking the last detached member costs 192, 768 and 3072 visits for 64,
+256 and 1024 leaves respectively. All these counts are zero on main.
+
+The separate text probes measure nine allocations for JSON member order,
+one for canonical text and fourteen for the two typed targets together.
+The typed probes consume eight input bytes. Main has no such preflight.
+The physical line and value limits are 1023 and 255 bytes. The JSON
+schema walk and typed lookup also use the 4096-visit allowance.
 
 The caller contracts remain those of the pinned native API:
 
@@ -2230,9 +2245,9 @@ The caller contracts remain those of the pinned native API:
   requires creation/insertion objects to share a context and expects validation
   after tree changes. Synthetic retained records do not establish these conditions.
 - [Ordered parsing](https://github.com/CESNET/libyang/blob/v5.8.6/src/parser_data.h#L152-L157)
-  requires the caller to supply schema-ordered data. The driver's JSON parser
-  uses that option; it does not claim that arbitrary synthetic frontiers are
-  valid public API input.
+  requires the caller to supply schema-ordered data. The driver checks
+  member order before selecting that option. It omits ORDERED for malformed
+  JSON, unresolved members or unmodeled anydata/anyxml content.
 - [Comparison implementation](https://github.com/CESNET/libyang/blob/v5.8.6/src/tree_data.c#L1664-L1865)
   assumes compatible schemas and any payload representation at internal calls.
   The empty-any restriction is this part-1 driver's admission contract, rather
@@ -2268,14 +2283,12 @@ section supersedes their earlier completion and boundary claims above. Both
 executables compile the same `driver.c`; instrumentation does not decide which
 requests are accepted. None of these refusals is a native error code.
 
-In all five schedules, `dup 16 31 1 66` creates node 16 under parent 1.
-`attach 2 16` succeeds and moves it to parent 2. Parent 1 retains a table
-record for node 16. `unlink 13` also succeeds. The destination guard correctly
-refuses the later `term 17 1 v 4`: its schema lookup could select that foreign
-insertion anchor. The refusal is not at `attach 2 16`. The candidate belongs
-to a different parent, so admitting the constructor would violate the
-part-1 destination contract. Changing that contract to preserve the old
-constructor result would restore the candidate validation gap.
+The five schedules use `dup 16 31 1 2` and `attach 2 16`. A synthetic
+`record 1 16 3096147493 0` supplies the foreign record at the schema hash
+of `m:v`. The earlier NO_LYDS copy would bypass a sorting tree and is
+itself refused (G12). The schedules retain the original request numbers
+and refusal points. They test how the driver handles the supplied record.
+They do not establish that public calls can create it.
 
 | Request case | Last accepted request | First refused request | Decision |
 | --- | --- | --- | --- |
@@ -2339,8 +2352,8 @@ update the internal `lyds_tree` metadata.
 | --- | --- | --- | --- |
 | Insertion (parented) | `term`, `list` | `lyd_new_term`, `lyd_new_list` → `lyd_insert_node` → `lyd_find_sibling_schema` / `lyd_insert_get_next_anchor` when `parent != NULL` | Guarded (`destination_inputs(nodes[b])`) |
 | Unparented and opaque constructors | `root`, `opaque`, `opaque-invalid-xml` | `lyd_new_inner(NULL, …)` creates a root. Opaque insertion appends at the physical tail. | No candidate lookup |
-| Parsing | `parse`, `parse-xml` | Both call `lyd_parse_data_mem` on a fresh tree. JSON uses `LYD_PARSE_ORDERED`. XML uses `LYD_PARSE_OPAQ` and can select a sorting leader among previously parsed instances. | The new tree has no pre-existing scripted records. |
-| Duplication | `dup`, `dup-to-context` | `lyd_dup_single`, `lyd_dup_single_to_ctx` → `lyd_insert_node` and existing-key `lyd_find_sibling_schema` when `parent != NULL` | Guarded (`duplicate_inputs` → `destination_tree(parent)` + key/schema checks) |
+| Parsing | `parse`, `parse-xml` | Both call `lyd_parse_data_mem` on a fresh tree. JSON uses `LYD_PARSE_ORDERED` after the member-order check. XML uses `LYD_PARSE_OPAQ` and can select a sorting leader among previously parsed instances. | The new tree has no pre-existing scripted records. |
+| Duplication | `dup`, `dup-to-context` | `lyd_dup_single`, `lyd_dup_single_to_ctx` → `lyd_insert_node` and existing-key `lyd_find_sibling_schema` when `parent != NULL` | Guarded by `duplicate_inputs`, including `candidate_tree` for the supplied parent. |
 | Value and key change | `change` | `lyd_change_node_value` targets the leaf-list instance or the list that owns a key. Only `!LYD_NODE_IS_ALONE(target) && lyds_is_supported(target)` triggers unlink and reinsertion. A singleton or user-ordered target updates its hash without selecting a leader. Ordinary leaves only change value. | `change_inputs` checks the parent destination or detached sibling prefix for sorted unlink and reinsertion. |
 | Move / attach | `attach` | `lyd_insert_child` uses `lyd_insert_node` or `lyd_move_nodes_by_schema` at the destination. Moving a non-first sorted instance also selects a source leader during unlink. | `attachment_inputs` checks the destination and any distinct source parent under one allowance. |
 | Move with explicit anchor | `before` | `lyd_insert_before` uses the supplied sibling. The moved node is user-ordered or opaque. | Ancestry, context and ordering checks apply. |
@@ -2352,8 +2365,8 @@ update the internal `lyds_tree` metadata.
 | Schema-only and opaque/null reads | `schema`, `read-schema`, `read-value` (no list/leaf-list value), `opaq-find`, `read-opaque`, `null-reads` | Schema-only lookup (`lyd_find_sibling_schema`, intentionally admitted for retained foreign records), physical opaque tail scan (`opaque_read_inputs`), or `NULL` start short-circuit | Guarded / intentionally admitted (unchanged) |
 | Low-level table / link / utility commands | `record`, `record-as`, `insert`, `remove`, `I`, `U`, `frontier`, `new`, `context`, `context-keyless`, `child`, `rewind`, `print`, `check-handle`, `dump` | Pointer-equality (`mod=1`) table operations, `children_ht == NULL` synthetic frontier setup, context setup, physical traversal, JSON/SHRINK print, or snapshot only | No semantic candidate lookup (N/A) |
 
-`destination_tree` checks each physical run of system-ordered instances under a
-parent with a children table. It follows the schema-hash bucket in native lookup
+`destination_tree` checks the first instance of each physical schema run
+under a parent with a children table. It follows the schema-hash bucket in native lookup
 order and requires the first matching record to point to the first physical
 instance. The bucket and each inspected record consume the same 4096-visit
 allowance as the destination traversal. Without a table, native schema lookup
@@ -2383,3 +2396,128 @@ events modes. Each refusal must preserve its complete accepted prefix.
 - The unlink, detach, free and attachment cases use the same local second
   winner without any foreign record. Validation cases start at a child or
   a sibling of the tree that holds retained records.
+
+## Request validation coverage in the native registration test driver (PR #352)
+
+This table covers the libyang calls in `driver.c` at `c6e8f97`, including
+accessor macros, the captured callback and the four linker wrappers. Source
+locations refer to `src/` in libyang v5.8.6 at
+`47351e59e2965e350f9d4098f15ecbe6b3850f6f`. The table distinguishes public
+argument contracts from assumptions made by the selected native path.
+Unchanged line references describe that revision. Updated rows name
+the validation functions in this worktree. IDs G01 through G18 refer to
+subtests of `TestNativeRequestValidation` in
+`data/native_request_validation_test.go`.
+The two copy functions are `lyd_dup_single` and `lyd_dup_single_to_ctx`.
+
+Case IDs are paths under `cases/` without `.calls`. A refusal means exit 4
+with the accepted prefix preserved. Generated requests use their test name
+or source location. Stops and successful controls are labelled separately.
+“Library guarantees” refers to the cited native handling of the arguments
+shown in the driver column. Fixed arguments have no request to refuse.
+
+A **key prefix** consists of the list's own key leaves, one per compiled key
+in the order specified by the schema's `key` statement. It starts at the
+first physical child. No opaque or other child may precede or interrupt it
+(`schema_compile_node.c:3317-3358`,
+`parser_common.c:271-279`, `tree_data_hash.c:54-67`). A **leader** is the
+first physical instance of a system-ordered keyed list or leaf-list. It owns
+the sorting metadata when present. Its identity can differ from the root of
+the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
+`tree_data_sorted.c:1026-1038`).
+
+| libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
+| --- | --- | --- | --- |
+| All calls with node handles | Live allocation and matching layout. The first sibling's `prev` points to the tail. Opaque nodes have a NULL schema and a compatible child field (`tree_data.h:812-825,832-858,993-1022`). | `driver.c:795-830,1254-1285,1453,1726-1738` checks generations, guards semantic reads of retired records and stops after free on retired links. | `candidate_inputs_test.py:124-132` (empty parser handle). Stops at `handle-tombstone-probe` and `dead-occurrence`. |
+| Constructors, parsers and copies | Supply writable output storage. A result can be NULL or an existing node (`parser_data.h:251-256`, `tree_data.c:2448-2457,2493-2496`). | `driver.c:1288-1294,1465-1499,1526-1530,1537,1591-1606,1736-1739` reserves an empty or dead slot and binds the returned generation. | `custom_schema_test.py:266-271` (live output aliases) |
+| `ly_log_options`, `ly_set_log_clb` | No node arguments. Supply logging flags and a callback valid for the observation period (`log.c:259-266,292-296`). | `driver.c:224-241,1384-1385` sets `LY_LOSTORE` and `LY_LOLOG` with the static logger. | library guarantees storage of the supplied settings (`log.c:262-265,295`) |
+| `ly_yang_module_dir`, `ly_ctx_new`, `lys_parse_mem` | No data node. Use an output context slot, then a mutable context, schema text, known format and module slot (`parser_common.c:3702-3706`, `context.c:266-279,338-345`, `tree_schema.c:2848-2860,2897-2911`). | `driver.c:675-678,1304-1313,1386-1392,1581-1589` uses the module directory, `LY_CTX_NO_YANGLIBRARY`, `LYS_IN_YANG` and retained contexts. | library guarantees schema parsing initializes the module output (`tree_schema.c:2854-2857,2891-2894`). See missing-module refusals below. |
+| `ly_ctx_get_module_iter`, `ly_err_first`, `ly_err_last`, `ly_err_clean` | Retain the context, start iteration at zero and clean only its own errors or all with NULL. Error access takes the context lock (`context.c:834-844`, `log.c:180-202,219-248`, `ly_common.c:259-266,464-466`). | `driver.c:128-133,232-235,591-599,619-627,1451,1583-1589` retains contexts, defers setup snapshots and passes NULL to clean. | library guarantees per-context iteration and error access (`context.c:837-843`, `log.c:187-201,234-238`) |
+| `lys_find_child` | Context, parent or module, exactly one module selector, a name and optional lengths. Parent or module supplies the effective context (`tree_schema.h:2109-2124`, `tree_schema.c:599-618`). | `driver.c:1056-1064,1484-1491` uses the destination and module name for mapping, the actual parent module for lists, zero lengths and input options. | `preconditions/list-missing-module`, `admission/dup-destination-missing` |
+| `lysc_node_child`, `lysc_is_key`, `lysc_data_parent` | Compiled schema or NULL. Keys are flagged leaves. Data ancestry skips choice and case (`tree_schema.h:1775-1776,1826`, `tree_schema_common.c:1771-1790,2515-2527`). | `driver.c:1040-1041,1059-1069,1080-1097,1119-1126,1491-1494` uses compiled pointers and reads key flags after list lookup. | library guarantees NULL handling and data-parent traversal (`tree_schema.h:1775-1776,1826`, `tree_schema_common.c:1776-1778,2520-2526`) |
+| `lyd_new_inner` | Top-level creation needs a module, name and output. Only a container, RPC, action or notification can match (`tree_data.h:1250-1263`, `tree_data_new.c:453-470`). | `driver.c:1391-1400,1465` uses NULL parent, checked module, output flag 0 and a result slot for bootstrap and `root`. | `preconditions/root-missing-module`. For wrong kind or name, library guarantees a lookup error (`tree_data_new.c:462-468`). |
+| `lyd_new_term` | Inner parent with its module, or a top-level module and output. Resolve a leaf or leaf-list in that context (`tree_data.h:1355-1366`, `tree_data_new.c:701-723`). | `driver.c:1397-1400,1467-1476` uses the seed or a checked parent and derives its module. Optional reuse checks historical terminal storage at `driver.c:712-717`. | `input/term-parent`, `input/term-parent-opaque`, `preconditions/term-missing-module`, `input/term-reuse-target`. Library guarantees kind dispatch (`tree_data_new.c:715-720`). |
+| `lyd_new_term` | JSON text by default. OUTPUT selects RPC/action output. STORE_ONLY and CANON exclude each other (`tree_data.h:1287-1292`, `tree_data_new.c:431-443,702-709,737-742`). | `driver.c:1304-1327,1398,1467-1476` bounds the string and rejects the conflicting pair. Bootstrap uses 0. | `preconditions/term-format-options` |
+| `lyd_new_term` | CANON promises canonical text, or JSON if the type lacks a canonical form (`tree_data.h:1290-1292`). | `term_inputs` resolves the selected input or output schema and compares the text with the canonical result of `lyd_value_validate3`. It releases the dictionary reference. | `G01-canon` |
+| `lyd_new_list` | Inner parent with a same-context module or a top-level module and output. Resolve a list in the same input branch as the constructor (`tree_data_new.c:503-514,533-547`). | `driver.c:1480-1495` checks parent, module, name and list kind with options 0. | `input/list-parent`, `input/list-parent-opaque`, `preconditions/list-missing-module`, `custom_schema_test.py:355-366` |
+| `lyd_new_list` | Supply all key strings in schema order, JSON module names for prefixed values and no arguments for keyless lists (`tree_data.h:1311-1318`, `tree_data_new.c:549-559`). | `driver.c:1480-1499` checks exact token count and widths, inspects the first two compiled children, and passes zero or one string. `~` denotes the empty key. | `TestNativeDriverListArity/keys2`, `TestNativeDriverListArity/keys3` and extra-token cases (`data/native_custom_schema_test.go:30-51,82-90`) |
+| `lyd_new_opaq`, `lyd_new_opaq2` | NULL, inner or opaque parent, matching context, name, optional text, JSON module or XML namespace and output. A JSON prefix must match its module (`tree_data.h:1441-1468`, `tree_data_new.c:972-988,1002-1016`). | `driver.c:827-830,1526,1591-1594` derives the context, passes NULL prefixes and fixed module or namespace. The XML control supplies a non-UTF-8 byte. | `input/opaque-parent`, `input/opaque-invalid-xml-parent`. Library guarantees tail insertion (`tree_data_new.c:986-988,1014-1016`). |
+| `lyd_parse_data_mem` | Live context, terminated input, format, separate parse and validation flags, writable tree slot. No prior parent (`parser_data.h:137-145,246-260`, `tree_data.c:194-221`). | `driver.c:1304-1313,1435-1445,1537,1596-1600` uses ONLY with JSON ORDERED or XML OPAQ, validation 0. | library guarantees a fresh parse and permits empty output (`tree_data.c:216-220`, `parser_data.h:256`). Success control `read/read-empty-parser`. |
+| `lyd_parse_data_mem` | A parsed schema-backed list needs its required key prefix even with ONLY. XML uses normal insertion among newly parsed siblings (`parser_common.c:271-279,419-421`). | `driver.c:1537,1596-1600` supplies a fresh tree slot. The request supplies no pre-existing table or leader. | library guarantees the required key positions are checked (`parser_json.c:1421-1429`, `parser_xml.c:878-886`) |
+| `lyd_parse_data_mem` | ORDERED requires data already in schema order (`parser_data.h:152-157`, `tree_data_internal.h:441-452`). | `json_inputs` and `json_order` check a forward compiled-schema cursor per object and list item before setting ORDERED. | `G02-order`, `G02-item` |
+| `lyd_dup_single`, `lyd_dup_single_to_ctx` | Live source, optional inner or opaque parent, same top context for an ordinary copy. A mapped copy uses the target top context for its parent (`tree_data.h:1926-1953`, `tree_data.c:2044-2061,2509-2532`). | `driver.c:1147-1155,1527-1530` checks the immediate context against source or current context. Native entry checks the top context. No general source/parent inequality rule. | `input/dup-parent`, `input/dup-to-context-parent`, `preconditions/dup-parent-context`, `preconditions/dup-to-parent-context` |
+| `lyd_dup_single` for `insert` and `remove` | The copy for an unbound handle needs a live source. No destination mapping or ancestor chain (`tree_data.c:2440-2446,2509-2519`). | `driver.c:1395-1403,1663-1677` uses the last bootstrap terminal, NULL parent and only NO_META. Optional historical reuse must identify terminal storage (`driver.c:712-717`). | `input/insert-reuse-target`. Library guarantees a terminal on successful bootstrap (`tree_data_new.c:715-733`). |
+| Both copy functions | A direct copy must fit its destination. A foreign nested source maps relative to a supplied compiled parent. Other foreign mappings resolve the full data path. Preserve the allocation kind (`tree_data.c:1980-2035,2194-2243,2443-2446`). | `driver.c:1050-1064,1076-1080,1151-1157,1181` checks each mapped parent, including shallow keys and recursive children. | `preconditions/dup-parent-schema`, `admission/dup-missing-root-mapping`, `admission/dup-destination-kind-reverse`, `admission/dup-destination-recursive-kind` |
+| `lyd_dup_single_to_ctx` | A mapped list must preserve keyedness, key count, names and order for the source key copy and target hash (`tree_data.c:2296-2317`, `tree_data_hash.c:47-67`). | `driver.c:1065-1072,1092-1098` walks both compiled prefixes in parallel and checks mapped child kinds. | `preconditions/dup-context-key-keyedness`, `preconditions/dup-context-key-count`, `preconditions/dup-context-key-shape`, `admission/dup-destination-key-layout` |
+| Both copy functions | WITH_PARENTS uses an actual matching ancestor, including choice/case ancestry across contexts. Copied links must fit their parents. A parentless source skips the chain (`tree_data.c:1554-1573,2365-2419,2440-2442`). | `driver.c:1104-1110,1159-1180` checks every copied link, the final match and the foreign opaque pair before comparing schemas. | `preconditions/dup-ancestor-schema`, `preconditions/dup-opaque-ancestors`, `admission/dup-missing-ancestor-mapping`, `admission/dup-copied-parent-ancestry`, `admission/dup-matched-parent-ancestry` |
+| Both copy functions | RECURSIVE copies children. Shallow keyed lists and copied list ancestors still require each key at its physical position (`tree_data.h:1908-1913`, `tree_data.c:2300-2317,2386-2392`). | `driver.c:1081-1098,1174-1181` checks required key schemas and parents from the first child, including opaque interruptions. | `admission/dup-list-key-prefix`, `admission/dup-list-recursive-key-prefix`, `admission/dup-key-copied-ancestor-order`, `admission/dup-nonkey-parent-key-prefix` |
+| Both copy functions | Key copying and hashing consume the entire leading key sequence (`tree_data.c:2311-2317`, `tree_data_hash.c:56-66`). | `duplicate_tree` calls `key_prefix` on shallow, recursive and copied ancestor lists. The scan rejects extra or late keys. | `G03-extra-key`, `G03-recursive` |
+| Both copy functions | A source key with a local parent reuses that list's key. Its schema and ancestry must match (`tree_data.c:2448-2454`, `tree_data_common.c:1126-1141`). | `driver.c:1116-1129,1181-1183` checks the mapped key and list, compiled ancestry and presence in the existing prefix or copied ancestor. | `admission/dup-key-destination-kind`, `admission/dup-key-destination-nonkey`, `admission/dup-key-destination-ancestry`, `admission/dup-key-destination-order`, `admission/dup-key-opaque-ancestor` |
+| Both copy functions | The actual schema lookup must return the intended existing key (`tree_data.c:2450-2453`, `tree_data_common.c:1101-1141`). | `duplicate_inputs` checks the whole destination. `duplicate_key` checks the physical key and the first matching record with `sorted_leader_matches`. | `G04-key-winner`, `G04-mapped-winner` |
+| Both copy functions | A key with no local parent can be copied alone only without WITH_PARENTS (`tree_data.c:2365-2368,2448-2458`). | `duplicate_inputs` rejects a detached key with WITH_PARENTS before resolving the optional parent. | `G05-detached`, `G05-mapped` |
+| `lyd_new_term`, `lyd_dup_single`, `lyd_dup_single_to_ctx`, `lyd_compare_single` | Term options use OUTPUT, STORE_ONLY and CANON. Copy options are RECURSIVE, NO_META, WITH_PARENTS, WITH_FLAGS, NO_EXT, WITH_PRIV and NO_LYDS. Comparison uses FULL_RECURSION, DEFAULTS and OPAQ (`tree_data.h:1287-1304,1846-1855,1908-1922`). | `option_token` bounds the unsigned conversion. `term_inputs`, `duplicate_inputs` and the `equal` branch enforce their own documented masks. | `G06-term`, `G06-dup`, `G06-mapped`, `G06-equal`, `G06-overflow` |
+| `lyd_insert_child` | Live inner or opaque parent and live child. Only a detached first sibling moves its whole suffix. Each moved node needs a matching context and compatible compiled parent, and must be unlinkable (`tree_data.h:249-250,1663-1674`, `tree_data.c:1064-1089,1097-1108`). | `driver.c:827-830,1032-1043,1533` checks the selected nodes, attached keys and data parents when both schemas exist. | `input/attach-parent`, `preconditions/attach-context`, `preconditions/attach-list-key`, `preconditions/attach-schema-parent` |
+| `lyd_insert_child`, `lyd_insert_before` | No moved allocation can be its own parent or an ancestor of its destination. The explicit anchor and moved node must differ, even through aliases (`tree_data.c:629-645,661-668,1094-1108,1142-1145`). | `driver.c:973-979,1038-1042,1195-1200,1533-1534` walks actual parents and compares pointers. | `preconditions/attach-self`, `preconditions/attach-ancestor`, `preconditions/attach-sibling-ancestor`, `preconditions/before-self`, `preconditions/before-ancestor`, `custom_schema_test.py:253-265` |
+| `lyd_insert_before` | Move one node. Contexts match. A compiled node must be a user-ordered list or leaf-list with matching schema for a compiled anchor and compatible destination ancestry (`tree_data.h:1690-1701`, `tree_data.c:1139-1158`). | `driver.c:1198-1204,1534` checks both handles, ordering, schema and the anchor's actual compiled parent, including for an opaque anchor. | `input/before-node`, `preconditions/before-context`, `preconditions/before-order`, `preconditions/before-schema`, `admission/before-opaque-anchor-ancestry` |
+| `lyd_insert_before` | Physical keys come first, sorted instances stay together and opaque siblings belong at the end (`tree_data.h:210-217`, `tree_data.c:557-563,629-645`, `tree_data_sorted.c:1060-1068`). | `before_inputs` checks the moved kind, the opaque suffix and the compiled predecessor after excluding the moved node. A compiled insertion must keep schema order. | `G07-key`, `G07-run`, `G07-tail` |
+| `lyd_new_term`, `lyd_insert_child`, `lyd_dup_single_to_ctx` | Inserting a key changes the owning list's hash once the required prefix exists (`tree_data.c:683-702,837-843`, `tree_data_hash.c:54-67`). | `term_inputs`, `attachment_inputs` and `duplicate_tree` exclude new keys in complete lists and nonkey-to-key mappings. Existing key reuse goes through `duplicate_key`. | `G08-term`, `G08-attach`, `G08-map` |
+| `lyd_unlink_tree`, `lyd_unlink_siblings`, `lyd_free_tree` | No attached list key may be removed independently. Sibling removal includes the entire following suffix (`tree_data.c:864-878,1265-1299`, `tree_data_free.c:264-278`). | `driver.c:1186-1193,1532,1535,1705-1713` checks the single node or every suffix node before entry, also for free without reuse. | `preconditions/unlink-list-key`, `preconditions/detach-list-key`, `preconditions/free-list-key` |
+| `lyd_free_all`, `lyd_free_tree` | Any member identifies the whole root sibling set for free-all. Tree free covers only the selected subtree (`tree_data.h:1734-1753`, `tree_data_free.c:276-300,310-321`). | `driver.c:1131-1145,1705-1714` checks optional inner or terminal reuse by common first root sibling or ancestry. Self is valid. | `preconditions/free-root-unrelated-reuse`, `preconditions/free-unrelated-reuse`, `input/free-reuse-owner`, `input/free-root-reuse-owner`. Library guarantees inner tables are freed before children (`tree_data_free.c:234-241`). |
+| `lyd_change_term` | A compiled leaf or leaf-list and JSON text. A changed leaf-list value targets itself. A changed attached key targets its owner. An ordinary leaf or detached key has no reorder step (`tree_data_new.c:1139-1156,1212-1225,1285-1300`). | `driver.c:1005-1014,1319-1326,1536` checks terminal kind, bounds the token and selects the reorder target. | `input/change-target`, `input/change-target-opaque`. Library guarantees value parsing and the equal-value branch (`tree_data_new.c:1212-1225,1287-1292`). |
+| `lyd_change_term` | Both reordering and hash-only key changes need the correct list owner and its intact key prefix (`tree_data_new.c:1141-1142,1156-1193`, `tree_data_hash.c:47-67`). | `change_inputs` calls `key_prefix` with the exact key pointer before selecting the hash-only or sorted branch. | `G09-rehash`, `G09-owner` |
+| `lyds_is_supported`, `LYD_NODE_IS_ALONE` | The sorting predicate identifies system-ordered leaf-lists and keyed lists. The singleton test inspects the linked node's predecessor and optional successor (`tree_data_sorted.h:48-65`, `tree_data.h:520-529`). | `driver.c:907-914,995-1000,1007-1014,1350-1360` checks the change target's predecessor and calls the sorting predicate on mixed siblings. | library guarantees `lyds_is_supported` returns false for other kinds and opaque nodes (`tree_data_sorted.c:984-996`). Successful hash-only controls `candidates/change-remote-last`, `candidates/change-key-singleton`. |
+| `lyd_new_term`, `lyd_new_list`, `lyd_dup_single`, `lyd_dup_single_to_ctx`, `lyd_insert_child` | Insertion anchors must belong to the destination and context. A sorted lookup needs the first physical instance. Table lookup takes the first matching record. Linear lookup stops at opaque data (`tree_data.c:522-535,820-831,990-1003`, `tree_data_common.c:1101-1141`, `hash_table.c:293-297`). | `driver.c:845-915,935-951,1036,1151,1471,1495` checks all records for owner and context, probes the schema hash for each sorted run and checks the linear opaque barrier. | `candidates/term-leader`, `candidates/list-leader`, `candidates/dup-leader`, `candidates/dup-context-leader`, `candidates/attach-leader`, `remote-last` |
+| `lyd_unlink_tree`, `lyd_unlink_siblings`, `lyd_free_tree`, `lyd_insert_child` | The first sorted instance supplies itself. A later one needs its source leader for removal or splitting (`tree_data.c:1103-1107,1250-1278`, `tree_data_sorted.h:117-127,144-156`). | `driver.c:981-1001,1036-1037,1186-1192` checks the source parent or detached prefix. A same-parent move shares its destination check. | `candidates/unlink-sorted-leader`, `candidates/detach-siblings-sorted-leader`, `candidates/free-sorted-leader`, `candidates/attach-source-leader`, `candidates/unlink-linear-leader` |
+| `lyd_change_term` | A non-singleton sortable target needs a source and reinsertion destination, including when changing the first instance (`tree_data_new.c:1156-1177`). | `driver.c:981-991,1005-1015` checks the parent destination or walks back over the detached prefix before entry. | `candidates/change-two-instances`, `candidates/change-key-leader`, `candidates/change-detached-leader` |
+| `lyd_insert_child` | Bulk merge takes the first source and destination instances and dispatches on their respective sorting trees (`tree_data_sorted.h:159-174`, `tree_data_sorted.c:1702-1725`). | `driver.c:1330-1363,1533` stops before merging a source tree into a matching destination without one. | Stop `merge2-before` at `boundary.merge2-driver-safe-prefix` |
+| `lyd_new_list`, both copy functions, `lyd_insert_child`, `lyd_change_term`, `lyd_unlink_tree`, `lyd_unlink_siblings`, `lyd_free_tree` | When sorting compares lists, both operands need their own full key prefixes. The comparator reads the first physical children as terms, then further keys in lockstep (`tree_data_sorted.c:234-269,796-804,953-973`). | `candidate_tree`, `physical_runs` and `duplicate_tree` check each participating list with `key_prefix`, including existing peers, source runs and detached sets. | `G10-peer`, `G10-source`, `G10-opaque-peer` |
+| `lyd_new_term`, `lyd_new_list`, both copy functions, `lyd_insert_child`, `lyd_change_term`, `lyd_unlink_tree`, `lyd_unlink_siblings`, `lyd_free_tree`, `lyd_validate_all` | All instances of one schema form a run with one first instance. A linear lookup must reach that same leader (`tree_data_sorted.h:24-32,58-65`, `tree_data_sorted.c:1059-1068`, `tree_data_common.c:1117-1141`). | `run_input` tracks schema identities per sibling set. `physical_runs` checks detached bulk sources and the whole run on first-instance removal. | `G11-runs`, `G11-bulk` |
+| Both copy functions and later sorted operations | NO_LYDS selects last-by-schema insertion. An existing sorting tree must still represent its run when later used (`tree_data.h:1919-1922`, `tree_data.c:816-823,2461-2463`, `tree_data_sorted.c:1230-1247,1341-1355`). | `duplicate_inputs` identifies the NO_LYDS destination. `run_input` prevents bypass and checks leader ownership. `run_members` matches the in-order tree to the physical run. | `G12-no-lyds`, `G12-mapped`, `G12-members` |
+| `lyd_change_term`, same-parent `lyd_insert_child` | On reinsertion the winner must be the first remaining instance. Removing the old first instance changes its schema record (`tree_data_new.c:1161-1176`, `tree_data.c:1103-1105`, `tree_data_hash.c:225-244`). | `change_inputs` and `attachment_inputs` call `promoted_leader` to check the first surviving schema match after full and simple hash removal, including checked shrink. | `G13-promote`, `G13-move`, `G13-survivor` |
+| `lyd_new_term`, `lyd_new_list`, both copy functions, `lyd_insert_child`, `lyd_change_term`, `lyd_validate_all` | Schema-order insertion looks for the first instance of the nearest following schema, including user-ordered instances (`tree_data.c:522-535,720-730,784-795`). | `run_input` checks the first physical instance of each indexed schema with `sorted_leader_matches` and checks linear reachability across opaque barriers. | `G14-anchor`, `G14-missing` |
+| `lyd_compare_single` | Operands can alias or be NULL. Different contexts are supported. Foreign parent comparison needs compiled schemas. Nonempty anydata/anyxml comparisons depend on both payload representations (`tree_data.h:1858-1869`, `tree_data.c:1561-1567,1668-1688,1786-1808,1872-1882`). | `driver.c:877-897,919-937,953-958,1615-1619` preserves NULL dispatch and operand order, rejects foreign opaque combinations and requires empty any payloads throughout physical and table candidates. | `preconditions/equal-any-representation`, `preconditions/equal-any-representation-reverse`, `preconditions/equal-foreign-opaque`, `preconditions/equal-foreign-opaque-reverse`, `candidates/equal-retained-any`, `candidates/equal-retained-any-reverse`, `candidates/equal-retained-foreign-opaque`, `candidates/equal-retained-foreign-opaque-reverse`, `candidates/equal-candidate-cycle` |
+| `lyd_find_sibling_first` | Live target, nullable start, no distinctness constraint. A compiled parent-schema mismatch is a miss. Indexed search needs a nonzero target hash. Indexed duplicate-instance lookup compares target first with full recursion. Linear lookup compares candidate first (`tree_data.c:3187-3249`). | `driver.c:960-971,1540-1552,1564-1576,1623-1632` checks the target, actual sibling set and parent table. The optional inner owner on `read-*` is for observation only. NULL start bypasses candidate checks. | `input/read-instance-parent-opaque`, `preconditions/instance-foreign-opaque`, `preconditions/instance-foreign-opaque-reverse`, `candidates/instance-transitive`, `candidates/instance-reverse-transitive`, `candidates/read-instance-transitive`, `candidates/read-instance-reverse-transitive`. Library guarantees NULL-start and parent-mismatch misses (`tree_data.c:3189-3204`). |
+| `lyd_find_sibling_schema`, `lyd_find_sibling_val` | A data schema is required even for NULL siblings. Choice and case are invalid. Schema-only lookup can observe foreign records without using their values (`tree_data_internal.h:119-130`, `tree_data_common.c:1074-1109,1126-1141`, `tree_data.c:3273-3280,3302-3305`). | `driver.c:1208-1212,1564-1579,1623-1633,1649-1653` checks the schema, requires an empty inner owner for NULL probes and requires an inner parent if the start has a parent. The direct schema call always has NULL siblings. | `input/null-reads-owner`, `input/null-reads-target`, `input/read-schema-parent`, `input/read-value-parent`, `input/schema-owner`, `input/schema-target`, `preconditions/read-schema-null-start-opaque-target`, `preconditions/read-value-opaque-target`, `preconditions/read-schema-opaque-parent`, `preconditions/read-value-opaque-parent` |
+| `lyd_find_sibling_val` | NULL requests schema lookup. Text selects a leaf-list value or all keys of a keyed list, in any predicate order. Keyless lists have no key predicates. Length 0 uses the terminator. Other schema kinds ignore the text (`tree_data.h:2340-2358`, `tree_data.c:3284-3305`). | `driver.c:1569-1579,1625-1633,1653` guards typed comparison candidates before native parsing. The NULL probe bypasses the deliberately invalid text. | `preconditions/read-value-foreign-opaque-subtree`, `candidates/read-value-transitive`. Library guarantees predicate parsing and key count checks (`tree_data_new.c:162-171`, `path.c:636-657,703-714`). |
+| `lyd_compare_single`, `lyd_find_sibling_first`, typed `lyd_find_sibling_val`, `lyht_find_next` | Nonrecursive keyed comparison uses physical positions for the left schema's keys. Recursive matching can reach another indexed lookup (`tree_data.c:1758-1783,1841-1858,3210-3233`, `tree_data_hash.c:107-114`). | `candidate_tree` checks both operand prefixes. `comparison_inputs` checks recursive left targets against right indexes. `instance_inputs` checks the actual indexed target, using `typed_hash` for text. | `G15-left`, `G15-right`, `G15-instance`, `G15-typed`, `G15-next`, `G15-zero`, `G15-typed-zero`, `G15-list-zero`, `G15-recursive` |
+| `lyd_find_sibling_opaq_next` | Non-NULL name and nullable start. A compiled start selects the opaque tail. An opaque start scans forward through opaque nodes until a match or end (`tree_data.c:3390-3420`). | `driver.c:1234-1251,1542-1552,1627-1634` follows that dispatch and checks every visited node up to the first match. | `input/read-opaque-parent`, `preconditions/opaq-find-schema-suffix`, `preconditions/read-opaque-schema-suffix` |
+| `lyd_validate_all` | Writable tree slot, same context, standard data, PRESENT for modules with data. Validation may remove nodes or replace the root (`parser_data.h:86-91,208,442-455`, `validation.c:2286-2298`). | `driver.c:1017-1029,1717,1736-1739` checks the current context, walks from the first top-level sibling, passes the requested slot with NULL diff and refreshes it. | `preconditions/validate-context`. Library guarantees final checks for unexpected operation nodes (`validation.c:1824-1843`). |
+| `lyd_validate_all` | Duplicate checks and implicit insertions can select candidates anywhere in the tree. Sorted defaults require a local leader (`validation.c:651-674,2070-2084,2155-2171`, `tree_data_new.c:1997-2010`). | `driver.c:877-915,1017-1030,1717` applies the destination walk to every top-level sibling, including for a child start. | `candidates/validate-retained`, `candidates/validate-parent-retained`, `candidates/validate-sibling-retained` |
+| `lyd_validate_all` | Validation expects complete list keys. New-node checks stop at opaque data and compare keyed instances (`parser_data.h:120-128,189-194`, `validation.c:651-674,1021-1051`). | `validation_inputs` applies `candidate_siblings` to the full root set. `key_prefix` and `run_input` require complete keys and an opaque tail at each level. | `G16-keys`, `G16-tail` |
+| `lyd_validate_all` | Indexed duplicate checking assumes an inner parent and an equivalent record for the new node at its hash (`validation.c:623-628,645-659`, `hash_table.c:343-347`). | `candidate_siblings` checks the parent layout. `validation_record` probes the instance bucket and uses native semantic equality for distinct records. | `G17-membership`, `G17-equivalent`, `G17-parent`, `G17-collision` |
+| `lyd_print_mem` | Output address, subtree root, supported format and printer options (`printer_data.h:154-163`, `printer_data.c:88-102`). | `driver.c:1719` passes a local output address, live node, JSON and SHRINK. | `candidate_inputs_test.py:124-132` (empty handle). Library guarantees single-root printing without SIBLINGS (`printer_json.c:1155-1168`). |
+| `lyd_child`, `lyd_parent`, `lyd_first_sibling` | Accept NULL or a live linked node. The child accessor exposes inner and opaque children. Rewind uses the parent's first child or the detached predecessor chain (`tree_data.h:1012,1047,1060-1077`, `tree_data_common.c:770-791`). | `driver.c:370-389,722-728,960-978,1134-1142,1237-1244,1267-1284,1602-1606,1716` follows live links. The `child` command requires an inner or opaque parent and a present ordinal. | `input/child-parent`, `input/reuse-child`. Library guarantees NULL handling and the shared child layout (`tree_data.h:1012,1047,1063-1076`, `tree_data_common.c:775-783`). |
+| `LYD_CTX`, `LYD_NAME`, `lyd_get_value` | Context and name require a non-NULL node. Terminal text uses initialized typed storage. Opaque storage has its own fields (`tree_data.h:518,929,1191-1207`). | `driver.c:522-540,803-830,923-927,1247-1250` checks live storage, accesses terminal values only for compiled terms and uses the name macro on the opaque scan. | library guarantees kind-specific access and terminal storage on successful creation (`tree_data.h:518,929,1198-1206`, `tree_data_new.c:62-77`) |
+| `LYD_VALUE_GET` | The output pointer type must match the value's representation. Native sorting uses the `yang` module's `lyds_tree` annotation (`tree_data.h:582-593,734-736`, `tree_data_sorted.c:1166-1178`). | The `context` branch excludes conflicting declarations. `sorting_tree` checks the built-in annotation and actual compiled type before snapshots, membership checks and merge dispatch. | `G18-annotation` |
+| `lyd_child`, `LYD_CTX` in synthetic `frontier` | Preserve live, acyclic, same-context links and distinct allocations with a consistent first child and tail (`tree_data.h:249-250,843-856`). | `driver.c:1501-1524` requires a table-free container and four distinct compiled children, checks ancestry, original ownership, detached links and coverage. Synthetic placement deliberately permits other schema parents. | `input/frontier-owner`, `input/frontier-child`, `preconditions/frontier-context`, `preconditions/frontier-cycle`, `preconditions/frontier-linked`, `preconditions/frontier-abandoned-child`, `admission/frontier-aliased-child` |
+| `lyd_insert_hash`, `lyd_unlink_hash` | Pass the live node while parent and sibling links still identify its position. The first list or leaf-list instance also uses the schema hash (`tree_data_internal.h:698-713`, `tree_data_hash.c:132-159,173-201,212-244`). | `driver.c:803-813,1505-1524,1704` requires a live handle. Synthetic `I` and `U` intentionally exercise registration independently of physical linking. | library guarantees early returns for no parent, no schema or opaque parent and handles missing removal as a native diagnostic (`tree_data_hash.c:173-176,212-222`) |
+| `lyht_hash_multi` | Start at zero, chain byte spans, finish with NULL (`hash_table.h:34-47`). | `driver.c:845-849,859,1657` hashes module then schema name with their actual lengths and NULL/0. | library guarantees the same schema hash construction (`tree_data_common.c:1103-1106`) |
+| `lyht_new`, `lyht_free` | Power-of-two size, nonzero value size, equality callback and resize mode 0 or 1. Free only a live table with an optional value destructor (`hash_table.h:76-86`, `hash_table.c:118-135,181-199`). | `driver.c:1394-1400,1454-1460` checks size up to 32768 and mode before replacement, uses pointer-sized records, the native callback and no destructor. | `preconditions/new-capacity`, `preconditions/new-mode`. Library guarantees minimum-size normalization including zero (`hash_table.c:118-123`). |
+| `lyht_insert`, `lyht_insert_no_check` | Live table, address of a node pointer and a hash. Only checked insertion tests for an existing value before needing a free slot (`hash_table.h:177-202`, `hash_table.c:394-419,459-469`). | `driver.c:1608-1613,1662-1686,1703` checks inner owner/table or generic table and compiled payload. A separate hash source can alias the payload. | `input/record-owner-opaque`, `input/record-as-owner`, `preconditions/record-opaque`, `preconditions/record-as-opaque`, `preconditions/insert-opaque`. Capacity stop `free-slot-cap`. |
+| `lyd_hash_table_val_equal` via `child_callback` | Two pointer records. Modification mode compares addresses, including equal pointers. Semantic lookup needs a compiled first operand and compatible comparison candidates (`tree_data_hash.c:91-116,192-196`). | `driver.c:1397-1400,1610-1613,1664-1667,1677-1685` captures the children callback and passes mode 1 for the direct full-table probe. | library guarantees pointer-only comparison in mode 1 (`tree_data_hash.c:96-105`). Semantic refusals appear under `lyht_find_next`. |
+| `lyht_remove`, `lyht_remove_with_resize_cb` | Table, address of the stored value type, hash and optional resize callback. A miss is a native result (`hash_table.h:222-232`, `hash_table.c:471-484,510-535`). | `driver.c:258-265,274-281,1663-1677,1686-1702` uses the live generic table and compiled pointer. Both wrappers forward the original arguments. | `preconditions/remove-opaque`. Library guarantees ENOTFOUND for a miss (`hash_table.c:481-484`). |
+| `lyht_find_next`, `lyht_find_next_with_collision_cb` | Start from a previously found value and hash. Resolve it in modification mode before comparing subsequent records in semantic mode (`hash_table.h:149-159`, `hash_table.c:343-381`). | `driver.c:266-273,282-289,1214-1232,1661` forwards wrapper arguments, verifies the initial pointer/hash and candidate trees, then uses each returned value for at most 1024 steps. | `preconditions/find-next-missing-record`, `preconditions/find-next-opaque`, `candidates/find-next-transitive` |
+| `lyht_get_rec` | Use the table's record buffer, stride and a valid slot (`hash_table_internal.h:97-101`). | `driver.c:473-490,503-508,640-645,859-866,881-887,1220-1225,1679-1683,1691-1695` bounds request and snapshot scans. The before-resize hook follows native chains. | library guarantees the old bucket links are still available at resize entry (`hash_table.c:220-223,244-254,408-418,494-509`) |
+
+### Live request controls for G01 through G18
+
+Each refusal compares the complete decoded prefix against a separate
+successful run on the same build and in the same mode. Both native builds
+run in quiet and events modes. The neighbouring controls include a normal
+end of iteration, an unequal comparison with reversed operands, valid
+canonical input and a distinct equivalent validation record.
+
+The fixtures use deterministic data. XML ONLY supplies an extra physical key
+without an earlier invalid insertion. The mixed frontier isolates the
+opaque-first peer and validation tail after G07 blocks their old public
+setup. The strings `eaQcEO` and `aQ9fut` give zero instance hashes for
+`m:ll` and `m:i`. The typed check uses the constructors selected by
+`lyd_find_sibling_val` (`tree_data.c:3266-3309`). It frees each temporary
+and restores observation and logging before the actual read. Invalid
+value text still reaches the public API for its diagnostics.
+
+`G17-collision` stops before validation of an unregistered instance.
+The successful `collision-build` schedule restores it with `I 14` before
+validation and observes the later schema miss after the value change.
+The checks apply to this test driver only. They leave native algorithms,
+production mutations, public APIs and the golden corpus unchanged.

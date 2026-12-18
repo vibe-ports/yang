@@ -12,6 +12,12 @@ list 11 10 kl ignored
 term 12 11 x B
 instance 2 11
 instance 11 5
-opaque 6 1 separator value
-before 5 6
+# Rebuild the indexed frontier with a synthetic opaque barrier.
+root 20 c
+attach 20 2
+attach 20 4
+attach 20 5
+opaque 6 20 separator value
+frontier 20 2 4 6 5 mixed
+term 21 20 q Q
 instance 2 11

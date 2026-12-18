@@ -818,10 +818,9 @@ func TestNativeOpaqueLiveOracle(t *testing.T) {
 	rc, err = h.event(table, y, false)
 	nativeRequire(t, rc, err, nativeOK)
 	expected := nativeObserve(t, table, nodes, nativeOK)
-	// Native term insertion places schema children before trailing opaque
-	// children. Move the separator publicly before y while only three schema
-	// children exist, then add q to cross the threshold in the separated order.
-	script := "root 1 c\nterm 2 1 p p\nterm 4 1 ll QQ==\nopaque 5 1 separator value\nterm 6 1 ll Qg== 64\nbefore 6 5\nI 5\nU 5\nterm 3 1 q q\nI 5\nU 5\n"
+	// Set the mixed physical order synthetically while there are only three
+	// compiled children. Inserting q then crosses the native threshold.
+	script := "root 1 c\nterm 2 1 p p\nterm 4 1 ll QQ==\nopaque 5 1 separator value\nterm 6 1 ll Qg==\nfrontier 1 2 4 5 6 mixed\nI 5\nU 5\nterm 3 1 q q\nI 5\nU 5\n"
 	results := nativeDriver(t, script)
 	if len(results) != 11 {
 		t.Fatalf("opaque request snapshots=%d want=11", len(results))

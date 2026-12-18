@@ -38,7 +38,7 @@ int main(int argc,char **argv) {
     unsigned n=(unsigned)strtoul(argv[1],NULL,10), aliases=(unsigned)strtoul(argv[2],NULL,10);
     int reverse=atoi(argv[3]);
     struct lys_module *module=NULL;struct lyd_node *root=NULL,*leaf=NULL;
-    const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;container c {leaf-list ll {type string;}}}";
+    const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;container c {leaf-list ll {type string;}list item {key k;leaf k {type string;}leaf-list value {type string;}}}}";
     if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&ctx) ||
             lys_parse_mem(ctx,text,LYS_IN_YANG,&module) || lyd_new_inner(NULL,module,"c",0,&root))return 102;
     for(unsigned i=0;i<n;++i) {
@@ -49,6 +49,8 @@ int main(int argc,char **argv) {
     if(!ht)return 104;
     for(unsigned i=0;i<aliases;++i)if(lyht_insert_no_check(ht,&leaf,leaf->hash,NULL))return 105;
     unsigned buckets=ht->size, records=ht->used, visits=0, destination_visits=0, detached_visits=0;
+    unsigned validation_visits=0, promotion_visits=0, key_visits=0, json_allocations=0, canon_allocations=0;
+    unsigned typed_allocations=0, typed_visits=0;
     int accepted=1, destination_ok=1, duplicate_ok=1, attach_ok=1;
     int change_ok=1, unlink_ok=1, detach_ok=1, validate_ok=1;
     admitting=1;
@@ -63,6 +65,39 @@ int main(int argc,char **argv) {
     unlink_ok=unlink_inputs(second,0);
     detach_ok=unlink_inputs(second,1);
     validate_ok=validation_inputs(root);
+    struct candidate_walk validating={.validating=1};
+    if(candidate_siblings(root,NULL,0,&validating)!=validate_ok)return 115;
+    validation_visits=validating.visits;
+    if(!promoted_leader(first,&promotion_visits))return 116;
+    if(n==16 && !aliases) {
+        admitting=0;
+        struct lyd_node *list=NULL;
+        if(lyd_new_list(root,module,"item",0,&list,"K"))return 117;
+        for(unsigned j=0;j<16;++j) {
+            char value[8];
+            int len=snprintf(value,sizeof value,"%u",reverse?16-j:j);
+            if(len<0 || (size_t)len>=sizeof value || lyd_new_term(list,module,"value",value,0,NULL))return 118;
+        }
+        admitting=1;
+        unsigned exact=4096-17, short_by_one=exact+1;
+        if(!key_prefix(list,lyd_child(list),&key_visits) || key_visits!=17 ||
+                !key_prefix(list,NULL,&exact) || exact!=4096 ||
+                key_prefix(list,NULL,&short_by_one) || short_by_one!=4097)return 119;
+        unsigned before=allocations;
+        uint32_t options=0;
+        if(!json_inputs("{\"w:c\":{\"ll\":[\"A\",\"B\"]}}",&options) ||
+                !(options&LYD_PARSE_ORDERED))return 120;
+        json_allocations=allocations-before;
+        if(!term_inputs(root,module,"ll","A",LYD_NEW_VAL_CANON))return 121;
+        canon_allocations=allocations-before-json_allocations;
+        before=allocations;
+        if(!typed_hash(leaf->schema,"A",&typed_visits) ||
+                !typed_hash(list->schema,"[k='K']",&typed_visits))return 122;
+        typed_allocations=allocations-before;
+        admitting=0;
+        lyd_free_tree(list);
+        admitting=1;
+    }
     if(n==16 && !aliases) {
         /* Put a bucket collision ahead of both schema records. Only the
          * native winner matters, even when both records have the same owner. */
@@ -79,7 +114,7 @@ int main(int argc,char **argv) {
         if(!sorted_leader_matches(ht,first,&exact) || exact!=4096 ||
                 sorted_leader_matches(ht,first,&short_by_one) || short_by_one!=4097)return 109;
         unsigned total=0;
-        if(!destination_tree(root,&total) || total!=1+n+ht->size+2*ht->used+probes)return 110;
+        if(!destination_tree(root,&total) || total!=1+n+ht->size+2*ht->used+probes+n+1)return 110;
         admitting=0;
         if(lyht_remove(ht,&first,hash) || lyht_insert_no_check(ht,&first,hash,NULL) ||
                 lyd_find_sibling_val(second,second->schema,NULL,0,&winner) || winner!=second)return 111;
@@ -91,18 +126,20 @@ int main(int argc,char **argv) {
         admitting=0;
         if(lyd_unlink_siblings(first))return 113;
         struct lyd_node *last=first->prev;
-        unsigned exact=4096-(n-1), short_by_one=exact+1;
+        unsigned exact=4096-3*n, short_by_one=exact+1;
         admitting=1;
-        if(!sorted_unlink_source(last,&detached_visits) || detached_visits!=n-1 ||
+        if(!sorted_unlink_source(last,&detached_visits) || detached_visits!=3*n ||
                 !sorted_unlink_source(last,&exact) || exact!=4096 ||
                 sorted_unlink_source(last,&short_by_one) || short_by_one!=4097)return 114;
     }
 ''' if guarded else '/* Main has no candidate-admission traversal. */\n') + r'''
     admitting=0;
     printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
+           "\"validation_visits\":%u,\"promotion_visits\":%u,\"key_visits\":%u,\"json_allocations\":%u,\"canon_allocations\":%u,\"typed_allocations\":%u,\"typed_visits\":%u,"
            "\"visits\":%u,\"destination_visits\":%u,\"detached_visits\":%u,\"allocations\":%u,\"accepted\":%d,\"destination_ok\":%d,"
            "\"duplicate_ok\":%d,\"attach_ok\":%d,\"change_ok\":%d,\"unlink_ok\":%d,\"detach_ok\":%d,\"validate_ok\":%d}\n",
-           n,aliases,reverse,buckets,records,visits,destination_visits,detached_visits,allocations,accepted,destination_ok,
+           n,aliases,reverse,buckets,records,validation_visits,promotion_visits,key_visits,json_allocations,canon_allocations,typed_allocations,typed_visits,
+           visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations,accepted,destination_ok,
            duplicate_ok,attach_ok,change_ok,unlink_ok,detach_ok,validate_ok);
     return 0;
 }
@@ -120,7 +157,8 @@ int main(int argc,char **argv) {
                        '-lpcre2-8', '-lm', '-lpthread', '-ldl']
             result = subprocess.run(command, capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
-            for n, aliases in ((16, 0), (64, 0), (256, 0), (16, 32), (64, 128), (256, 512), (256, 637), (256, 638), (1024, 0)):
+            for n, aliases in ((16, 0), (64, 0), (256, 0), (16, 32), (64, 128), (256, 508), (256, 509), (256, 510), (256, 512),
+                               (252, 516), (253, 515), (254, 514), (256, 637), (256, 638), (1024, 0)):
                 for reverse in (0, 1):
                     result = subprocess.run([binary, str(n), str(aliases), str(reverse)], check=True, capture_output=True, text=True)
                     sample = json.loads(result.stdout)
@@ -129,16 +167,25 @@ int main(int argc,char **argv) {
                     assert sample['visits'] == min(4097, expected), sample
                     assert sample['accepted'] == int(expected <= 4096), sample
                     # Here the sole run's schema record is first in its bucket.
-                    destination = min(4097, expected + 2) if guarded else 0
+                    destination = min(4097, expected + 2 + n + 1) if guarded else 0
                     assert sample['destination_visits'] == destination, sample
-                    assert sample['detached_visits'] == (n - 1 if guarded and n >= 64 and not aliases else 0), sample
+                    assert sample['detached_visits'] == (3*n if guarded and n >= 64 and not aliases else 0), sample
                     remaining = 4096 - sample['destination_visits']
-                    for key in ('destination_ok', 'change_ok', 'validate_ok'):
-                        assert sample[key] == int(remaining >= 0), sample
+                    assert sample['destination_ok'] == int(remaining >= 0), sample
+                    assert sample['validate_ok'] == int(sample['validation_visits'] <= 4096), sample
                     if guarded:
+                        assert min(4097, destination + 2*n) <= sample['validation_visits'] <= 4097, sample
+                        assert sample['promotion_visits'] >= 4, sample
+                        promotion = sample['promotion_visits'] if reverse else 0
+                        assert sample['change_ok'] == int(remaining >= promotion), sample
+                        if n == 16 and not aliases:
+                            assert sample['key_visits'] == 17, sample
+                            assert sample['typed_visits'] == 8 and 0 < sample['typed_allocations'] <= 64, sample
+                            assert 0 < sample['json_allocations'] <= 16 and sample['canon_allocations'] <= 8, sample
                         assert sample['unlink_ok'] == int(remaining >= 1), sample
                         assert sample['detach_ok'] == int(remaining >= n - 1), sample
-                        assert sample['duplicate_ok'] == sample['attach_ok'] == int(remaining >= 2), sample
+                        assert sample['duplicate_ok'] == int(remaining >= 2), sample
+                        assert sample['attach_ok'] == int(remaining >= 2 + promotion), sample
                     samples.append({'revision': label} | sample)
     print(json.dumps({'candidate_work': samples}), flush=True)
     return samples

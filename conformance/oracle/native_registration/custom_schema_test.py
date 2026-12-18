@@ -138,7 +138,7 @@ def precondition_sweep(driver, plain):
             return bool(a and b and kind(a) in (1, 3) and a != b and
                         context(a) == context(b) and (kind(a) == 3 or kind(b) == 3 or parent(b) == a))
         if command == 'before':
-            return bool(a and b and a != b and kind(b) == 3 and context(a) == context(b))
+            return bool(a and b and a != b and kind(a) == kind(b) == 3 and context(a) == context(b))
         if command == 'schema': return bool(kind(a) == 1 and b and kind(b) != 3)
         if command == 'null-reads': return False  # all three owners have children
         if command in ('record', 'record-as'):

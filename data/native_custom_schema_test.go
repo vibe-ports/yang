@@ -336,7 +336,7 @@ func TestNativeCustomSchemaSweep(t *testing.T) {
 	if err := json.Unmarshal(out, &summary); err != nil || !summary.Passed || summary.Names != 21 || summary.Kinds != 9 || summary.Skips != 0 || summary.Valid != 470 || summary.Rejected != 672 || summary.Runs != 2284 {
 		t.Fatalf("incomplete sweep: %v, %s", err, out)
 	}
-	if p := summary.Preconditions; p.Contexts != 3 || p.Commands != 17 || p.Valid != 756 || p.Rejected != 2774 || p.Runs != 7320 || p.Skips != 0 {
+	if p := summary.Preconditions; p.Contexts != 3 || p.Commands != 17 || p.Valid != 744 || p.Rejected != 2786 || p.Runs != 7320 || p.Skips != 0 {
 		t.Fatalf("incomplete input validation sweep: %+v", p)
 	}
 	if a := summary.Admission; a.Aliased != 15 || a.Outputs != 5 || a.Historical != 4 || a.SourceKinds != 9 || a.DestinationKinds != 10 || a.Ancestries != 3 || a.Valid != 108 || a.Rejected != 764 || a.Runs != 3488 || a.Skips != 0 {

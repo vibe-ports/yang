@@ -509,7 +509,7 @@ def internal_build_allocations(rows, creations):
 # Fixed request expectations, independent of which observer records survive.
 # Zero counts are intentional: disabled resizing must remain disabled.
 RESIZES = {
-    "retained-null": 2, "retained-opaque": 2, "entry-guard": 1,
+    "entry-duplicate": 1, "retained-null": 2, "retained-opaque": 2, "entry-guard": 1,
     "remote-last": 1, "remote-nonlast": 1, "remote-last-results": 1,
     "remote-last-release": 1, "collision-build": 4, "collision-resize": 3,
     "repeated-pointer": 4, "collision-history-retained": 2,
@@ -545,10 +545,10 @@ PRIMITIVE_COUNTS = {
     'retained-opaque': (6, 4, 5, 16, 6, 0, 0, 5, 1, 4, 0, 4, 0, 0, 0, 0),
     'entry-guard': (5, 1, 4, 12, 0, 0, 0, 2, 2, 0, 2, 1, 0, 0, 0, 0),
     'entry-order': (8, 0, 8, 10, 0, 0, 0, 4, 2, 2, 4, 0, 0, 0, 0, 0),
-    'entry-opaque': (6, 3, 0, 0, 0, 0, 0, 4, 1, 3, 2, 3, 0, 0, 0, 0),
-    'entry-duplicate': (10, 1, 4, 5, 0, 0, 0, 9, 5, 4, 1, 1, 0, 0, 0, 0),
+    'entry-opaque': (4, 1, 0, 0, 0, 0, 0, 4, 1, 3, 0, 1, 0, 0, 0, 0),
+    'entry-duplicate': (13, 3, 8, 18, 5, 0, 0, 12, 6, 6, 1, 3, 0, 0, 0, 0),
     'entry-schema-lineage': (8, 0, 8, 10, 0, 0, 0, 2, 2, 2, 4, 0, 0, 0, 0, 0),
-    'collision-build': (22, 19, 21, 66, 37, 3, 4, 4, 1, 18, 2, 18, 15, 0, 0, 0),
+    'collision-build': (23, 19, 22, 67, 37, 3, 4, 4, 1, 18, 2, 18, 15, 0, 0, 0),
     'collision-history-retained': (6, 2, 6, 19, 5, 0, 0, 3, 1, 2, 1, 1, 0, 0, 0, 0),
     'collision-history-shrunk': (22, 18, 22, 68, 37, 0, 0, 4, 1, 18, 1, 17, 15, 0, 0, 0),
     'collision-resize': (21, 17, 21, 63, 33, 4, 5, 4, 1, 18, 1, 16, 15, 0, 0, 0),
@@ -567,12 +567,12 @@ PRIMITIVE_COUNTS = {
     'merge2-successor': (10, 3, 0, 0, 0, 0, 0, 5, 3, 7, 0, 3, 0, 0, 0, 0),
     'merge2-unsorted': (7, 2, 0, 0, 0, 0, 0, 4, 3, 3, 1, 2, 1, 0, 0, 0),
     'opaque-eligibility': (5, 4, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0),
-    'opaque-separated': (9, 2, 4, 12, 0, 0, 0, 4, 2, 2, 4, 1, 0, 0, 0, 0),
+    'opaque-separated': (8, 1, 4, 12, 0, 0, 0, 4, 2, 2, 3, 0, 0, 0, 0, 0),
     'opaque-threshold': (6, 1, 4, 5, 0, 0, 0, 4, 1, 3, 1, 0, 0, 0, 0, 0),
-    'remote-last-release': (8, 3, 6, 15, 4, 0, 0, 7, 3, 5, 0, 3, 1, 0, 0, 0),
-    'remote-last-results': (8, 3, 6, 15, 4, 0, 0, 7, 3, 5, 0, 3, 1, 0, 0, 0),
-    'remote-last': (8, 3, 6, 15, 4, 0, 0, 7, 3, 5, 0, 3, 1, 0, 0, 0),
-    'remote-nonlast': (9, 3, 6, 15, 4, 0, 0, 7, 3, 6, 0, 3, 1, 0, 0, 0),
+    'remote-last-release': (7, 2, 5, 14, 3, 0, 0, 5, 3, 4, 0, 2, 1, 0, 0, 0),
+    'remote-last-results': (7, 2, 5, 14, 3, 0, 0, 5, 3, 4, 0, 2, 1, 0, 0, 0),
+    'remote-last': (7, 2, 5, 14, 3, 0, 0, 5, 3, 4, 0, 2, 1, 0, 0, 0),
+    'remote-nonlast': (8, 2, 5, 14, 3, 0, 0, 5, 3, 5, 0, 2, 1, 0, 0, 0),
     'repeated-pointer': (21, 19, 21, 66, 36, 4, 5, 3, 1, 17, 2, 19, 15, 0, 0, 0),
     'resize-disabled': (1, 0, 0, 2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     'retained-address-reuse': (2, 1, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0),
@@ -588,9 +588,9 @@ LIFETIME_COUNTS = {
     'entry-guard': (1, 0, 0, 0),
     'entry-order': (2, 0, 0, 0),
     'entry-opaque': (0, 0, 0, 0),
-    'entry-duplicate': (1, 0, 0, 0),
+    'entry-duplicate': (2, 0, 0, 0),
     'entry-schema-lineage': (2, 0, 0, 0),
-    'collision-build': (3, 0, 0, 0),
+    'collision-build': (2, 0, 0, 0),
     'collision-history-retained': (1, 0, 0, 0),
     'collision-history-shrunk': (1, 0, 0, 0),
     'collision-resize': (2, 0, 0, 0),
@@ -635,7 +635,7 @@ EVENT_FIELDS = {
 # Completed-command/terminal snapshots with native errors, measured separately
 # for context diagnostics and the logging callback. All other requests have zero.
 ERROR_COUNTS = {
-    "collision-build": {5: (1, 1), 9: (0, 1), 42: (2, 4)},
+    "collision-build": {5: (1, 1), 43: (2, 4)},
     "collision-history-retained": {7: (1, 1)},
     "collision-history-shrunk": {39: (1, 1), 40: (2, 4)},
     "internal-build": {1: (1, 1), 3: (1, 1)},
@@ -1187,10 +1187,11 @@ def main():
             retained_reuse_evidence(rows)
         if name == "collision-build":
             assert any(r["event"] == "lyd_insert_hash_add.after" and r["rc"] == 6 for r in rows)
-            assert any(r["event"] == "lyht_find_next_with_collision_cb.after" and r["rc"] == 6 for r in rows)
+            assert all(r["rc"] != 6 for r in commands(rows, "lyht_find_next_with_collision_cb.after"))
+            assert commands(rows, "read.schema")[-1]["rc"] == 5
             validation = commands(rows, "validate")[0]
             assert validation["rc"] == 0 and validation["diagnostics"] == []
-            assert any("Internal error" in text(x.get("msg", "")) for x in validation.get("logs", []))
+            assert not validation.get("logs")
             assert all(n.get("flags", 0) & 4 == 0 for n in validation["nodes"] if n["id"] == 14)
         if name == "repeated-pointer":
             first, last = commands(rows, "validate")

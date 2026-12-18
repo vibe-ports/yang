@@ -4,5 +4,6 @@ list 2 1 i A
 child 3 2 0
 term 4 2 v V
 opaque 5 2 u A
-before 3 5
+opaque 7 2 x X
+frontier 2 5 3 4 7 mixed
 dup 6 4 1 4

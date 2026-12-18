@@ -5,7 +5,7 @@ term 2 1 p P
 term 4 1 ll QQ==
 opaque 6 1 first value
 opaque 7 1 second value
-before 4 6
+frontier 1 2 6 4 7 mixed
 schema 1 4
 instance 2 4
 instance 6 4
@@ -13,7 +13,7 @@ instance 6 4
 opaq-find 2 first
 opaq-find 2 second
 opaq-find 7 first
-before 2 6
+frontier 1 6 2 4 7 mixed
 opaq-find 6 first
 opaq-find 2 first
 unlink 7

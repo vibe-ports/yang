@@ -7,6 +7,8 @@ term 14 1 ll QQ==
 term 15 1 ll Qg==
 unlink 12
 unlink 13
+# Restore the instance lost at the schema-hash collision before validation.
+I 14
 validate 1
 term 100 1 v 0
 term 101 1 v 1
@@ -41,5 +43,6 @@ unlink 113
 unlink 114
 unlink 115
 change 11 RA==
-validate 1
+# The failed promotion no longer supplies an anchor. Observe the miss.
+schema 1 11
 print 1

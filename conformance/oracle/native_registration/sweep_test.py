@@ -341,13 +341,24 @@ class IdentitySweep(unittest.TestCase):
                 script += 'root 4 c\nlist 5 4 l y\n'
                 source = 6 if detached else 3
                 parent = 4 if flags & 4 and not detached else 5
+                prefix = script
                 script += f'dup 10 {source} {parent} {flags}\nprint 10\n'
                 with self.subTest(flags=flags, detached=detached):
+                    if detached and flags & 4:
+                        for verbose in (False, True):
+                            for plain, before in enumerate(self.pair(prefix, verbose=verbose)):
+                                result = native_run(COMPARISON_DRIVER if plain else DRIVER, instrumented=not plain,
+                                                    options=['--events' if verbose else '--quiet', '--event-schema'],
+                                                    input=script, capture_output=True, timeout=25)
+                                self.assertEqual(result.returncode, 4)
+                                self.assertEqual(decode_rows(result.stdout), before)
+                        counts[flags, detached] = 'refused'
+                        continue
                     rows, plain = self.pair(script, verbose=True)
                     row = check.commands(rows, 'dup')[-1]
                     measured = Counter(r['event'] for r in rows)
                     expected = [0] * len(check.PRIMITIVES)
-                    schedule = ((9, 7, 4, 1) if flags & 4 else (8, 6, 4, 1)) if detached else ((11, 8, 5, 2) if flags & 4 else (7, 5, 4, 1))
+                    schedule = (8, 6, 4, 1) if detached else ((11, 8, 5, 2) if flags & 4 else (7, 5, 4, 1))
                     for index, count in zip((0, 7, 8, 9), schedule, strict=True): expected[index] = count
                     counts[flags, detached] = tuple(measured[p + '.before'] for p in check.PRIMITIVES)
                     for suffix in ('.before', '.after'):
@@ -357,11 +368,9 @@ class IdentitySweep(unittest.TestCase):
                     if flags & 4:
                         self.assertEqual(out['creation_operation'], row['operation'])
                         self.assertEqual(text(out['value']), 'x')
-                        self.assertEqual(out['creation_ordinal'], 1 if detached else 2)
-                        if detached: self.assertEqual(out['parent'], 0)
-                        else:
-                            nodes = {n['generation']: n for n in row['nodes']}
-                            self.assertEqual(nodes[out['parent']]['parent'], check.by_handle(row)[4]['generation'])
+                        self.assertEqual(out['creation_ordinal'], 2)
+                        nodes = {n['generation']: n for n in row['nodes']}
+                        self.assertEqual(nodes[out['parent']]['parent'], check.by_handle(row)[4]['generation'])
                     else:
                         self.assertNotEqual(out['creation_operation'], row['operation'])
                         self.assertEqual(text(out['value']), 'y')

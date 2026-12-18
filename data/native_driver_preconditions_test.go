@@ -170,7 +170,7 @@ func TestNativeDriverFailedContextParent(t *testing.T) {
 }
 
 // Skipping context-setup callbacks must preserve unrelated allocation evidence
-// from data operations. collision-build has three actual allocation callbacks;
+// from data operations. collision-build has two actual allocation callbacks;
 // the untouched build cannot observe these internal callbacks.
 func TestNativeDriverUnrelatedAllocationEvidence(t *testing.T) {
 	script, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "collision-build.calls"))
@@ -188,7 +188,7 @@ func TestNativeDriverUnrelatedAllocationEvidence(t *testing.T) {
 			}
 			want := 0
 			if build == "instrumented" {
-				want = 3
+				want = 2
 			}
 			if count != want {
 				t.Fatalf("native allocation callbacks=%d, want %d", count, want)

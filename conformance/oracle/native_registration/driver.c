@@ -512,11 +512,27 @@ static cJSON *table_json(const struct ly_ht *ht)
 
 void nr_working_rb(const void *root) { working_rb=root; }
 
-static struct nr_rb *rb_root(struct nr_rb *r)
+static const struct nr_rb *rb_root(const struct nr_rb *r)
 {
     unsigned visits=0;
     while(r && r->parent) {if(++visits>4096)exit(97);r=r->parent;}
     return r;
+}
+
+/* lyds_create_metadata uses the built-in yang annotation. A same-named
+ * extension is not a storage contract. Check both the defining module and
+ * the compiled type selected by lyd_create_meta before LYD_VALUE_GET. */
+static const struct nr_rb *sorting_tree(const struct lyd_meta *meta)
+{
+    const struct lysc_ext_instance *annotation=meta->annotation;
+    const struct lysc_type *type=NULL;
+    if(!annotation || !annotation->module || strcmp(annotation->module->name,"yang") ||
+            annotation!=lyd_get_meta_annotation(annotation->module,"lyds_tree",9) ||
+            lyplg_ext_get_storage(annotation,LY_STMT_TYPE,sizeof type,(const void **)&type) ||
+            !type || type!=meta->value.realtype)exit(4);
+    struct lyd_value_lyds_tree *tree;
+    LYD_VALUE_GET(&meta->value,tree);
+    return tree?(const void *)tree->rbt:NULL;
 }
 
 static cJSON *node_json(unsigned i)
@@ -541,14 +557,13 @@ static cJSON *node_json(unsigned i)
     cJSON *metas=cJSON_AddArrayToObject(j,"metadata"); for(const struct lyd_meta *m=n->meta;m;m=m->next) {
         if(!cJSON_AddItemToArray(metas,raw_bytes_value(m->name)))exit(91);
         if(!strcmp(m->name,"lyds_tree")) {
-            struct lyd_value_lyds_tree *lt; LYD_VALUE_GET(&m->value,lt);
             cJSON *rb=cJSON_AddArrayToObject(j,"rb");
-            struct nr_rb *stack[4096];unsigned count=0,visits=0;
-            struct nr_rb *stored=lt?(void*)lt->rbt:NULL, *root=rb_root(stored);
+            const struct nr_rb *stack[4096];unsigned count=0,visits=0;
+            const struct nr_rb *stored=sorting_tree(m), *root=rb_root(stored);
             number(j,"rb_stored_root",identity(stored?stored->dnode:NULL));
             number(j,"rb_root",identity(root?root->dnode:NULL));
             if(root)stack[count++]=root;
-            while(count) {if(++visits>4096)exit(97);struct nr_rb *r=stack[--count];cJSON *rj=cJSON_CreateObject();number(rj,"owner",i);number(rj,"node",identity(r->dnode));number(rj,"parent",identity(r->parent?r->parent->dnode:NULL));number(rj,"left",identity(r->left?r->left->dnode:NULL));number(rj,"right",identity(r->right?r->right->dnode:NULL));number(rj,"color",r->color);cJSON_AddItemToArray(rb,rj);if(count+2>4096)exit(97);if(r->right)stack[count++]=r->right;if(r->left)stack[count++]=r->left;}
+            while(count) {if(++visits>4096)exit(97);const struct nr_rb *r=stack[--count];cJSON *rj=cJSON_CreateObject();number(rj,"owner",i);number(rj,"node",identity(r->dnode));number(rj,"parent",identity(r->parent?r->parent->dnode:NULL));number(rj,"left",identity(r->left?r->left->dnode:NULL));number(rj,"right",identity(r->right?r->right->dnode:NULL));number(rj,"color",r->color);cJSON_AddItemToArray(rb,rj);if(count+2>4096)exit(97);if(r->right)stack[count++]=r->right;if(r->left)stack[count++]=r->left;}
         }
     }
     return j;
@@ -830,12 +845,15 @@ static int require_parent(unsigned handle)
 }
 
 /* Native entry contracts, audited against the pinned sources in README.
- * All walks share the existing 4096-node traversal cap. They inspect only live
- * storage, allocate nothing, and run before output/reuse/native mutation. */
+ * Tree walks share the existing 4096-visit cap. They inspect only live
+ * storage, allocate nothing, and run before output/reuse/native mutation.
+ * Text decoding and temporary typed values are bounded separately below. */
 struct candidate_walk {
     unsigned visits;
     const struct ly_ctx *context;
-    int foreign, opaque;
+    int foreign, opaque, validating;
+    int recursive, indexed, zero_member;
+    const struct lysc_node *no_lyds;
 };
 
 static int candidate_tree(const struct lyd_node *, int, struct candidate_walk *);
@@ -872,6 +890,90 @@ static int sorted_leader_matches(const struct ly_ht *ht, const struct lyd_node *
     return 0;
 }
 
+/* A positional key read must see the exact compiled prefix. Check the
+ * entire physical sequence too: neither a repeated nor a late key belongs
+ * to it. An optional required key must be this very allocation. */
+static int key_prefix(const struct lyd_node *list, const struct lyd_node *required, unsigned *visits)
+{
+    if(!node_kind(list,LYS_LIST))return 0;
+    const struct lysc_node *key=lysc_node_child(list->schema);
+    for(const struct lyd_node *n=lyd_child(list);n;n=n->next) {
+        if(++*visits>4096)return 0;
+        if(lysc_is_key(key)) {
+            if(n->schema!=key || lyd_parent(n)!=list)return 0;
+            if(n==required)required=NULL;
+            key=key->next;
+        } else if(lysc_is_key(n->schema))return 0;
+    }
+    return !required && !lysc_is_key(key);
+}
+
+/* In-order traversal must consume the physical run exactly. Charge each
+ * descent once. A reciprocal edge is checked before following it, including
+ * when ascending from a leaf. No recursion or allocation per RB member. */
+static int run_members(const struct lyd_node *first, const struct nr_rb *root, unsigned *visits)
+{
+    if(root->parent)return 0;
+    const struct lyd_node *member=first;
+    const struct nr_rb *node=root, *from=NULL;
+    while(node) {
+        const struct nr_rb *next;
+        if(from==node->parent) {
+            if(++*visits>4096 || (node->left && node->left==node->right))return 0;
+            if(node->left) {
+                if(node->left->parent!=node)return 0;
+                from=node;node=node->left;continue;
+            }
+        }
+        if(from==node->parent || from==node->left) {
+            if(!member || member->schema!=first->schema || member!=node->dnode)return 0;
+            member=member->next;
+            if(node->right && node->right->parent!=node)return 0;
+            next=node->right?node->right:node->parent;
+        } else {
+            if(from!=node->right)return 0;
+            next=node->parent;
+        }
+        from=node;node=next;
+    }
+    return !member || member->schema!=first->schema;
+}
+
+/* Per-sibling-set state. The schema registry is bounded to 255 entries.
+ * Each physical node has already appeared in a completed snapshot. */
+struct run_state {
+    const struct lysc_node *previous;
+    uint64_t seen[4];
+    int opaque;
+};
+
+static int run_input(struct run_state *state, const struct lyd_node *node, const struct ly_ht *ht,
+        struct candidate_walk *walk)
+{
+    const struct lysc_node *schema=node->schema;
+    int first=schema!=state->previous;
+    state->previous=schema;
+    if(!schema) {state->opaque=1;return 1;}
+    if(walk->validating && state->opaque)return 0;
+    int sorted=lyds_is_supported(node);
+    if(first) {
+        unsigned id=schema_identity(schema);
+        uint64_t bit=UINT64_C(1)<<(id%64);
+        int seen=(state->seen[id/64]&bit)!=0;
+        if(seen && (sorted || ht))return 0;
+        state->seen[id/64]|=bit;
+        if(ht ? !sorted_leader_matches(ht,node,&walk->visits) : state->opaque && !seen)return 0;
+    }
+    if(!sorted)return 1;
+    for(const struct lyd_meta *m=node->meta;m;m=m->next) {
+        if(++walk->visits>4096)return 0;
+        if(strcmp(m->name,"lyds_tree"))continue;
+        const struct nr_rb *root=sorting_tree(m);
+        if(root && (!first || walk->no_lyds==schema || !run_members(node,root,&walk->visits)))return 0;
+    }
+    return 1;
+}
+
 /* Walk native buckets, not the retained occurrence journal. Charge empty
  * buckets and every chain edge too, including repeated aliases and cycles. */
 static int candidate_table(const struct ly_ht *ht, const struct lyd_node *owner,
@@ -896,22 +998,48 @@ static int candidate_table(const struct ly_ht *ht, const struct lyd_node *owner,
     return 1;
 }
 
-/* Identify each sorting leader by physical order, independently of the
- * table. Without a table, lyd_find_sibling_schema stops at the first opaque
- * sibling, even if a scripted "before" has put a sorted run after it. */
+/* lyd_validate_duplicates starts with semantic equality even for its
+ * first find. A distinct, equivalent new instance is a valid starting
+ * record. Check representations before invoking the native callback. */
+static int validation_record(const struct ly_ht *ht, const struct lyd_node *node, unsigned *visits)
+{
+    if(++*visits>4096)return 0;
+    for(uint32_t slot=ht->hlists[node->hash & (ht->size-1)].first;slot!=LYHT_NO_RECORD;) {
+        if(++*visits>4096 || slot>=ht->size)return 0;
+        const struct ly_ht_rec *rec=lyht_get_rec(ht->recs,ht->rec_size,slot);
+        if(rec->hash==node->hash) {
+            const struct lyd_node *candidate=NULL;
+            memcpy(&candidate,rec->val,sizeof candidate);
+            if(candidate==node)return 1;
+            if(!candidate || !candidate->schema || lyd_parent(candidate)!=lyd_parent(node))return 0;
+            if(candidate->schema==node->schema) {
+                if(node_kind(candidate,LYS_LIST) && !key_prefix(candidate,NULL,visits))return 0;
+                if(lyd_hash_table_val_equal(&node,&candidate,0,NULL))return 1;
+            }
+        }
+        slot=rec->next;
+    }
+    return 0;
+}
+
 static int candidate_siblings(const struct lyd_node *first, const struct ly_ht *ht,
         int comparison, struct candidate_walk *walk)
 {
-    const struct lysc_node *previous=NULL;
-    int opaque=0;
+    struct run_state state={0};
     for(const struct lyd_node *child=first;child;child=child->next) {
         if(!candidate_tree(child,comparison,walk))return 0;
-        if(comparison)continue;
-        if(child->schema!=previous && lyds_is_supported(child)) {
-            if(ht ? !sorted_leader_matches(ht,child,&walk->visits) : opaque)return 0;
+        if(comparison) {
+            /* Recursive sibling comparison may turn a physical member
+             * into a lookup target on the other operand's child table. */
+            if(walk->recursive && !child->hash && lyds_is_supported(child) &&
+                    (node_kind(child,LYS_LIST) || (child->schema->flags&LYS_CONFIG_W)))walk->zero_member=1;
+            continue;
         }
-        previous=child->schema;
-        if(!child->schema)opaque=1;
+        if(!run_input(&state,child,ht,walk))return 0;
+        if(!walk->validating || !child->schema)continue;
+        if(child->parent && !node_kind(lyd_parent(child),LYD_NODE_INNER))return 0;
+        if(ht && (child->flags&LYD_NEW) && !lysc_is_dup_inst_list(child->schema) &&
+                !validation_record(ht,child,&walk->visits))return 0;
     }
     return 1;
 }
@@ -920,6 +1048,7 @@ static int candidate_tree(const struct lyd_node *node, int comparison, struct ca
 {
     if(!node)return 1;
     if(++walk->visits>4096)return 0;
+    if(node_kind(node,LYS_LIST) && !key_prefix(node,NULL,&walk->visits))return 0;
     if(comparison) {
         if(!walk->context)walk->context=LYD_CTX(node);
         walk->foreign|=walk->context!=LYD_CTX(node);
@@ -933,6 +1062,7 @@ static int candidate_tree(const struct lyd_node *node, int comparison, struct ca
         }
     }
     const struct ly_ht *ht=node_kind(node,LYD_NODE_INNER)?((const struct lyd_node_inner*)node)->children_ht:NULL;
+    if(comparison && ht)walk->indexed=1;
     return candidate_siblings(lyd_child(node),ht,comparison,walk) && candidate_table(ht,node,comparison,walk);
 }
 
@@ -950,24 +1080,59 @@ static int destination_inputs(const struct lyd_node *parent)
     return destination_tree(parent,&visits);
 }
 
-static int comparison_inputs(const struct lyd_node *left, const struct lyd_node *right)
+static int comparison_inputs(const struct lyd_node *left, const struct lyd_node *right, uint32_t options)
 {
     if(!left || !right)return 1; /* native NULL short circuit */
-    struct candidate_walk walk={0};
-    return candidate_tree(left,1,&walk) && candidate_tree(right,1,&walk);
+    struct candidate_walk walk={.recursive=options&LYD_COMPARE_FULL_RECURSION};
+    if(!candidate_tree(left,1,&walk))return 0;
+    /* lyd_compare_siblings_ searches the right table for a left target. */
+    walk.recursive=0;
+    walk.indexed=0;
+    return candidate_tree(right,1,&walk) && !(walk.indexed && walk.zero_member);
 }
 
-static int instance_inputs(const struct lyd_node *start, const struct lyd_node *target)
+/* Typed lookup hashes a temporary instance, not the schema handle. Use
+ * the same pinned constructors as lyd_find_sibling_val. Keep this scratch
+ * allocation out of the replay and restore both observers before the real
+ * request. Invalid text still goes to the public API for its diagnostics. */
+static int typed_hash(const struct lysc_node *schema, const char *value, unsigned *visits)
+{
+    size_t len=strlen(value);
+    if(len>4096-*visits)return 0;
+    *visits+=(unsigned)len;
+    struct lyd_node *temporary=NULL;
+    uint32_t quiet=0, *previous=ly_temp_log_options(&quiet);
+    int observing=enabled;
+    enabled=0;
+    LY_ERR rc=schema->nodetype==LYS_LEAFLIST?
+            lyd_create_term(schema,NULL,value,len*8,0,1,NULL,LY_VALUE_JSON,NULL,LYD_HINT_DATA,NULL,&temporary):
+            lyd_create_list2(schema,value,len,1,&temporary);
+    int valid=rc?(rc!=LY_EMEM && rc!=LY_EINT):temporary && temporary->hash;
+    lyd_free_tree(temporary);
+    enabled=observing;
+    ly_temp_log_options(previous);
+    return valid;
+}
+
+static int instance_inputs(const struct lyd_node *start, const struct lyd_node *target, const char *value)
 {
     if(!start)return 1; /* native checks the target then returns ENOTFOUND */
-    const struct lyd_node *first=lyd_first_sibling(start);
-    struct candidate_walk walk={0};
+    struct candidate_walk walk={.recursive=lysc_is_dup_inst_list(target->schema)};
+    const struct lyd_node *first=start;
+    if(first->parent)first=lyd_child(lyd_parent(first));
+    else while(first->prev && first->prev->next) {
+        if(++walk.visits>4096)return 0;
+        first=first->prev;
+    }
     if(!candidate_tree(target,1,&walk))return 0;
     for(const struct lyd_node *n=first;n;n=n->next)
         if(!candidate_tree(n,1,&walk))return 0;
     const struct lyd_node *parent=lyd_parent(start);
     const struct ly_ht *ht=node_kind(parent,LYD_NODE_INNER)?((const struct lyd_node_inner*)parent)->children_ht:NULL;
-    return candidate_table(ht,parent,1,&walk);
+    if(!candidate_table(ht,parent,1,&walk) || (walk.indexed && walk.zero_member))return 0;
+    if(!ht || !target->schema || (start->schema &&
+            !lyd_compare_schema_equal(lysc_data_parent(start->schema),lysc_data_parent(target->schema),1)))return 1;
+    return value?typed_hash(target->schema,value,&walk.visits):target->hash!=0;
 }
 
 static int acyclic_destination(const struct lyd_node *parent, const struct lyd_node *node, unsigned *visits)
@@ -978,45 +1143,99 @@ static int acyclic_destination(const struct lyd_node *parent, const struct lyd_n
     return 1;
 }
 
-static int sorting_inputs(const struct lyd_node *node, unsigned *visits)
+/* Unlinking the first instance removes one full-hash occurrence and
+ * then one schema occurrence. Promotion appends the successor unless it
+ * already has a record. Only the earliest surviving schema match wins. */
+static int promoted_leader(const struct lyd_node *node, unsigned *visits)
 {
-    if(node->parent)return destination_tree(lyd_parent(node),visits);
-    /* A detached sibling chain has no parent table. Check only the prefix
-     * that the linear schema lookup must cross to reach this run. */
-    while(node->prev && node->prev->next) {
-        if(++*visits>4096 || !node->prev->schema)return 0;
-        node=node->prev;
+    if(!node_kind(lyd_parent(node),LYD_NODE_INNER) || !node_kind(node,LYS_LIST|LYS_LEAFLIST) ||
+            (node->prev->next && node->prev->schema==node->schema))return 1;
+    const struct ly_ht *ht=((const struct lyd_node_inner *)node->parent)->children_ht;
+    if(!ht)return 1;
+    const struct lyd_node *successor=node->next && node->next->schema==node->schema?node->next:NULL;
+    uint32_t hash=schema_lookup_hash(node->schema);
+    /* A checked shrink after the full-hash removal coalesces repeated
+     * pointer/hash pairs before the simple-hash removal. */
+    int shrink=ht->resize==2 && ht->size>LYHT_MIN_SIZE && ht->used &&
+            ((ht->used-1)*LYHT_HUNDRED_PERCENTAGE)/ht->size<LYHT_SHRINK_PERCENTAGE;
+    for(unsigned phase=0;phase<2;++phase) {
+        uint32_t wanted=phase?hash:node->hash;
+        if(++*visits>4096)return 0;
+        int removed=0;
+        for(uint32_t slot=ht->hlists[wanted & (ht->size-1)].first;slot!=LYHT_NO_RECORD;) {
+            if(++*visits>4096 || slot>=ht->size)return 0;
+            const struct ly_ht_rec *rec=lyht_get_rec(ht->recs,ht->rec_size,slot);
+            slot=rec->next;
+            if(rec->hash!=wanted)continue;
+            const struct lyd_node *candidate=NULL;
+            memcpy(&candidate,rec->val,sizeof candidate);
+            if(!candidate || candidate->schema!=node->schema)continue;
+            if(!phase) {
+                if(candidate==node) {removed=1;break;}
+            } else if(candidate==node && (shrink || removed<1+(node->hash==hash))) {
+                ++removed;
+            } else return removed>=1+(node->hash==hash) && candidate==successor;
+        }
+        if(removed<1+(phase && node->hash==hash))return 0;
     }
-    return node->prev!=NULL;
+    return 1;
 }
 
-/* lyd_unlink and lyd_unlink_siblings look up a leader only for a non-first
- * sorted instance. Removing the first uses the node itself. */
+/* Removal of a first instance does not query the parent table. Check the
+ * physical run and its RB membership even then. Detached lookup must cross
+ * the whole linear prefix and select the same contiguous run. */
+static int physical_runs(const struct lyd_node *node, unsigned *visits)
+{
+    struct candidate_walk walk={.visits=*visits};
+    struct run_state state={0};
+    if(node->parent)node=lyd_child(lyd_parent(node));
+    else while(node->prev && node->prev->next) {
+        if(++walk.visits>4096)goto invalid;
+        node=node->prev;
+    }
+    for(;node;node=node->next) {
+        if(++walk.visits>4096 || !run_input(&state,node,NULL,&walk) ||
+                (lyds_is_supported(node) && node_kind(node,LYS_LIST) && !key_prefix(node,NULL,&walk.visits)))goto invalid;
+    }
+    *visits=walk.visits;
+    return 1;
+invalid:
+    *visits=walk.visits;
+    return 0;
+}
+
+static int sorting_inputs(const struct lyd_node *node, unsigned *visits)
+{
+    return node->parent?destination_tree(lyd_parent(node),visits):physical_runs(node,visits);
+}
+
 static int sorted_unlink_source(const struct lyd_node *node, unsigned *visits)
 {
     if(!lyds_is_supported(node))return 1;
     if(!node->prev)return 0;
-    if(!node->prev->next || node->prev->schema!=node->schema)return 1;
+    if(!node->prev->next || node->prev->schema!=node->schema)return physical_runs(node,visits);
     return sorting_inputs(node,visits);
 }
 
-/* lyd_change_node_value reorders the list that owns a key. A singleton
- * target takes the hash-only path even if the parent has retained records. */
 static int change_inputs(const struct lyd_node *term)
 {
+    unsigned visits=0;
     const struct lyd_node *target=NULL;
     if(node_kind(term,LYS_LEAFLIST))target=term;
-    else if(lysc_is_key(term->schema) && term->parent)target=lyd_parent(term);
+    else if(lysc_is_key(term->schema) && term->parent) {
+        target=lyd_parent(term);
+        if(!key_prefix(target,term,&visits))return 0;
+    }
     if(!target)return 1;
     if(!target->prev)return 0;
-    if(LYD_NODE_IS_ALONE(target) || !lyds_is_supported(target))return 1;
-    unsigned visits=0;
-    return sorting_inputs(target,&visits);
+    if(!lyds_is_supported(target))return 1;
+    if(LYD_NODE_IS_ALONE(target))return physical_runs(target,&visits);
+    return sorting_inputs(target,&visits) && promoted_leader(target,&visits);
 }
 
 static int validation_inputs(const struct lyd_node *node)
 {
-    struct candidate_walk walk={0};
+    struct candidate_walk walk={.validating=1};
     const struct lyd_node *top=node;
     while(top->parent) {
         if(++walk.visits>4096)return 0;
@@ -1034,10 +1253,14 @@ static int attachment_inputs(const struct lyd_node *parent, const struct lyd_nod
     int siblings=!node->parent && !node->prev->next && node->next;
     unsigned visits=0;
     if(!destination_tree(parent,&visits))return 0;
-    if(!siblings && lyd_parent(node)!=parent && !sorted_unlink_source(node,&visits))return 0;
+    if(siblings) {
+        if(!physical_runs(node,&visits))return 0;
+    } else if(lyd_parent(node)==parent) {
+        if(!promoted_leader(node,&visits))return 0;
+    } else if(!sorted_unlink_source(node,&visits))return 0;
     for(const struct lyd_node *n=node;n;n=siblings?n->next:NULL) {
         if(++visits>4096 || LYD_CTX(parent)!=LYD_CTX(n) || !acyclic_destination(parent,n,&visits))return 0;
-        if(lysc_is_key(n->schema) && n->parent)return 0;
+        if(lysc_is_key(n->schema) && (n->parent || parent->schema))return 0;
         if(n->schema && parent->schema && lysc_data_parent(n->schema)!=parent->schema)return 0;
     }
     return 1;
@@ -1078,17 +1301,8 @@ static int duplicate_tree(const struct lyd_node *node, const struct ly_ctx *dest
 {
     if(++*visits>4096 || !duplicate_schema(node->schema,destination,parent,mapped,visits))return 0;
     if(parent && *mapped && lysc_data_parent(*mapped)!=parent)return 0;
-    /* Native hashing and shallow list copies assume the compiled keys occupy
-     * the initial data positions. Validate just those positions for every list
-     * copied, including recursive children and WITH_PARENTS ancestors. */
-    if(node_kind(node,LYS_LIST)) {
-        const struct lyd_node *key=lyd_child(node);
-        for(const struct lysc_node *schema_key=lysc_node_child(node->schema);
-                schema_key && lysc_is_key(schema_key);schema_key=schema_key->next) {
-            if(++*visits>4096 || !key || key->schema!=schema_key || lyd_parent(key)!=node)return 0;
-            key=key->next;
-        }
-    }
+    if(node_kind(node,LYS_LIST) && !key_prefix(node,NULL,visits))return 0;
+    if(*mapped && lysc_is_key((*mapped)) && !lysc_is_key(node->schema))return 0;
     /* Native copies list keys even without RECURSIVE. Child lookups start at
      * the newly mapped parent, including when the original ancestry is absent. */
     for(const struct lyd_node *child=lyd_child(node);child;child=child->next) {
@@ -1123,7 +1337,10 @@ static int duplicate_key(const struct lyd_node *source, const struct lysc_node *
     if(!existing)return 1; /* duplicate_tree already checked the copied list's key prefix */
     for(const struct lyd_node *key=lyd_child(existing);key && lysc_is_key(key->schema);key=key->next) {
         if(++*visits>4096)return 0;
-        if(key->schema==mapped)return 1;
+        if(key->schema==mapped) {
+            const struct ly_ht *ht=((const struct lyd_node_inner *)existing)->children_ht;
+            return !ht || sorted_leader_matches(ht,key,visits);
+        }
     }
     return 0;
 }
@@ -1148,7 +1365,10 @@ static int duplicate_inputs(const struct lyd_node *source, const struct lyd_node
         const struct ly_ctx *destination, uint32_t options)
 {
     unsigned visits=0;
-    if(parent && (LYD_CTX(parent)!=destination || !destination_tree(parent,&visits)))return 0;
+    if(options & ~(LYD_DUP_RECURSIVE|LYD_DUP_NO_META|LYD_DUP_WITH_PARENTS|LYD_DUP_WITH_FLAGS|
+            LYD_DUP_NO_EXT|LYD_DUP_WITH_PRIV|LYD_DUP_NO_LYDS))return 0;
+    if((options&LYD_DUP_WITH_PARENTS) && !source->parent && lysc_is_key(source->schema))return 0;
+    if(parent && LYD_CTX(parent)!=destination)return 0;
     /* Retain the existing direct-parent contract for compiled nested sources:
      * an opaque destination cannot supply their compiled data ancestry. */
     if(!(options&LYD_DUP_WITH_PARENTS) && parent && !parent->schema &&
@@ -1179,6 +1399,12 @@ static int duplicate_inputs(const struct lyd_node *source, const struct lyd_node
         if(!matched)return 0;
     }
     if(!duplicate_tree(source,destination,local_parent,options,&mapped,&visits))return 0;
+    if(parent) {
+        struct candidate_walk walk={.visits=visits};
+        if(existing_parent && (options&LYD_DUP_NO_LYDS))walk.no_lyds=mapped;
+        if(!candidate_tree(parent,0,&walk))return 0;
+        visits=walk.visits;
+    }
     return !lysc_is_key(source->schema) || !has_local_parent ||
             duplicate_key(source,mapped,local_parent,existing_parent,&visits);
 }
@@ -1196,11 +1422,33 @@ static int before_inputs(const struct lyd_node *sibling, const struct lyd_node *
 {
     unsigned visits=0;
     if(sibling==node || LYD_CTX(sibling)!=LYD_CTX(node) || !acyclic_destination(lyd_parent(sibling),node,&visits))return 0;
+    if(!node->schema && sibling->schema)return 0;
     if(node->schema) {
         const struct lyd_node *parent=lyd_parent(sibling);
         if(parent && parent->schema && lysc_data_parent(node->schema)!=parent->schema)return 0;
         if(!(node->schema->nodetype&(LYS_LIST|LYS_LEAFLIST)) || !(node->schema->flags&LYS_ORDBY_USER))return 0;
         if(sibling->schema && node->schema!=sibling->schema)return 0;
+        if(!sibling->schema) {
+            /* The first opaque anchor must follow the last instance of
+             * this schema, or occupy its schema-order insertion position. */
+            const struct lyd_node *prev=sibling->prev;
+            if(prev==node && prev->next)prev=prev->prev;
+            if(prev->next && !prev->schema)return 0;
+            if(prev->next && prev->schema!=node->schema) {
+                for(const struct lyd_node *n=prev;n->next;n=n->prev) {
+                    if(++visits>4096 || (n!=node && (!n->schema || n->schema==node->schema)))return 0;
+                }
+                const struct lysc_node *schema=node->schema;
+                uint32_t options=schema->flags&LYS_IS_OUTPUT?LYS_GETNEXT_OUTPUT:0;
+                while((schema=lys_getnext(schema,lysc_data_parent(node->schema),
+                        node->schema->module->compiled,options))) {
+                    if(++visits>4096 || prev->schema==schema)return 0;
+                }
+            }
+        }
+    }
+    for(const struct lyd_node *n=sibling;n && !sibling->schema;n=n->next) {
+        if(++visits>4096 || (n!=node && n->schema))return 0;
     }
     return 1;
 }
@@ -1312,6 +1560,88 @@ static int read_request_line(char *line, size_t capacity)
     line[len]=0;return len || byte!=EOF;
 }
 
+/* scanf's unsigned conversion alone would accept a negative or wrapped
+ * mask. The wire token must represent one complete uint32. */
+static int option_token(const char *arg)
+{
+    if(*arg=='+')++arg;
+    if(!*arg)return 0;
+    uint32_t mask=0;
+    for(;*arg;++arg) {
+        unsigned digit=(unsigned)(*arg-'0');
+        if(digit>9 || mask>(UINT32_MAX-digit)/10)return 0;
+        mask=mask*10+digit;
+    }
+    return 1;
+}
+
+static int term_inputs(const struct lyd_node *parent, const struct lys_module *module,
+        const char *name, const char *value, uint32_t options)
+{
+    if(options & ~(LYD_NEW_VAL_OUTPUT|LYD_NEW_VAL_STORE_ONLY|LYD_NEW_VAL_CANON))return 0;
+    const struct lysc_node *schema=lys_find_child(module->ctx,parent?parent->schema:NULL,module,NULL,
+            0,name,0,options&LYD_NEW_VAL_OUTPUT?LYS_GETNEXT_OUTPUT:0);
+    /* Lists are constructed with all their keys. Another key insertion
+     * would rehash and register an already complete list a second time. */
+    if(lysc_is_key(schema))return 0;
+    if(!(options&LYD_NEW_VAL_CANON))return 1;
+    if(!schema || !(schema->nodetype&LYD_NODE_TERM))return 0;
+    const char *canonical=NULL;
+    LY_ERR rc=lyd_value_validate3(schema,value,strlen(value),LY_VALUE_JSON,NULL,LYD_HINT_DATA,
+            NULL,0,NULL,&canonical);
+    int valid=(!rc || rc==LY_EINCOMPLETE) && canonical && !strcmp(value,canonical);
+    if(canonical && lydict_remove(module->ctx,canonical))return 0;
+    return valid;
+}
+
+/* The 1023-byte line bounds JSON decoding. Walk the compiled data children
+ * in order, not declaration text (choice/case and key order matter). The
+ * cursor advances only forward within each object, including list items.
+ * Metadata members do not occupy a sibling position. */
+static int json_order(const cJSON *object, const struct lysc_node *parent, unsigned *visits,
+        uint32_t *options)
+{
+    if(!cJSON_IsObject(object))return 1;
+    const struct lysc_node *last=NULL;
+    for(const cJSON *item=object->child;item;item=item->next) {
+        if(++*visits>4096)return 0;
+        const char *name=item->string, *colon=strchr(name,':');
+        if(*name=='@')continue;
+        const struct lysc_node *schema=NULL;
+        if(colon && colon!=name && colon[1])
+            schema=lys_find_child(ctx,parent,NULL,name,(uint32_t)(colon-name),colon+1,0,0);
+        else if(!colon && parent)
+            schema=lys_find_child(ctx,parent,parent->module,NULL,0,name,0,0);
+        if(!schema || (schema->nodetype&LYD_NODE_ANY)) {*options=LYD_PARSE_ONLY;continue;}
+        if(!parent && last && last->module!=schema->module) {
+            if(strcmp(last->module->name,schema->module->name)>0)return 0;
+            last=NULL;
+        }
+        while(last!=schema) {
+            if(++*visits>4096)return 0;
+            last=lys_getnext(last,parent,schema->module->compiled,0);
+            if(!last)return 0;
+        }
+        if(schema->nodetype==LYS_LIST && cJSON_IsArray(item)) {
+            for(const cJSON *entry=item->child;entry;entry=entry->next)
+                if(++*visits>4096 || !json_order(entry,schema,visits,options))return 0;
+        } else if((schema->nodetype&LYD_NODE_INNER) && !json_order(item,schema,visits,options))return 0;
+    }
+    return 1;
+}
+
+static int json_inputs(const char *text, uint32_t *options)
+{
+    unsigned visits=0;
+    cJSON *object=cJSON_ParseWithOpts(text,NULL,1);
+    /* Preserve native diagnostics on malformed input. Never promise
+     * ordered insertion when the member sequence cannot be established. */
+    *options=cJSON_IsObject(object)?LYD_PARSE_ONLY|LYD_PARSE_ORDERED:LYD_PARSE_ONLY;
+    int valid=json_order(object,NULL,&visits,options);
+    cJSON_Delete(object);
+    return valid;
+}
+
 static int request_token_widths(const char *command)
 {
     unsigned name=0,value=0;
@@ -1336,10 +1666,7 @@ static int merge2_tree(const struct lyd_node *node, unsigned *visits)
 {
     for(const struct lyd_meta *m=node->meta;m;m=m->next) {
         if(++*visits>4096)exit(97);
-        if(!strcmp(m->name,"lyds_tree")) {
-            struct lyd_value_lyds_tree *tree;LYD_VALUE_GET(&m->value,tree);
-            return tree && tree->rbt;
-        }
+        if(!strcmp(m->name,"lyds_tree"))return sorting_tree(m)!=NULL;
     }
     return 0;
 }
@@ -1432,6 +1759,9 @@ int main(int argc, char **argv)
         unsigned token=0;
         for(char *arg=strtok_r(arguments," \t\r\n\v\f",&save);arg;arg=strtok_r(NULL," \t\r\n\v\f",&save)) {
             int offset=0;
+            if(((token==5 && !strcmp(cmd,"term")) ||
+                    (token==4 && (!strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context"))) ||
+                    (token==3 && !strcmp(cmd,"equal"))) && !option_token(arg))return 4;
             if(token==2 && (!strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml"))) {
                 sscanf(line,"%*s %*u %n",&offset);if(!offset)return 4;
             }
@@ -1468,6 +1798,7 @@ int main(int argc, char **argv)
             if(fields<4 || !a || a>=4096 || b>=4096)return 4;
             if((b&&!require_kind(b,LYD_NODE_INNER)) || (!b&&!mod))return 4;
             if((c&LYD_NEW_VAL_STORE_ONLY) && (c&LYD_NEW_VAL_CANON))return 4;
+            if(!term_inputs(nodes[b],b?nodes[b]->schema->module:mod,name,value,c))return 4;
             if(b && !destination_inputs(nodes[b]))return 4;
             if(!prepare_output(a))return 4;
             creating=1;pending_script=a;
@@ -1502,20 +1833,38 @@ int main(int argc, char **argv)
             /* Synthetic low-level evidence only. The four real allocations
              * retain their schema pointers; no public compatibility claim. */
             unsigned ids[4];
-            if(sscanf(line,"%*s %u %u %u %u %u",&a,&ids[0],&ids[1],&ids[2],&ids[3])!=5 || a>=4096 || !require_handle(a))return 4;
-            if(!nodes[a]->schema || nodes[a]->schema->nodetype!=LYS_CONTAINER || ((struct lyd_node_inner*)nodes[a])->children_ht)return 4;
-            unsigned visits=0;
+            int fields=sscanf(line,"%*s %u %u %u %u %u %79s",&a,&ids[0],&ids[1],&ids[2],&ids[3],name);
+            if(fields<5 || a>=4096 || !require_handle(a))return 4;
+            /* A mixed frontier only permutes four existing children,
+             * including an opaque one. It never calls a native insertion
+             * function or changes the owner or a table. */
+            int mixed=fields==6 && token==7 && !strcmp(name,"mixed");
+            if(fields==6 && !mixed)return 4;
+            if(!node_kind(nodes[a],mixed?LYS_CONTAINER|LYS_LIST:LYS_CONTAINER) ||
+                    ((struct lyd_node_inner*)nodes[a])->children_ht)return 4;
+            unsigned visits=0, opaque_count=0;
             for(unsigned i=0;i<4;++i) {
-                if(ids[i]>=4096 || !require_handle(ids[i]) || !nodes[ids[i]]->schema || (nodes[ids[i]]->parent && nodes[ids[i]]->parent!=nodes[a]))return 4;
+                if(ids[i]>=4096 || !require_handle(ids[i]))return 4;
+                if(mixed) {
+                    if(lyd_parent(nodes[ids[i]])!=nodes[a])return 4;
+                    if(!nodes[ids[i]]->schema)++opaque_count;
+                } else if(!nodes[ids[i]]->schema || (nodes[ids[i]]->parent && nodes[ids[i]]->parent!=nodes[a]))return 4;
                 if(LYD_CTX(nodes[a])!=LYD_CTX(nodes[ids[i]]) || !acyclic_destination(nodes[a],nodes[ids[i]],&visits))return 4;
                 if(!nodes[ids[i]]->parent && (nodes[ids[i]]->next || nodes[ids[i]]->prev!=nodes[ids[i]]))return 4;
                 for(unsigned j=0;j<i;++j)if(nodes[ids[i]]==nodes[ids[j]])return 4;
             }
+            unsigned position=0;
             for(const struct lyd_node *n=lyd_child(nodes[a]);n;n=n->next) {
                 if(++visits>4096)return 4;
-                unsigned found=0;for(unsigned i=0;i<4;++i)if(n==nodes[ids[i]])found=1;
-                if(!found)return 4;
+                unsigned i=0;
+                while(i<4 && n!=nodes[ids[i]])++i;
+                if(i==4)return 4;
+                if(mixed && n->schema) {
+                    if(i<position)return 4;
+                    position=i+1;
+                }
             }
+            if(mixed && (!opaque_count || opaque_count==4))return 4;
             ((struct lyd_node_inner*)nodes[a])->child=nodes[ids[0]];
             for(unsigned i=0;i<4;++i) {
                 nodes[ids[i]]->parent=nodes[a];
@@ -1534,13 +1883,20 @@ int main(int argc, char **argv)
         else if(!strcmp(cmd,"before")) {if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||!require_handle(a)||!require_handle(b)||(nodes[b]->schema&&!node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST)))return 4;if(!before_inputs(nodes[a],nodes[b]))return 4;rc=lyd_insert_before(nodes[a],nodes[b]);}
         else if(!strcmp(cmd,"detach-siblings")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],1))return 4;rc=lyd_unlink_siblings(nodes[a]);}
         else if(!strcmp(cmd,"change")) {if(sscanf(line,"%*s %u %255s",&a,value)!=2||a>=4096||!require_kind(a,LYD_NODE_TERM)||!change_inputs(nodes[a]))return 4;rc=lyd_change_term(nodes[a],value);}
-        else if(!strcmp(cmd,"parse")) {int offset=0;if(sscanf(line,"%*s %u %n",&a,&offset)<1||!a||a>=4096)return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_parse_data_mem(ctx,line+offset,LYD_JSON,LYD_PARSE_ONLY|LYD_PARSE_ORDERED,0,&nodes[a]);}
+        else if(!strcmp(cmd,"parse")) {
+            int offset=0;
+            uint32_t options;
+            if(sscanf(line,"%*s %u %n",&a,&offset)<1 || !a || a>=4096 ||
+                    !json_inputs(line+offset,&options) || !prepare_output(a))return 4;
+            creating=1;pending_script=a;directed_reuse=begin_directed_reuse();
+            rc=lyd_parse_data_mem(ctx,line+offset,LYD_JSON,options,0,&nodes[a]);
+        }
         else if(!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find")) {
             int instance=!strcmp(cmd,"instance");
             if(instance) {
                 if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||(a&&!require_handle(a))||!require_handle(b))return 4;
             } else if(sscanf(line,"%*s %u %79s",&a,name)!=2||a>=4096||(a&&!require_handle(a)))return 4;
-            if(instance && !instance_inputs(nodes[a],nodes[b]))return 4;
+            if(instance && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
             if(!instance && !opaque_read_inputs(nodes[a],name))return 4;
             const struct lyd_node *start=nodes[a];
             const struct lyd_node *parent=start?lyd_parent(start):NULL;
@@ -1586,6 +1942,10 @@ int main(int argc, char **argv)
             const char *text=offset && line[offset] && line[offset]!='\n'?line+offset:!strcmp(cmd,"context-keyless")?read_keyless_schema:read_schema;
             if(ctx)context_identity(ctx);
             if(!rc)rc=lys_parse_mem(ctx,text,LYS_IN_YANG,&mod);
+            /* Native sorting itself selects by local name. Refuse a
+             * conflicting annotation definition before any parser or
+             * cross-context copy can materialize it in this context. */
+            if(!rc && lyd_get_meta_annotation(mod,"lyds_tree",9))return 4;
             context_setup=0;
         }
         else if(!strcmp(cmd,"opaque-invalid-xml")) {
@@ -1614,16 +1974,17 @@ int main(int argc, char **argv)
         }
         else if(!strcmp(cmd,"equal")) {
             if(sscanf(line,"%*s %u %u %u",&a,&b,&c)!=3||a>=4096||b>=4096||(a&&!require_handle(a))||(b&&!require_handle(b)))return 4;
-            if(!comparison_inputs(nodes[a],nodes[b]))return 4;
+            if((c & ~(LYD_COMPARE_FULL_RECURSION|LYD_COMPARE_DEFAULTS|LYD_COMPARE_OPAQ)) ||
+                    !comparison_inputs(nodes[a],nodes[b],c))return 4;
             rc=lyd_compare_single(nodes[a],nodes[b],c);
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.equal");number(j,"operation",op);number(j,"rc",rc);number(j,"left_generation",identity(nodes[a]));number(j,"right_generation",identity(nodes[b]));number(j,"options",c);emit(j);
         }
         else if(!strncmp(cmd,"read-",5)) {
             int fields=sscanf(line,"%*s %u %u %u %255s",&a,&b,&c,value);
             if(fields<2||a>=4096||b>=4096||c>=4096||(a&&!require_handle(a))||!require_handle(b)||(c&&!require_kind(c,LYD_NODE_INNER)))return 4;
-            if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b]))return 4;
+            if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
             if((!strcmp(cmd,"read-schema") || !strcmp(cmd,"read-value")) && !schema_read_inputs(nodes[a],nodes[b]->schema))return 4;
-            if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b]))return 4;
+            if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b],value))return 4;
             if(!strcmp(cmd,"read-opaque") && !opaque_read_inputs(nodes[a],fields==4?value:"unknown"))return 4;
             const struct lyd_node *parent=c?nodes[c]:(a?(const struct lyd_node*)nodes[a]->parent:NULL);
             const struct ly_ht *queried=node_kind(parent,LYD_NODE_INNER)?((const struct lyd_node_inner*)parent)->children_ht:NULL;
