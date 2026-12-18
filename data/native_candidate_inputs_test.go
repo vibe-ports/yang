@@ -13,10 +13,10 @@ import (
 	"testing"
 )
 
-// Reject each final request before any native result, mutation or binding.
+// Check the admitted singleton updates and the exact prefix of each refusal.
 func TestNativeDriverCandidateInputs(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "candidates", "*.calls"))
-	if err != nil || len(files) != 17 {
+	if err != nil || len(files) != 29 {
 		t.Fatalf("candidate case inventory: %d, %v", len(files), err)
 	}
 	for _, file := range files {
@@ -24,7 +24,150 @@ func TestNativeDriverCandidateInputs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Run(filepath.Base(file), func(t *testing.T) { nativePreconditionRequest(t, string(script)) })
+		name := filepath.Base(file)
+		t.Run(name, func(t *testing.T) {
+			input := string(script)
+			prefix := input[:strings.LastIndex(strings.TrimSuffix(input, "\n"), "\n")+1]
+			switch name {
+			case "change-remote-last.calls", "change-key-singleton.calls":
+				nativeCandidateReplay(t, input, func(t *testing.T, rows []nativeDriverResult, hooks bool) {
+					checkCandidateSingleton(t, name, rows, hooks)
+				})
+				return
+			case "change-two-instances.calls", "change-key-leader.calls", "unlink-sorted-leader.calls",
+				"detach-siblings-sorted-leader.calls", "free-sorted-leader.calls", "attach-source-leader.calls",
+				"unlink-linear-leader.calls", "change-detached-leader.calls":
+				nativeCandidateReplay(t, prefix, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+					checkCandidateSelection(t, name, rows)
+				})
+				if name == "change-two-instances.calls" {
+					nativeRefusedPrefixRequest(t, input, prefix) // The RPC belongs to the default schema.
+					return
+				}
+			}
+			nativePreconditionRequest(t, input)
+		})
+	}
+}
+
+func checkCandidateSingleton(t *testing.T, name string, rows []nativeDriverResult, hooks bool) {
+	t.Helper()
+	last := rows[len(rows)-1]
+	if last.Event != "change" || last.RC != nativeOK {
+		t.Fatal("missing successful singleton change")
+	}
+	target, term, from, to := 14, 14, "32", "34"
+	if name == "change-key-singleton.calls" {
+		target, term, from, to = 4, 6, "43", "44"
+	}
+	i := len(rows) - 1
+	var removed, inserted bool
+	for i > 0 && rows[i].Operation == last.Operation {
+		switch rows[i].Event {
+		case "lyd_unlink_hash.before":
+			removed = true
+		case "lyd_insert_hash.after":
+			inserted = true
+		case "lyd_unlink_ignore_lyds.before":
+			t.Fatal("singleton change unlinked the physical node")
+		}
+		i--
+	}
+	if hooks && (!removed || !inserted) {
+		t.Fatal("missing singleton hash update events")
+	}
+	before, after := nativeCandidateNodes(rows[i]), nativeCandidateNodes(last)
+	if before[term]["value"] != from || after[term]["value"] != to || before[target]["hash"] == after[target]["hash"] {
+		t.Fatal("singleton change did not update the value and target hash")
+	}
+	for _, field := range []string{"generation", "parent", "prev", "next"} {
+		if before[target][field] != after[target][field] {
+			t.Fatalf("singleton change altered %s", field)
+		}
+	}
+}
+
+// Resolve child aliases by binding. A list key has no creation handle of its own.
+func nativeCandidateNodes(row nativeDriverResult) map[int]map[string]any {
+	live := make(map[any]map[string]any)
+	for _, item := range nativeEvidenceArray(row.raw["nodes"]) {
+		node := item.(map[string]any)
+		if node["alive"] == true {
+			live[node["generation"]] = node
+		}
+	}
+	nodes := make(map[int]map[string]any)
+	for _, item := range nativeEvidenceArray(row.raw["bindings"]) {
+		binding := item.(map[string]any)
+		nodes[int(binding["handle"].(float64))] = live[binding["generation"]]
+	}
+	return nodes
+}
+
+func checkCandidateSelection(t *testing.T, name string, rows []nativeDriverResult) {
+	t.Helper()
+	nodes := nativeCandidateNodes(rows[len(rows)-1])
+	first, second := 4, 5
+	parent := nodes[1]["generation"]
+	if name == "change-two-instances.calls" {
+		first, second = 13, 14
+	} else if name == "change-detached-leader.calls" {
+		parent = float64(0)
+	}
+	a, b := nodes[first], nodes[second]
+	if a["parent"] != parent || b["parent"] != parent || a["schema_identity"] != b["schema_identity"] ||
+		a["next"] != b["generation"] || b["prev"] != a["generation"] || len(nativeEvidenceArray(a["rb"])) != 2 {
+		t.Fatalf("expected a sorted pair with handle %d first and %d second", first, second)
+	}
+	// The native lookup result precedes the final completed schema command.
+	lookup := rows[len(rows)-2]
+	table := lookup.raw["before"].(map[string]any)
+	if name == "unlink-linear-leader.calls" || name == "change-detached-leader.calls" {
+		if nodes[6]["next"] != a["generation"] || nodes[6]["schema"] != nil || table["present"] != false ||
+			lookup.Event != "read.selection.schema" || lookup.RC != nativeNotFound || lookup.raw["winner"] != float64(0) {
+			t.Fatal("expected linear schema lookup to stop at the opaque sibling")
+		}
+		return
+	}
+	if table["present"] != true || lookup.RC != nativeOK || lookup.raw["queried_parent"] != parent || lookup.raw["current_parent"] != parent {
+		t.Fatal("expected a local schema winner from the parent table")
+	}
+	if name == "change-two-instances.calls" {
+		if lookup.Event != "read.schema" || lookup.raw["winner"] != a["generation"] {
+			t.Fatal("expected the first physical v to win the schema lookup")
+		}
+		return
+	}
+	if lookup.Event != "read.selection.schema" || lookup.raw["winner"] != b["generation"] {
+		t.Fatal("expected the second physical instance to win the schema lookup")
+	}
+	if name == "change-key-leader.calls" {
+		if nodes[6]["value"] != "41" || nodes[7]["value"] != "42" || nodes[7]["parent"] != b["generation"] {
+			t.Fatal("expected keys A, B with handle 7 on the second list")
+		}
+		for _, row := range rows {
+			if row.Event != "read.schema" || row.RC != nativeOK || row.raw["winner"] != a["generation"] || row.raw["schema_hash"] == b["hash"] {
+				continue
+			}
+			for _, item := range nativeEvidenceArray(table["chains"]) {
+				record := item.(map[string]any)
+				if record["hash"] == row.raw["schema_hash"] && record["generation"] == b["generation"] {
+					return
+				}
+			}
+		}
+		t.Fatal("U 4 did not move the schema-hash record from handle 4 to 5")
+	}
+}
+
+func nativeCandidateReplay(t *testing.T, input string, check func(*testing.T, []nativeDriverResult, bool)) {
+	t.Helper()
+	for build, path := range map[string]string{"instrumented": os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), "unmodified": nativeComparisonDriver()} {
+		for _, verbose := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/verbose=%t", build, verbose), func(t *testing.T) {
+				check(t, nativeDriverReplayPath(t, input, "", verbose, path), build == "instrumented" && verbose)
+			})
+		}
 	}
 }
 

@@ -38,7 +38,7 @@ int main(int argc,char **argv) {
     unsigned n=(unsigned)strtoul(argv[1],NULL,10), aliases=(unsigned)strtoul(argv[2],NULL,10);
     int reverse=atoi(argv[3]);
     struct lys_module *module=NULL;struct lyd_node *root=NULL,*leaf=NULL;
-    const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;container c {leaf-list ll {config false;type string;}}}";
+    const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;container c {leaf-list ll {type string;}}}";
     if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&ctx) ||
             lys_parse_mem(ctx,text,LYS_IN_YANG,&module) || lyd_new_inner(NULL,module,"c",0,&root))return 102;
     for(unsigned i=0;i<n;++i) {
@@ -48,18 +48,62 @@ int main(int argc,char **argv) {
     struct ly_ht *ht=((struct lyd_node_inner*)root)->children_ht;
     if(!ht)return 104;
     for(unsigned i=0;i<aliases;++i)if(lyht_insert_no_check(ht,&leaf,leaf->hash,NULL))return 105;
-    unsigned visits=0;int accepted=1, duplicate_ok=1, attach_ok=1;
+    unsigned buckets=ht->size, records=ht->used, visits=0, destination_visits=0, detached_visits=0;
+    int accepted=1, destination_ok=1, duplicate_ok=1, attach_ok=1;
+    int change_ok=1, unlink_ok=1, detach_ok=1, validate_ok=1;
     admitting=1;
 ''' + (r'''
     struct candidate_walk walk={0};
     accepted=candidate_tree(root,1,&walk);visits=walk.visits;
-    if(n==256 && aliases==638) {
-        duplicate_ok=duplicate_inputs(leaf,root,ctx,LYD_DUP_RECURSIVE);
-        attach_ok=attachment_inputs(root,leaf);
+    destination_ok=destination_tree(root,&destination_visits);
+    struct lyd_node *first=lyd_child(root), *second=first->next;
+    duplicate_ok=duplicate_inputs(leaf,root,ctx,LYD_DUP_RECURSIVE);
+    attach_ok=attachment_inputs(root,leaf);
+    change_ok=change_inputs(leaf);
+    unlink_ok=unlink_inputs(second,0);
+    detach_ok=unlink_inputs(second,1);
+    validate_ok=validation_inputs(root);
+    if(n==16 && !aliases) {
+        /* Put a bucket collision ahead of both schema records. Only the
+         * native winner matters, even when both records have the same owner. */
+        admitting=0;
+        uint32_t hash=schema_lookup_hash(first->schema);
+        if(lyht_remove(ht,&first,hash) || lyht_insert_no_check(ht,&second,hash^ht->size,NULL) ||
+                lyht_insert_no_check(ht,&first,hash,NULL) || lyht_insert_no_check(ht,&second,hash,NULL))return 106;
+        struct lyd_node *winner=NULL;
+        if(lyd_find_sibling_val(second,second->schema,NULL,0,&winner) || winner!=first)return 107;
+        unsigned probes=0;
+        admitting=1;
+        if(!sorted_leader_matches(ht,first,&probes) || probes<3)return 108;
+        unsigned exact=4096-probes, short_by_one=exact+1;
+        if(!sorted_leader_matches(ht,first,&exact) || exact!=4096 ||
+                sorted_leader_matches(ht,first,&short_by_one) || short_by_one!=4097)return 109;
+        unsigned total=0;
+        if(!destination_tree(root,&total) || total!=1+n+ht->size+2*ht->used+probes)return 110;
+        admitting=0;
+        if(lyht_remove(ht,&first,hash) || lyht_insert_no_check(ht,&first,hash,NULL) ||
+                lyd_find_sibling_val(second,second->schema,NULL,0,&winner) || winner!=second)return 111;
+        admitting=1;
+        if(unlink_inputs(second,0) || unlink_inputs(second,1) || attachment_inputs(root,second) ||
+                duplicate_inputs(second,root,ctx,0) || change_inputs(second) || validation_inputs(root))return 112;
+    }
+    if(n>=64 && !aliases) {
+        admitting=0;
+        if(lyd_unlink_siblings(first))return 113;
+        struct lyd_node *last=first->prev;
+        unsigned exact=4096-(n-1), short_by_one=exact+1;
+        admitting=1;
+        if(!sorted_unlink_source(last,&detached_visits) || detached_visits!=n-1 ||
+                !sorted_unlink_source(last,&exact) || exact!=4096 ||
+                sorted_unlink_source(last,&short_by_one) || short_by_one!=4097)return 114;
     }
 ''' if guarded else '/* Main has no candidate-admission traversal. */\n') + r'''
     admitting=0;
-    printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,\"visits\":%u,\"allocations\":%u,\"accepted\":%d,\"duplicate_ok\":%d,\"attach_ok\":%d}\n",n,aliases,reverse,ht->size,ht->used,visits,allocations,accepted,duplicate_ok,attach_ok);
+    printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
+           "\"visits\":%u,\"destination_visits\":%u,\"detached_visits\":%u,\"allocations\":%u,\"accepted\":%d,\"destination_ok\":%d,"
+           "\"duplicate_ok\":%d,\"attach_ok\":%d,\"change_ok\":%d,\"unlink_ok\":%d,\"detach_ok\":%d,\"validate_ok\":%d}\n",
+           n,aliases,reverse,buckets,records,visits,destination_visits,detached_visits,allocations,accepted,destination_ok,
+           duplicate_ok,attach_ok,change_ok,unlink_ok,detach_ok,validate_ok);
     return 0;
 }
 ''')
@@ -76,7 +120,7 @@ int main(int argc,char **argv) {
                        '-lpcre2-8', '-lm', '-lpthread', '-ldl']
             result = subprocess.run(command, capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
-            for n, aliases in ((16, 0), (64, 0), (256, 0), (16, 32), (64, 128), (256, 512), (256, 638), (1024, 0)):
+            for n, aliases in ((16, 0), (64, 0), (256, 0), (16, 32), (64, 128), (256, 512), (256, 637), (256, 638), (1024, 0)):
                 for reverse in (0, 1):
                     result = subprocess.run([binary, str(n), str(aliases), str(reverse)], check=True, capture_output=True, text=True)
                     sample = json.loads(result.stdout)
@@ -84,8 +128,17 @@ int main(int argc,char **argv) {
                     expected = 1 + n + sample['buckets'] + 2*sample['records'] if guarded else 0
                     assert sample['visits'] == min(4097, expected), sample
                     assert sample['accepted'] == int(expected <= 4096), sample
-                    if guarded and (n, aliases) == (256, 638):
-                        assert sample['visits'] == 4095 and sample['duplicate_ok'] == sample['attach_ok'] == 0, sample
+                    # Here the sole run's schema record is first in its bucket.
+                    destination = min(4097, expected + 2) if guarded else 0
+                    assert sample['destination_visits'] == destination, sample
+                    assert sample['detached_visits'] == (n - 1 if guarded and n >= 64 and not aliases else 0), sample
+                    remaining = 4096 - sample['destination_visits']
+                    for key in ('destination_ok', 'change_ok', 'validate_ok'):
+                        assert sample[key] == int(remaining >= 0), sample
+                    if guarded:
+                        assert sample['unlink_ok'] == int(remaining >= 1), sample
+                        assert sample['detach_ok'] == int(remaining >= n - 1), sample
+                        assert sample['duplicate_ok'] == sample['attach_ok'] == int(remaining >= 2), sample
                     samples.append({'revision': label} | sample)
     print(json.dumps({'candidate_work': samples}), flush=True)
     return samples

@@ -2175,18 +2175,18 @@ link writes. Rejection exits 4 with exactly the completed prefix evidence.
 | Equality operands, their physical descendants, and every recursively reachable `children_ht` candidate | `candidate_tree` and `candidate_table` follow both child and table edges. All compared anydata/anyxml nodes must be empty. Any foreign context in the closure requires schema-backed nodes throughout that closure. `equal` preserves native NULL short circuit and operand order; `lyd_compare_single_data` → `lyd_compare_siblings_` → `lyd_find_sibling_first` can select a retained instance before recursively comparing its payload. |
 | Instance lookup frontier and target | `instance` and `read-instance` validate the target, actual first-sibling frontier, parent table and transitive candidate closures under one budget. Value lookup on lists/leaf-lists receives the same guard before native temporary-target construction. NULL start still returns before candidate traversal. |
 | Generic next-record candidates | `find-next-loop` checks its operand and every live native bucket record, including transitive child tables, under one shared budget. Its operand must still occur at the requested hash. Admission does not scan the retained occurrence journal or restart the budget per candidate. |
-| Destination anchors, sorting leaders and existing-key results | `attach`, parented `term`/`list`, `dup` and `dup-to-context` validate the destination closure. Every table candidate must have that table owner's actual parent and context. This prevents a retained node from another tree becoming an insertion anchor, a sorting leader or an existing-key return. Validation applies transitively to nested destinations. |
+| Destination anchors, sorting leaders and existing-key results | `attach`, parented `term`/`list`, `dup` and `dup-to-context` validate the destination closure. Every table candidate must have that table owner's actual parent and context. Each sorting leader must also be the first physical instance. The same checks cover sorted removal and reordering as detailed in the command table below. |
 | Validation candidates | `validate` applies the same destination guard before native validation can resolve table entries for duplicate checks or expressions. Its existing current-context check remains required. |
 | Schema-only lookup results | `schema`, `read-schema`, and `read-value` without a list/leaf-list value use schema comparison only. Record admission already requires a schema-backed candidate. Native schema comparison supports retained foreign-context schemas; it does not dereference candidate payloads or insert beside the returned node. These paths do not acquire the comparison representation restriction. |
 | Physical opaque lookup, explicit before-anchor and pointer-only table mutation | `opaq-find`/`read-opaque` traverse the checked opaque run. `before` uses the resolved explicit anchor with the existing ancestry/context/alias checks. `record`/`record-as`, generic insertion/removal and hash unlink use pointer equality for mutation. They do not select a semantic candidate through recursive equality. |
 | Printing and duplication sources | `print` uses fixed JSON/SHRINK options and physical children. Its schema-table probe requires `LYD_PRINT_EMPTY_LEAF_LIST`, which this protocol does not enable. Printing nonempty anyxml remains supported. Duplication copies the selected physical source and keys; it does not copy retained child-table entries. Existing mapped-schema/key-prefix checks still apply to copied sources and ancestors. |
 
-`candidate_inputs_test.py` and `TestNativeDriverCandidateInputs` run seventeen
-named requests in `cases/candidates/`, on both drivers in quiet and verbose
+`candidate_inputs_test.py` and `TestNativeDriverCandidateInputs` run the original
+seventeen refusals in `cases/candidates/` on both drivers in quiet and verbose
 modes. `equal-retained-any` implements the review sequence directly. Controls
 cover both equality orders, nested instance/value lookups, foreign opaque
 candidates in both orders, a cyclic candidate closure, generic next lookup,
-move/constructor/duplication destinations and validation. Every request must
+move/constructor/duplication destinations and validation. Each refusal must
 exit 4 without a native result, mutation event or completed command. Positive
 controls retain schema-only reads, NULL comparison, printing, and supported
 nonempty anyxml output.
@@ -2202,15 +2202,27 @@ history length cannot increase this traversal's work.
 
 `TestNativeCandidateWork` compares admission against main
 `a10a82a567a1fc79cb8c01e3479522be4afef932` using the untouched native library.
-Main has no candidate-admission walk: zero visits and zero allocations. With
-16/64/256 physical leaves, this patch charges 83/323/1283 visits. Adding
-32/128/512 repeated aliases charges 243/963/3843 visits. Forward and adverse
-insertion order produce identical counts. At 1024 leaves the guard refuses on
-charge 4097. At 256 leaves and 638 aliases, candidate admission consumes 4095 visits;
-duplication and attachment must then refuse within that same allowance. All
-samples allocate zero bytes during admission. The exact
-flat-tree count is `1 + physical children + buckets + 2 * table records`;
-native schema records are counted as well as instance records.
+Main has no candidate-admission walk. Both revisions allocate zero times
+during admission. Forward and reverse insertion give the same counts.
+
+| Sorted leaves | Extra instance records | Main visits | Comparison visits | Destination visits |
+| --- | --- | --- | --- | --- |
+| 16 / 64 / 256 | 0 | 0 | 83 / 323 / 1283 | 85 / 325 / 1285 |
+| 16 / 64 / 256 | 32 / 128 / 512 | 0 | 243 / 963 / 3843 | 245 / 965 / 3845 |
+| 256 | 637 | 0 | 4093 | 4095 |
+| 256 | 638 | 0 | 4095 | 4097 (refused) |
+| 1024 | 0 | 0 | 4097 (refused) | 4097 (refused) |
+
+The comparison count is `1 + physical children + buckets + 2 * table records`.
+It includes schema and instance records. Each sample has one sorted run with
+its schema record first in the bucket. The destination check charges two more
+visits for that bucket and record. At 4095 destination visits, unlink can use
+the last visit. Duplication and attachment each need two more and must refuse.
+The collision test checks the exact limit and reverses the order of two local
+schema records to verify that only the first matching record selects the leader.
+For detached runs of 64, 256 and 1024 leaves, checking the last instance
+costs 63, 255 and 1023 predecessor visits respectively, against zero on main.
+The probe checks both sides of the 4096-visit limit in each insertion order.
 
 The caller contracts remain those of the pinned native API:
 
@@ -2316,3 +2328,58 @@ No native algorithms, production Go paths, #257 mutation paths, traversal
 allowances, provenance headers, public API, policy files or goldens change in
 this integration correction. No new manifest fixture IDs are required; these
 are live-oracle request cases with deterministic inputs and no random seeds.
+
+### Request validation by driver command
+
+The table covers all 42 driver commands and their libyang v5.8.6 lookup paths.
+The driver has no explicit metadata commands. Native operations can still
+update the internal `lyds_tree` metadata.
+
+| Command family | Driver command(s) | Native entry and candidate selection path | Guard status |
+| --- | --- | --- | --- |
+| Insertion (parented) | `term`, `list` | `lyd_new_term`, `lyd_new_list` → `lyd_insert_node` → `lyd_find_sibling_schema` / `lyd_insert_get_next_anchor` when `parent != NULL` | Guarded (`destination_inputs(nodes[b])`) |
+| Unparented and opaque constructors | `root`, `opaque`, `opaque-invalid-xml` | `lyd_new_inner(NULL, …)` creates a root. Opaque insertion appends at the physical tail. | No candidate lookup |
+| Parsing | `parse`, `parse-xml` | Both call `lyd_parse_data_mem` on a fresh tree. JSON uses `LYD_PARSE_ORDERED`. XML uses `LYD_PARSE_OPAQ` and can select a sorting leader among previously parsed instances. | The new tree has no pre-existing scripted records. |
+| Duplication | `dup`, `dup-to-context` | `lyd_dup_single`, `lyd_dup_single_to_ctx` → `lyd_insert_node` and existing-key `lyd_find_sibling_schema` when `parent != NULL` | Guarded (`duplicate_inputs` → `destination_tree(parent)` + key/schema checks) |
+| Value and key change | `change` | `lyd_change_node_value` targets the leaf-list instance or the list that owns a key. Only `!LYD_NODE_IS_ALONE(target) && lyds_is_supported(target)` triggers unlink and reinsertion. A singleton or user-ordered target updates its hash without selecting a leader. Ordinary leaves only change value. | `change_inputs` checks the parent destination or detached sibling prefix for sorted unlink and reinsertion. |
+| Move / attach | `attach` | `lyd_insert_child` uses `lyd_insert_node` or `lyd_move_nodes_by_schema` at the destination. Moving a non-first sorted instance also selects a source leader during unlink. | `attachment_inputs` checks the destination and any distinct source parent under one allowance. |
+| Move with explicit anchor | `before` | `lyd_insert_before` uses the supplied sibling. The moved node is user-ordered or opaque. | Ancestry, context and ordering checks apply. |
+| Unlink / detach / free | `unlink`, `detach-siblings`, `free` | `lyd_unlink_tree`, `lyd_unlink_siblings` and `lyd_free_tree` can call `lyd_find_sibling_val` for a non-first sorted instance. The result supplies the leader for `lyds_unlink` or `lyds_split`. | `unlink_inputs` shares its allowance with `sorted_unlink_source` for the table or linear lookup. |
+| Free root | `free-root` | `lyd_free_all` walks to top-level (`parent == NULL`) and frees subtrees without calling `lyd_unlink` or `lyd_find_sibling_*` | No candidate lookup (N/A) |
+| Validation | `validate` | `lyd_validate_all` checks duplicates across the validation tree. Implicit default leaf-list insertion can select a sorting leader and update its metadata. | `validation_inputs` checks the subtree of every top-level sibling under one allowance. |
+| Sorting metadata | `term`, `list`, `dup`, `dup-to-context`, `change`, `attach`, `unlink`, `detach-siblings`, `free`, `parse-xml`, `validate` | Native sorted insertion, movement and removal can change internal `lyds_tree` metadata. XML parsing builds its own tree. Validation can add sorted defaults to an existing tree. | The corresponding request rows describe each destination. |
+| Comparison and instance/value/next lookup | `equal`, `instance`, `read-instance`, `read-value` (value on list/leaf-list), `find-next-loop` | Recursive equality / instance lookup across sibling frontiers, `children_ht`, or `generic` buckets | Guarded (`comparison_inputs`, `instance_inputs`, `next_inputs`) |
+| Schema-only and opaque/null reads | `schema`, `read-schema`, `read-value` (no list/leaf-list value), `opaq-find`, `read-opaque`, `null-reads` | Schema-only lookup (`lyd_find_sibling_schema`, intentionally admitted for retained foreign records), physical opaque tail scan (`opaque_read_inputs`), or `NULL` start short-circuit | Guarded / intentionally admitted (unchanged) |
+| Low-level table / link / utility commands | `record`, `record-as`, `insert`, `remove`, `I`, `U`, `frontier`, `new`, `context`, `context-keyless`, `child`, `rewind`, `print`, `check-handle`, `dump` | Pointer-equality (`mod=1`) table operations, `children_ht == NULL` synthetic frontier setup, context setup, physical traversal, JSON/SHRINK print, or snapshot only | No semantic candidate lookup (N/A) |
+
+`destination_tree` checks each physical run of system-ordered instances under a
+parent with a children table. It follows the schema-hash bucket in native lookup
+order and requires the first matching record to point to the first physical
+instance. The bucket and each inspected record consume the same 4096-visit
+allowance as the destination traversal. Without a table, native schema lookup
+stops at the first opaque sibling. The destination walk checks for this stop
+as it visits the children. For detached nodes, `sorting_inputs` charges each
+predecessor to the caller's allowance. Read-only schema requests can still
+observe the table winner or a linear miss.
+
+The candidate inventory contains 27 refusals and two admitted singleton updates.
+Both test consumers use the instrumented and unmodified drivers in quiet and
+events modes. Each refusal must preserve its complete accepted prefix.
+
+- `change-remote-last.calls` changes the sole physical `v` from 2 to 4. Its
+  generation and sibling links stay stable while its hash changes.
+- `change-key-singleton.calls` changes the sole list's key from C to D between
+  unrelated siblings. The list keeps its links and gets a new hash.
+- `change-two-instances.calls` keeps both physical `v` instances. A schema
+  read verifies the first instance. The change requires the parent destination
+  check, which refuses its retained foreign record.
+- `change-key-leader.calls` first changes C to A, moving that list ahead of B.
+  The first schema lookup selects A. `U 4` leaves A linked but promotes B
+  under the same schema hash. The next lookup selects B while A still owns
+  the sorting tree. The driver refuses the requested change from B to D.
+- `unlink-linear-leader.calls` and `change-detached-leader.calls` place an
+  opaque sibling before a sorted pair. The read shows a linear miss before
+  the driver refuses the unlink or change.
+- The unlink, detach, free and attachment cases use the same local second
+  winner without any foreign record. Validation cases start at a child or
+  a sibling of the tree that holds retained records.

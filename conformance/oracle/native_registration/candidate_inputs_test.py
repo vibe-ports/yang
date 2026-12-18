@@ -9,26 +9,96 @@ from identity import completion, validate
 from transport import decode_rows
 
 ROOT = pathlib.Path(__file__).resolve().parent
+DEFAULT_SCHEMA_CANDIDATES = {'change-remote-last.calls', 'change-two-instances.calls'}
+SECOND_LEADERS = {
+    'change-key-leader.calls', 'unlink-sorted-leader.calls', 'detach-siblings-sorted-leader.calls',
+    'free-sorted-leader.calls', 'attach-source-leader.calls',
+}
+LINEAR_MISSES = {'unlink-linear-leader.calls', 'change-detached-leader.calls'}
+# The key handle aliases a child. Its list owns the hash and sibling links.
+SINGLETON_CHANGES = {
+    'change-remote-last.calls': (14, 14, '32', '34'),
+    'change-key-singleton.calls': (4, 6, '43', '44'),
+}
+
+
+def bound_nodes(row):
+    live = {n['generation']: n for n in row['nodes'] if n['alive']}
+    return {b['handle']: live[b['generation']] for b in row['bindings'] if b['generation'] in live}
+
+
+def check_selection(name, rows):
+    nodes = bound_nodes(rows[-1])
+    first, second = (13, 14) if name == 'change-two-instances.calls' else (4, 5)
+    parent = 0 if name == 'change-detached-leader.calls' else nodes[1]['generation']
+    assert nodes[first]['parent'] == nodes[second]['parent'] == parent
+    assert nodes[first]['next'] == nodes[second]['generation'] and nodes[second]['prev'] == nodes[first]['generation']
+    assert nodes[first]['schema_identity'] == nodes[second]['schema_identity']
+    assert {r['node'] for r in nodes[first]['rb']} == {nodes[first]['generation'], nodes[second]['generation']}
+    lookup = rows[-2]  # The native result immediately precedes the completed schema command.
+    if name in LINEAR_MISSES:
+        assert nodes[6]['next'] == nodes[first]['generation'] and not nodes[6].get('schema')
+        assert lookup['event'] == 'read.selection.schema' and not lookup['before']['present']
+        assert lookup['rc'] == 5 and lookup['winner'] == 0
+        return
+    assert lookup['before']['present'] and lookup['rc'] == 0
+    assert lookup['queried_parent'] == lookup['current_parent'] == parent
+    if name == 'change-two-instances.calls':
+        assert lookup['event'] == 'read.schema' and lookup['winner'] == nodes[first]['generation']
+        return
+    assert lookup['event'] == 'read.selection.schema' and lookup['winner'] == nodes[second]['generation']
+    if name == 'change-key-leader.calls':
+        changed = next(row for row in rows if row['event'] == 'change')
+        assert changed['rc'] == 0 and nodes[6]['value'] == '41'
+        assert nodes[7]['parent'] == nodes[5]['generation'] and nodes[7]['value'] == '42'
+        original = next(row for row in rows if row['event'] == 'read.schema')
+        assert original['rc'] == 0 and original['winner'] == nodes[4]['generation']
+        assert original['schema_hash'] != nodes[5]['hash']
+        assert any(r['hash'] == original['schema_hash'] and r['generation'] == lookup['winner']
+                   for r in lookup['before']['chains'])
+
+
+def check_singleton(name, before, after, events):
+    target, term, old_value, new_value = SINGLETON_CHANGES[name]
+    assert after[-1]['event'] == 'change' and after[-1]['rc'] == 0
+    old, new = bound_nodes(before[-1]), bound_nodes(after[-1])
+    assert (old[term]['value'], new[term]['value']) == (old_value, new_value)
+    assert old[target]['hash'] != new[target]['hash']
+    assert all(old[target][k] == new[target][k] for k in ('generation', 'parent', 'prev', 'next'))
+    if events:
+        hooks = [r['event'] for r in after if r['operation'] == after[-1]['operation']]
+        assert 'lyd_unlink_hash.before' in hooks and 'lyd_insert_hash.after' in hooks
+        assert 'lyd_unlink_ignore_lyds.before' not in hooks
 
 
 def verify(driver, plain):
-    counts = dict(rejections=0, empty_parses=0, zero_outputs=0, positive_reads=0, skips=0)
+    counts = dict(rejections=0, empty_parses=0, zero_outputs=0, positive_reads=0, singleton_changes=0, skips=0)
     files = sorted((ROOT / 'cases/candidates').glob('*.calls'))
-    assert len(files) == 17
+    assert len(files) == 29
     for mode in ('--quiet', '--events'):
         for instrumented, binary in ((True, driver), (False, plain)):
-            def run(script):
-                result = native_run(binary, instrumented=instrumented, options=[mode, '--read-schema'],
+            def run(script, schema_options=('--read-schema',)):
+                result = native_run(binary, instrumented=instrumented, options=[mode, *schema_options],
                                     input=script, timeout=30)
                 return result.returncode, decode_rows(result.stdout)
             for file in files:
                 script = file.read_text()
                 prefix = script[:script.rstrip().rindex('\n') + 1]
-                rc, before = run(prefix)
+                schema_options = () if file.name in DEFAULT_SCHEMA_CANDIDATES else ('--read-schema',)
+                rc, before = run(prefix, schema_options)
                 assert rc == 0, (file.name, 'setup', rc)
                 completion(prefix, before)
                 validate(prefix, before)
-                rc, after = run(script)
+                if file.name in SECOND_LEADERS or file.name in LINEAR_MISSES or file.name == 'change-two-instances.calls':
+                    check_selection(file.name, before)
+                rc, after = run(script, schema_options)
+                if file.name in SINGLETON_CHANGES:
+                    assert rc == 0, (file.name, mode, instrumented, rc)
+                    completion(script, after)
+                    validate(script, after)
+                    check_singleton(file.name, before, after, instrumented and mode == '--events')
+                    counts['singleton_changes'] += 1
+                    continue
                 assert rc == 4 and after == before, (file.name, mode, instrumented, rc)
                 counts['rejections'] += 1
             # Retained schema results and physical printing remain supported.
@@ -100,6 +170,28 @@ def verify(driver, plain):
             completion(script, rows)
             validate(script, rows)
             counts['positive_reads'] += 5
+            # Non-key leaf change and user-ordered leaf-list change do not
+            # re-choose a sorting leader or destination anchor from children_ht.
+            script = (ROOT / 'cases/candidates/change-remote-last.calls').read_text()
+            script = script[:script.rindex('change 14 4')] + 'change 11 Z\n'
+            rc, rows = run(script, ())
+            assert rc == 0
+            completion(script, rows)
+            validate(script, rows)
+            counts['positive_reads'] += 1
+            script = (
+                'context module m {yang-version 1.1;namespace urn:m;prefix m;'
+                'container c {leaf p {type string;}leaf q {type string;}'
+                'leaf-list ll {type string;ordered-by user;}}}\n'
+                'root 1 c\nterm 2 1 p A\nterm 3 1 q B\nterm 4 1 ll A\nterm 5 1 ll B\n'
+                'root 10 c\nterm 11 10 ll C\nU 4\nU 5\nrecord-as 1 11 4 0\n'
+                'change 4 Z\n'
+            )
+            rc, rows = run(script)
+            assert rc == 0
+            completion(script, rows)
+            validate(script, rows)
+            counts['positive_reads'] += 1
     print(json.dumps({'candidate_inputs': counts}), flush=True)
     return counts
 
