@@ -3,7 +3,7 @@
 # One image for local dev (dev container), CI and the libyang oracle.
 #   ./dev make ci              everything CI runs
 #   ./dev make oracle-check    lyoracle vs committed goldens
-ARG GO_IMAGE=golang:1.27.1-trixie@sha256:433790e515d27dc6003e847e644cc0af956985cf315c1c58a3b73ee2dd305183
+ARG GO_IMAGE=golang:1.27.5-trixie@sha256:6fe2543c0b54c17b8b2f76b53fa15c6b4136bcf5bbb2f3f142546d688ca39ae8
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a
 
 FROM ${DEBIAN_IMAGE} AS libyang
