@@ -90,16 +90,19 @@ MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop')}
 MIN_ARGUMENTS |= {k: 4 for k in ('term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
 MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0}
 assert MIN_ARGUMENTS.keys() == COMMANDS
+MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'context-keyless': 1,
+    'insert': 4, 'free': 2, 'free-root': 2, 'read-schema': 3, 'read-instance': 3,
+    'read-value': 4, 'read-opaque': 4}
 
 UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
     'list': (1, 2), 'opaque': (1, 2), 'opaque-invalid-xml': (1, 2),
     'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,),
     'child': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
-    'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2, 3),
+    'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2),
     'free': (1, 2), 'free-root': (1, 2)}
 TOKEN_LIMITS = {'root': {2: 79}, 'term': {3: 79, 4: 255}, 'list': {3: 79, 4: 255},
     'opaque': {3: 79, 4: 255}, 'change': {2: 255}, 'opaq-find': {2: 79}}
-TOKEN_LIMITS |= {k: {4: 255} for k in ('read-schema', 'read-instance', 'read-value', 'read-opaque')}
+TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
 OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'opaque', 'opaque-invalid-xml', 'dup',
     'dup-to-context', 'parse', 'parse-xml', 'child', 'rewind', 'validate'))
 PREPARED_OUTPUTS = OUTPUT_COMMANDS - {'rewind', 'validate'}
@@ -119,7 +122,9 @@ def input_handles(fields):
 def request_contract(fields):
     command = fields[0]
     assert len(fields) > MIN_ARGUMENTS[command], 'missing request argument'
-    if command == 'list': assert len(fields) == 5, 'list requires one value token (ignored for keyless lists)'
+    assert len(fields) <= MAX_ARGUMENTS[command] + 1, 'extra request argument'
+    if command == 'frontier' and len(fields) == 7:
+        assert fields[6] == 'mixed', 'invalid frontier argument'
     assert all('\x00' not in f for f in fields), 'NUL in request argument'
     for position in UINT_ARGUMENTS.get(command, ()):
         if position >= len(fields): continue

@@ -367,8 +367,7 @@ def validation_work():
 
 
 # Every name/value-bearing request position, including raw parser payloads.
-# List names are checked by the driver before constructor dispatch; that one
-# case must preserve its completed prefix and return the explicit refusal.
+# Invalid list names and surplus read arguments must preserve the prefix.
 BYTE_REQUESTS = (
     ('root-name', 'root 1 @\n', 0),
     ('term-name', 'root 1 c\nterm 2 1 @ A\n', 0),
@@ -379,8 +378,8 @@ BYTE_REQUESTS = (
     ('opaque-value', 'opaque 1 0 u @\nprint 1\n', 0),
     ('change-value', 'root 1 c\nterm 2 1 p A\nchange 2 @\n', 0),
     ('find-name', 'opaque 1 0 u A\nopaq-find 1 @\n', 0),
-    ('schema-value', 'root 1 c\nterm 2 1 p A\nread-schema 2 2 1 @\n', 0),
-    ('instance-value', 'root 1 c\nterm 2 1 p A\nread-instance 2 2 1 @\n', 0),
+    ('schema-value', 'root 1 c\nterm 2 1 p A\nread-schema 2 2 1 @\n', 4),
+    ('instance-value', 'root 1 c\nterm 2 1 p A\nread-instance 2 2 1 @\n', 4),
     ('read-value', 'root 1 c\nterm 2 1 p A\nread-value 2 2 1 @\n', 0),
     ('read-name', 'opaque 1 0 u A\nread-opaque 1 1 0 @\n', 0),
     ('json-value', 'parse 1 {"m:c":{"p":"@"}}\n', 0),
@@ -409,7 +408,7 @@ def byte_arguments():
                     assert result.returncode == status, (label, plain, result.returncode, result.stderr)
                     rows = decode_rows(result.stdout)
                     prefix = script if not status else '\n'.join(script.split('\n')[:-2]) + '\n'
-                    peers.append(validate(prefix, rows))
+                    peers.append(validate(prefix, rows, read_context=read))
             assert all(peer == peers[0] for peer in peers[1:]), ('non-UTF-8 peers differ', label, value)
             count += 1
     print(json.dumps({'non_utf8_request_positions': len(BYTE_REQUESTS), 'byte_controls_both': count, 'modes': 2, 'native_replays': 4 * count}), flush=True)

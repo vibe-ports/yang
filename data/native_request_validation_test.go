@@ -123,3 +123,122 @@ func TestNativeRequestValidation(t *testing.T) {
 		nativeRefusedPrefixRequest(t, prefix+"validate 1\n", prefix)
 	})
 }
+
+// G19 exercises the text passed to the destination type, including copies
+// that native duplication makes implicitly. Each pair changes the value,
+// destination type or copy path while retaining valid source data.
+func TestNativeMappedTermValidation(t *testing.T) {
+	const (
+		module      = "context module m {yang-version 1.1;namespace urn:m;prefix m;"
+		root        = "context\nroot 1 c\n"
+		binary      = module + "container c {leaf p {type binary;}}}\n"
+		binaryFirst = module + "container c {leaf p {type union {type binary;type string;}}}}\n"
+		stringFirst = module + "container c {leaf p {type union {type string;type binary;}}}}\n"
+		restricted  = module + "container c {leaf p {type union {type binary {length 2;}type string;}}}}\n"
+		reference   = module + "container c {leaf p {type leafref {path ../q;}}leaf q {type uint32;}}}\n"
+		other       = module + "container c {leaf p {type string;}}container other {leaf p {type uint32;}}}\nroot 3 other\n"
+		narrow      = module + "container c {leaf-list ll {type string {length 1;}}}}\n"
+		key         = module + "container c {list i {key k;leaf k {type uint32;}leaf v {type string;}}}}\n"
+		child       = module + "container c {list i {key k;leaf k {type string;}leaf v {type uint32;}}}}\n"
+		list        = root + "list 2 1 i A\nchild 3 2 0\nterm 4 2 v 01\n"
+		valid       = root + "list 2 1 i 7\nchild 3 2 0\nterm 4 2 v 1\n"
+	)
+	slots := make(chan struct{}, 2)
+	for _, tc := range []struct{ id, prefix, refused, accepted string }{
+		{"G19-binary", root + "term 2 1 p !!!!\n" + binary, "dup-to-context 5 2 0 0", root + "term 2 1 p QQ==\n" + binary + "dup-to-context 5 2 0 0"},
+		{"G19-union", root + "term 2 1 p !!!!\n" + binaryFirst, "dup-to-context 5 2 0 0", root + "term 2 1 p !!!!\n" + stringFirst + "dup-to-context 5 2 0 0"},
+		{"G19-fallback", root + "term 2 1 p !!!!\n" + restricted, "dup-to-context 5 2 0 0", root + "term 2 1 p QQ==\n" + restricted + "dup-to-context 5 2 0 0"},
+		{"G19-leafref", root + "term 2 1 p 01\n" + reference, "dup-to-context 5 2 0 0", root + "term 2 1 p 1\n" + reference + "dup-to-context 5 2 0 0"},
+		{"G19-relative", root + "term 2 1 p 01\n" + other, "dup-to-context 5 2 3 0", root + "term 2 1 p 01\n" + other + "dup-to-context 5 2 0 0"},
+		{"G19-length", root + "term 2 1 ll AB\n" + narrow, "dup-to-context 5 2 0 0", root + "term 2 1 ll A\n" + narrow + "dup-to-context 5 2 0 0"},
+		{"G19-key", list + key, "dup-to-context 5 2 0 0", valid + key + "dup-to-context 5 2 0 0"},
+		{"G19-detached-key", list + key, "dup-to-context 5 3 0 0", valid + key + "dup-to-context 5 3 0 0"},
+		{"G19-parent-key", list + key, "dup-to-context 5 4 0 4", valid + key + "dup-to-context 5 4 0 4"},
+		{"G19-return-key", list + key, "dup-to-context 5 3 0 4", list + key + "root 6 c\nlist 7 6 i 7\ndup-to-context 5 3 7 0"},
+		{"G19-recursive", list + child, "dup-to-context 5 1 0 1", list + child + "dup-to-context 5 2 0 0"},
+		{"G19-term", binaryFirst + "root 1 c\n", "term 2 1 p !!!! 4", binaryFirst + "root 1 c\nterm 2 1 p QQ== 4"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			nativePreconditionRequest(t, tc.prefix+tc.refused+"\n")
+			nativeCandidateReplay(t, tc.accepted+"\n", func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				last := rows[len(rows)-1]
+				if last.Event != strings.Fields(tc.refused)[0] || last.RC != nativeOK || last.raw["output_generation"] == float64(0) {
+					t.Fatalf("compatible terminal failed: %v", last.raw)
+				}
+			})
+		})
+	}
+}
+
+// G20 supplies malformed tokens after an independently replayable prefix.
+// Every refusal must precede handle lookup, reuse preparation and dispatch.
+func TestNativeArgumentTokens(t *testing.T) {
+	const (
+		root  = "root 1 c\n"
+		leaf  = root + "term 2 1 p A\n"
+		table = leaf + "new 8 0\ninsert 2 7 0\n"
+		full  = leaf + "term 3 1 q B\nterm 4 1 ll C\nterm 5 1 ll D\n"
+	)
+	slots := make(chan struct{}, 2)
+	for _, tc := range []struct {
+		family, prefix string
+		requests       []string
+	}{
+		{"reads", leaf, []string{
+			"read-instance 2 2 bad", "read-schema 2 2 bad", "read-value 2 2 bad A", "read-opaque 2 2 bad u",
+			"read-instance 2 2 1x", "read-schema 2 2 4294967297", "read-value 2 2 1 A extra", "read-opaque 2 2 1 u extra",
+			"instance 2 2x", "schema 1 2x", "opaq-find 2 u extra", "equal 2 2 0 extra",
+		}},
+		{"null", leaf + "unlink 2\n", []string{"null-reads 1 2x"}},
+		{"construct", root, []string{
+			"root +2 c extra", "term 2 1 p A bad", "term 2 1 p A 0 bad", "term 2 1 p A 0 1 extra", "list 2 1 i A extra",
+			"opaque 2 1 u A extra", "opaque-invalid-xml 2 1x", "dup 2 1 0 0 extra", "dup-to-context 2 1 0 0 extra",
+		}},
+		{"parse", root, []string{"parse 2x {}", "parse-xml 2x <c/>", "parse 2", "parse-xml 2"}},
+		{"mutate", leaf, []string{
+			"change 2 A extra", "unlink 2x", "detach-siblings 2x", "attach 1 2x", "I 2x", "U 2x",
+			"free 2 bad", "free-root 1 bad", "free 2 2 extra", "free-root 1 2 extra", "validate 1x",
+		}},
+		{"index", full, []string{"record 1 2 7 0x", "record-as 1 2 3 0 extra", "before 4 5x"}},
+		{"frontier", leaf + "term 3 1 q B\nroot 6 c\nterm 4 6 ll C\nunlink 4\nterm 5 6 ll D\nunlink 5\n", []string{
+			"frontier 1 2 3 4 4294967301", "frontier 1 2 3 4 5 mixed extra",
+		}},
+		{"generic", table, []string{
+			"new 8 1x", "insert 3 7 bad", "insert 3 7 0 bad", "insert 3 7 0 2 extra",
+			"remove 2 7x", "remove 2 7 0", "find-next-loop 2 7 1x",
+		}},
+		{"utility", leaf, []string{
+			"child 3 1 0x", "rewind 2x", "print 2x", "check-handle 2x", "check-handle 4294967298",
+			"check-handle -4294967294", "check-handle +", "dump extra",
+		}},
+		{"reuse", full, []string{
+			"# reuse-table-free 1x", "# reuse-table-next 1 extra", "# reuse-free 2 self extra", "# reuse-next self extra",
+			"# reuse-next typo", "# reuse-free 2", "# reuse-table-next", "# reuse-table-free",
+		}},
+		{"retired", leaf + "free 2\n", []string{"read-instance 2 2 bad", "print 2 extra", "# reuse-free 2 typo"}},
+	} {
+		for _, request := range tc.requests {
+			t.Run("G20-"+tc.family+"/"+request, func(t *testing.T) {
+				t.Parallel()
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				nativePreconditionRequest(t, tc.prefix+request+"\n")
+			})
+		}
+	}
+}
+
+func TestNativeArgumentDefaults(t *testing.T) {
+	const script = "root +1 c\nterm 002 1 p A\nread-instance 2 2\nread-instance 2 2 +01\n" +
+		"new 8 0\ninsert 2 +4294967295\nremove 2 4294967295\nfree 2\nfree-root 1\n"
+	nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+		for _, row := range rows {
+			if row.RC != nativeOK {
+				t.Fatalf("valid arguments failed at %s with status %d", row.Event, row.RC)
+			}
+		}
+	})
+}

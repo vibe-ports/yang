@@ -102,6 +102,10 @@ func TestNativeG2SelectionArguments(t *testing.T) {
 		for _, suffix := range []string{"", " 1", " 1 same"} {
 			script := "root 1 c\nroot 3 c\nterm 2 1 p same\n" + command + " 2 2" + suffix + "\n"
 			t.Run(command+suffix, func(t *testing.T) {
+				if suffix == " 1 same" && (command == "read-schema" || command == "read-instance") {
+					nativePreconditionRequest(t, script)
+					return
+				}
 				valid := nativeDriver(t, script)
 				nativeG2Unmodified(t, script, valid)
 				var alternate any

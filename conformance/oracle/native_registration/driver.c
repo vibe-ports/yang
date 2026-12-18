@@ -1296,19 +1296,85 @@ static int duplicate_schema(const struct lysc_node *source, const struct ly_ctx 
     return 1;
 }
 
+/* union_find_type tries members in order, even with CANON. A successful
+ * JSON fallback cannot vouch for a binary decoder tried before the winner.
+ * Follow leafrefs and nested union selections. Once a binary member is
+ * reached, one lexical check covers all subsequent binary decoders. */
+static int union_input(const struct lysc_type *type, const struct lyd_value *selected,
+        const struct lysc_type **binary, unsigned *visits)
+{
+    const struct lysc_type_union *u=(const struct lysc_type_union *)type;
+    for(LY_ARRAY_COUNT_TYPE i=0;i<LY_ARRAY_COUNT(u->types);++i) {
+        if(++*visits>4096)return 0;
+        const struct lysc_type *member=u->types[i];
+        if(member->basetype==LY_TYPE_LEAFREF)member=((const struct lysc_type_leafref *)member)->realtype;
+        int winner=selected && member==selected->realtype;
+        if(member->basetype==LY_TYPE_UNION) {
+            if(!union_input(member,winner?&selected->subvalue->value:NULL,binary,visits))return 0;
+        } else if(!winner && member->basetype==LY_TYPE_BINARY)*binary=member;
+        if(winner || *binary)return 1;
+    }
+    return !selected;
+}
+
+/* Use validating JSON storage, retaining the chosen union member until
+ * all CANON preconditions have been checked. lyd_value_store defers tree
+ * references exactly as it does for the subsequent copy. */
+static int canonical_store(const struct lysc_node *schema, const struct lysc_type *type,
+        const char *value, size_t len, const struct lysc_type **binary, unsigned *visits)
+{
+    if(len>4096-*visits)return 0;
+    *visits+=(unsigned)len;
+    const struct ly_ctx *dest=schema->module->ctx;
+    const struct lyplg_type *plugin=lysc_get_type_plugin(type->plugin_ref);
+    struct lyd_value stored={0};
+    if(!plugin || !plugin->free || lyd_value_store(dest,NULL,&stored,type,value,len*8,
+            0,binary==NULL,NULL,LY_VALUE_JSON,NULL,LYD_HINT_DATA,schema,NULL))return 0;
+    const char *canonical=lyd_value_get_canonical(dest,&stored);
+    int valid=canonical && !strcmp(value,canonical);
+    if(valid && binary && stored.realtype->basetype==LY_TYPE_UNION)
+        valid=union_input(stored.realtype,&stored.subvalue->value,binary,visits);
+    plugin->free(dest,&stored);
+    return valid;
+}
+
+static int canonical_input(const struct lysc_node *schema, const char *value, unsigned *visits)
+{
+    if(!value)return 0;
+    size_t len=strnlen(value,4096-*visits+1);
+    const struct lysc_type *type=((const struct lysc_node_leaf *)schema)->type, *binary=NULL;
+    /* Scratch type storage must not produce replay events or diagnostics. */
+    int observing=enabled;
+    uint32_t quiet=0, *previous=ly_temp_log_options(&quiet);
+    enabled=0;
+    int valid=canonical_store(schema,type,value,len,&binary,visits);
+    /* An earlier binary member needs only the encoding check. Its length
+     * restriction may legitimately select a later member. */
+    if(valid && binary)valid=canonical_store(schema,binary,value,len,NULL,visits);
+    enabled=observing;
+    ly_temp_log_options(previous);
+    return valid;
+}
+
 static int duplicate_tree(const struct lyd_node *node, const struct ly_ctx *destination,
-        const struct lysc_node *parent, uint32_t options, const struct lysc_node **mapped, unsigned *visits)
+        const struct lysc_node *parent, uint32_t options, int lookup_key,
+        const struct lysc_node **mapped, unsigned *visits)
 {
     if(++*visits>4096 || !duplicate_schema(node->schema,destination,parent,mapped,visits))return 0;
     if(parent && *mapped && lysc_data_parent(*mapped)!=parent)return 0;
     if(node_kind(node,LYS_LIST) && !key_prefix(node,NULL,visits))return 0;
     if(*mapped && lysc_is_key((*mapped)) && !lysc_is_key(node->schema))return 0;
+    /* lyd_dup_r trusts source text as CANON with STORE_ONLY in the mapped
+     * type. Same-context copies use the plugin's duplicate callback. A
+     * key returned by lyd_dup from a local parent is only looked up here. */
+    if(!lookup_key && node_kind(node,LYD_NODE_TERM) && LYD_CTX(node)!=destination &&
+            !canonical_input(*mapped,lyd_get_value(node),visits))return 0;
     /* Native copies list keys even without RECURSIVE. Child lookups start at
      * the newly mapped parent, including when the original ancestry is absent. */
     for(const struct lyd_node *child=lyd_child(node);child;child=child->next) {
         if(!(options&LYD_DUP_RECURSIVE) && (!node_kind(node,LYS_LIST) || !lysc_is_key(child->schema)))break;
         const struct lysc_node *child_schema=NULL;
-        if(!duplicate_tree(child,destination,*mapped,options,&child_schema,visits))return 0;
+        if(!duplicate_tree(child,destination,*mapped,options,0,&child_schema,visits))return 0;
     }
     return 1;
 }
@@ -1391,22 +1457,22 @@ static int duplicate_inputs(const struct lyd_node *source, const struct lyd_node
                 if(first) {local_parent=parent->schema;existing_parent=parent;}
                 matched=1;break;
             }
-            if(!duplicate_tree(n,destination,NULL,0,&mapped,&visits))return 0;
+            if(!duplicate_tree(n,destination,NULL,0,0,&mapped,&visits))return 0;
             if(previous_parent && mapped && lysc_data_parent(previous_parent)!=mapped)return 0;
             if(first)local_parent=mapped;
             previous_parent=mapped;first=0;
         }
         if(!matched)return 0;
     }
-    if(!duplicate_tree(source,destination,local_parent,options,&mapped,&visits))return 0;
+    int lookup_key=has_local_parent && lysc_is_key(source->schema);
+    if(!duplicate_tree(source,destination,local_parent,options,lookup_key,&mapped,&visits))return 0;
     if(parent) {
         struct candidate_walk walk={.visits=visits};
         if(existing_parent && (options&LYD_DUP_NO_LYDS))walk.no_lyds=mapped;
         if(!candidate_tree(parent,0,&walk))return 0;
         visits=walk.visits;
     }
-    return !lysc_is_key(source->schema) || !has_local_parent ||
-            duplicate_key(source,mapped,local_parent,existing_parent,&visits);
+    return !lookup_key || duplicate_key(source,mapped,local_parent,existing_parent,&visits);
 }
 
 static int unlink_inputs(const struct lyd_node *node, int siblings)
@@ -1560,18 +1626,19 @@ static int read_request_line(char *line, size_t capacity)
     line[len]=0;return len || byte!=EOF;
 }
 
-/* scanf's unsigned conversion alone would accept a negative or wrapped
- * mask. The wire token must represent one complete uint32. */
-static int option_token(const char *arg)
+/* Accept one complete decimal uint32, with the same optional plus sign
+ * as the evidence contract. Never convert a prefix or wrap on overflow. */
+static int uint_token(const char *arg, unsigned *out)
 {
     if(*arg=='+')++arg;
     if(!*arg)return 0;
-    uint32_t mask=0;
+    uint32_t value=0;
     for(;*arg;++arg) {
         unsigned digit=(unsigned)(*arg-'0');
-        if(digit>9 || mask>(UINT32_MAX-digit)/10)return 0;
-        mask=mask*10+digit;
+        if(digit>9 || value>(UINT32_MAX-digit)/10)return 0;
+        value=value*10+digit;
     }
+    *out=value;
     return 1;
 }
 
@@ -1586,12 +1653,8 @@ static int term_inputs(const struct lyd_node *parent, const struct lys_module *m
     if(lysc_is_key(schema))return 0;
     if(!(options&LYD_NEW_VAL_CANON))return 1;
     if(!schema || !(schema->nodetype&LYD_NODE_TERM))return 0;
-    const char *canonical=NULL;
-    LY_ERR rc=lyd_value_validate3(schema,value,strlen(value),LY_VALUE_JSON,NULL,LYD_HINT_DATA,
-            NULL,0,NULL,&canonical);
-    int valid=(!rc || rc==LY_EINCOMPLETE) && canonical && !strcmp(value,canonical);
-    if(canonical && lydict_remove(module->ctx,canonical))return 0;
-    return valid;
+    unsigned visits=0;
+    return canonical_input(schema,value,&visits);
 }
 
 /* The 1023-byte line bounds JSON decoding. Walk the compiled data children
@@ -1642,18 +1705,115 @@ static int json_inputs(const char *text, uint32_t *options)
     return valid;
 }
 
-static int request_token_widths(const char *command)
+/* The required count and the length of the format bound each request.
+ * u = unsigned, n = name, v = value, m = literal mixed, p = parser text.
+ * Reuse directives also use r for the allocation selector.
+ * Only p consumes the untouched remainder, including trailing whitespace. */
+static const struct request_format {
+    const char *command;
+    unsigned required;
+    char types[7];
+} command_formats[] = {
+    {"new",2,"uu"}, {"root",2,"un"}, {"term",4,"uunvuu"}, {"list",4,"uunv"},
+    {"opaque",4,"uunv"}, {"opaque-invalid-xml",2,"uu"}, {"frontier",5,"uuuuum"},
+    {"parse",2,"up"}, {"parse-xml",2,"up"}, {"context",0,"p"}, {"context-keyless",0,"p"},
+    {"dup",4,"uuuu"}, {"dup-to-context",4,"uuuu"}, {"child",3,"uuu"},
+    {"unlink",1,"u"}, {"detach-siblings",1,"u"}, {"attach",2,"uu"}, {"before",2,"uu"},
+    {"change",2,"uv"}, {"I",1,"u"}, {"U",1,"u"}, {"record",4,"uuuu"}, {"record-as",4,"uuuu"},
+    {"insert",2,"uuuu"}, {"remove",2,"uu"}, {"free",1,"uu"}, {"free-root",1,"uu"},
+    {"rewind",1,"u"}, {"validate",1,"u"}, {"check-handle",1,"u"}, {"print",1,"u"},
+    {"find-next-loop",3,"uuu"}, {"dump",0,""}, {"schema",2,"uu"}, {"null-reads",2,"uu"},
+    {"instance",2,"uu"}, {"opaq-find",2,"un"}, {"equal",3,"uuu"},
+    {"read-schema",2,"uuu"}, {"read-instance",2,"uuu"}, {"read-value",2,"uuuv"}, {"read-opaque",2,"uuuv"},
+};
+
+struct request {
+    const char *args[6], *name, *value, *payload;
+    unsigned count, numbers[6]; /* Numeric arguments in dispatch order. */
+};
+
+static const char whitespace[]=" \t\r\n\v\f";
+
+static char *request_word(char **cursor)
 {
-    unsigned name=0,value=0;
-    if(!strcmp(command,"root"))name=2;
-    if(!strcmp(command,"term") || !strcmp(command,"list") || !strcmp(command,"opaque")){name=3;value=4;}
-    if(!strcmp(command,"change"))value=2;
-    if(!strcmp(command,"opaq-find"))name=2;
-    if(!strncmp(command,"read-",5))value=4;
-    if(strlen(command)>31)return 0;
-    cJSON *item;
-    if(name && (item=cJSON_GetArrayItem(request_arguments,name)) && strlen(item->valuestring)>158)return 0;
-    if(value && (item=cJSON_GetArrayItem(request_arguments,value)) && strlen(item->valuestring)>510)return 0;
+    char *start=*cursor+strspn(*cursor,whitespace);
+    char *end=start+strcspn(start,whitespace);
+    if(*end)*end++=0;
+    *cursor=end;
+    return start;
+}
+
+/* Parse in the bounded line buffer before reuse, observer state or native
+ * dispatch. The same tokens supply the evidence and the call arguments. */
+static int parse_arguments(char *cursor, const char *types, unsigned required, struct request *request)
+{
+    unsigned numeric=0;
+    for(;;) {
+        cursor+=strspn(cursor,whitespace);
+        if(!*cursor)return request->count>=required;
+        char type=types[request->count];
+        if(!type || request->count>=6)return 0;
+        const char *arg=type=='p'?cursor:request_word(&cursor);
+        request->args[request->count++]=arg;
+        switch(type) {
+        case 'u':
+            if(!uint_token(arg,&request->numbers[numeric++]))return 0;
+            break;
+        case 'n':
+            if(strlen(arg)>79)return 0;
+            request->name=arg;
+            break;
+        case 'v':
+            if(strlen(arg)>255)return 0;
+            request->value=arg;
+            break;
+        case 'm':
+            if(strcmp(arg,"mixed"))return 0;
+            break;
+        case 'r':
+            if(strcmp(arg,"self") && strcmp(arg,"child") && strcmp(arg,"parent"))return 0;
+            request->name=arg;
+            break;
+        case 'p':
+            request->payload=arg;
+            return request->count>=required;
+        default:
+            return 0;
+        }
+    }
+}
+
+static int command_arguments(const char *command, char *cursor, struct request *request)
+{
+    for(size_t i=0;i<sizeof command_formats/sizeof *command_formats;++i) {
+        const struct request_format *format=&command_formats[i];
+        if(!strcmp(command,format->command))
+            return parse_arguments(cursor,format->types,format->required,request);
+    }
+    return 0;
+}
+
+/* Directives are comments in the evidence stream. Validate all supplied
+ * fields before looking up a handle or changing the next reuse action. */
+static int reuse_directive(char *cursor)
+{
+    struct request request={0};
+    const char *directive=request_word(&cursor);
+    if(!strcmp(directive,"reuse-table-free")) {
+        if(!parse_arguments(cursor,"u",1,&request) || !require_handle(request.numbers[0]))return 0;
+        arm_table_reuse(nodes[request.numbers[0]]);
+    } else if(!strcmp(directive,"reuse-table-next")) {
+        if(!parse_arguments(cursor,"u",1,&request) || table_reuse_next || !require_parent(request.numbers[0]))return 0;
+        table_reuse_next=request.numbers[0];
+    } else if(!strcmp(directive,"reuse-free")) {
+        if(!parse_arguments(cursor,"ur",2,&request) || !require_handle(request.numbers[0]))return 0;
+        const struct lyd_node *target=reuse_node(nodes[request.numbers[0]],request.name);
+        if(!node_kind(target,LYD_NODE_INNER|LYD_NODE_TERM))return 0;
+        arm_node_reuse(target);
+    } else if(!strcmp(directive,"reuse-next")) {
+        if(!parse_arguments(cursor,"r",1,&request) || reuse_next[0])return 0;
+        strcpy(reuse_next,request.name);
+    }
     return 1;
 }
 
@@ -1730,59 +1890,34 @@ int main(int argc, char **argv)
 #endif
     events=(argc>1 && !strcmp(argv[1],"--quiet"))?0:1;
     snapshot("driver.ready.actual-children-callback",NULL,NULL,0,NULL);
-    char line[1024],cmd[32];
+    char line[1024];
     while(read_request_line(line,sizeof line)) {
-        unsigned a=0,b=0,c=0,d=0; int creating=0,refresh=0; char name[80]={0},value[256]={0};
-        if(!strncmp(line,"# reuse-table-free ",19)) {
-            if(sscanf(line,"# reuse-table-free %u",&a)!=1 || !require_handle(a))return 4;
-            arm_table_reuse(nodes[a]);continue;
-        }
-        if(!strncmp(line,"# reuse-table-next ",19)) {
-            if(table_reuse_next || sscanf(line,"# reuse-table-next %u",&a)!=1 || !require_parent(a))return 4;
-            table_reuse_next=a;continue;
-        }
-        if(!strncmp(line,"# reuse-free ",13)) {
-            if(sscanf(line,"# reuse-free %u %79s",&a,name)!=2 || !require_handle(a))return 4;
-            const struct lyd_node *target=reuse_node(nodes[a],name);
-            if(!node_kind(target,LYD_NODE_INNER|LYD_NODE_TERM))return 4;
-            arm_node_reuse(target);continue;
-        }
-        if(!strncmp(line,"# reuse-next ",13)) {
-            if(reuse_next[0] || sscanf(line,"# reuse-next %15s",reuse_next)!=1)return 4;
+        char *cursor=line;
+        const char *cmd=request_word(&cursor);
+        if(!*cmd)continue;
+        if(cmd[0]=='#') {
+            if(!cmd[1] && !reuse_directive(cursor))return 4;
             continue;
         }
-        if(line[0]=='#' || sscanf(line,"%31s",cmd)!=1) continue;
+        struct request request={0};
+        if(!command_arguments(cmd,cursor,&request))return 4;
+        unsigned a=request.numbers[0], b=request.numbers[1], c=request.numbers[2], d=request.numbers[3];
+        unsigned fields=request.count;
+        const char *name=request.name, *value=request.value;
+        int creating=0,refresh=0;
         cJSON_Delete(request_arguments);request_arguments=cJSON_CreateArray();
-        if(!request_arguments)exit(91);
-        char arguments[sizeof line];strcpy(arguments,line);
-        char *save=NULL;
-        unsigned token=0;
-        for(char *arg=strtok_r(arguments," \t\r\n\v\f",&save);arg;arg=strtok_r(NULL," \t\r\n\v\f",&save)) {
-            int offset=0;
-            if(((token==5 && !strcmp(cmd,"term")) ||
-                    (token==4 && (!strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context"))) ||
-                    (token==3 && !strcmp(cmd,"equal"))) && !option_token(arg))return 4;
-            if(token==2 && (!strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml"))) {
-                sscanf(line,"%*s %*u %n",&offset);if(!offset)return 4;
-            }
-            if(token==1 && (!strcmp(cmd,"context") || !strcmp(cmd,"context-keyless"))) {
-                sscanf(line,"%*s %n",&offset);if(!offset)return 4;
-            }
-            char payload[sizeof line];
-            if(offset) {strcpy(payload,line+offset);arg=payload;}
+        for(unsigned i=0;i<=fields;++i) {
+            const char *arg=i?request.args[i-1]:cmd;
             cJSON *item=bytes_value(arg);
             if(!item || !cJSON_AddItemToArray(request_arguments,item))exit(91);
-            if(offset)break;
-            ++token;
         }
-        if(!request_token_widths(cmd))return 4;
         const struct lyd_node *directed_reuse=NULL;
         prepare_table_reuse();
         ++op; ordinal=0;pending_script=0;output_handle=output_generation=0; for(unsigned i=1;i<=read_context_count;++i)ly_err_clean((struct ly_ctx*)read_contexts[i],NULL);cJSON_Delete(log_messages);log_messages=NULL;
         rc=LY_SUCCESS;
         if(tombstoned_occurrence() && (!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || !strncmp(cmd,"read-",5) || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
         if(!strcmp(cmd,"new")) {
-            if(sscanf(line,"%*s %u %u",&a,&b)!=2 || a>32768 || (a&(a-1)) || b>1)return 4;
+            if(a>32768 || (a&(a-1)) || b>1)return 4;
             if(generic) {
                 lyht_free(generic,NULL);
             }
@@ -1792,10 +1927,9 @@ int main(int argc, char **argv)
             nr_event("table.allocate",NULL,generic,0,NULL);
 #endif
         }
-        else if(!strcmp(cmd,"root")) {if(sscanf(line,"%*s %u %79s",&a,name)!=2 || !a||a>=4096||!mod)return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_new_inner(NULL,mod,name,0,&nodes[a]);}
+        else if(!strcmp(cmd,"root")) {if(!a||a>=4096||!mod)return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_new_inner(NULL,mod,name,0,&nodes[a]);}
         else if(!strcmp(cmd,"term")) {
-            int fields=sscanf(line,"%*s %u %u %79s %255s %u %u",&a,&b,name,value,&c,&d);
-            if(fields<4 || !a || a>=4096 || b>=4096)return 4;
+            if(!a || a>=4096 || b>=4096)return 4;
             if((b&&!require_kind(b,LYD_NODE_INNER)) || (!b&&!mod))return 4;
             if((c&LYD_NEW_VAL_STORE_ONLY) && (c&LYD_NEW_VAL_CANON))return 4;
             if(!term_inputs(nodes[b],b?nodes[b]->schema->module:mod,name,value,c))return 4;
@@ -1808,10 +1942,7 @@ int main(int argc, char **argv)
             finish_node_reuse(reuse,nodes[a],rc);
         }
         else if(!strcmp(cmd,"list")) {
-            if(sscanf(line,"%*s %u %u %79s %255s",&a,&b,name,value)!=4 || !a || a>=4096 || b>=4096)return 4;
-            if(cJSON_GetArraySize(request_arguments)!=5 ||
-                    strlen(cJSON_GetArrayItem(request_arguments,3)->valuestring)!=2*strlen(name) ||
-                    strlen(cJSON_GetArrayItem(request_arguments,4)->valuestring)!=2*strlen(value))return 4;
+            if(!a || a>=4096 || b>=4096)return 4;
             if((b&&!require_kind(b,LYD_NODE_INNER)) || (!b&&!mod))return 4;
             const struct lys_module *module=b?nodes[b]->schema->module:mod;
             /* Match _lyd_new_list_node's input schema lookup before entering
@@ -1832,14 +1963,12 @@ int main(int argc, char **argv)
         else if(!strcmp(cmd,"frontier")) {
             /* Synthetic low-level evidence only. The four real allocations
              * retain their schema pointers; no public compatibility claim. */
-            unsigned ids[4];
-            int fields=sscanf(line,"%*s %u %u %u %u %u %79s",&a,&ids[0],&ids[1],&ids[2],&ids[3],name);
-            if(fields<5 || a>=4096 || !require_handle(a))return 4;
+            const unsigned *ids=&request.numbers[1];
+            if(a>=4096 || !require_handle(a))return 4;
             /* A mixed frontier only permutes four existing children,
              * including an opaque one. It never calls a native insertion
              * function or changes the owner or a table. */
-            int mixed=fields==6 && token==7 && !strcmp(name,"mixed");
-            if(fields==6 && !mixed)return 4;
+            int mixed=fields==6;
             if(!node_kind(nodes[a],mixed?LYS_CONTAINER|LYS_LIST:LYS_CONTAINER) ||
                     ((struct lyd_node_inner*)nodes[a])->children_ht)return 4;
             unsigned visits=0, opaque_count=0;
@@ -1872,30 +2001,29 @@ int main(int argc, char **argv)
                 nodes[ids[i]]->next=i<3?nodes[ids[i+1]]:NULL;
             }
         }
-        else if(!strcmp(cmd,"opaque")) {if(sscanf(line,"%*s %u %u %79s %255s",&a,&b,name,value)!=4||!a||a>=4096||b>=4096)return 4;if(b&&!require_parent(b))return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;rc=lyd_new_opaq(nodes[b],b?LYD_CTX(nodes[b]):ctx,name,value,NULL,"m",&nodes[a]);}
-        else if(!strcmp(cmd,"dup")) {if(sscanf(line,"%*s %u %u %u %u",&a,&b,&c,&d)!=4 || !a||a>=4096||b>=4096||c>=4096)return 4;if(!require_handle(b)||(c&&!require_parent(c)))return 4;if(!duplicate_inputs(nodes[b],nodes[c],LYD_CTX(nodes[b]),d)||!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_dup_single(nodes[b],nodes[c],d,&nodes[a]);}
+        else if(!strcmp(cmd,"opaque")) {if(!a||a>=4096||b>=4096)return 4;if(b&&!require_parent(b))return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;rc=lyd_new_opaq(nodes[b],b?LYD_CTX(nodes[b]):ctx,name,value,NULL,"m",&nodes[a]);}
+        else if(!strcmp(cmd,"dup")) {if(!a||a>=4096||b>=4096||c>=4096)return 4;if(!require_handle(b)||(c&&!require_parent(c)))return 4;if(!duplicate_inputs(nodes[b],nodes[c],LYD_CTX(nodes[b]),d)||!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_dup_single(nodes[b],nodes[c],d,&nodes[a]);}
         else if(!strcmp(cmd,"dup-to-context")) {
-            if(sscanf(line,"%*s %u %u %u %u",&a,&b,&c,&d)!=4||!a||a>=4096||b>=4096||c>=4096||!require_handle(b)||(c&&!require_parent(c))||!duplicate_inputs(nodes[b],nodes[c],ctx,d)||!prepare_output(a))return 4;
+            if(!a||a>=4096||b>=4096||c>=4096||!require_handle(b)||(c&&!require_parent(c))||!duplicate_inputs(nodes[b],nodes[c],ctx,d)||!prepare_output(a))return 4;
             creating=1;pending_script=a;rc=lyd_dup_single_to_ctx(nodes[b],ctx,nodes[c],d,&nodes[a]);
         }
-        else if(!strcmp(cmd,"unlink")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],0))return 4;rc=lyd_unlink_tree(nodes[a]);}
-        else if(!strcmp(cmd,"attach")) {if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||!require_parent(a)||!require_handle(b))return 4;if(!attachment_inputs(nodes[a],nodes[b]))return 4;if(merge2_input(nodes[a],nodes[b])){snapshot("boundary.merge2-driver-safe-prefix",NULL,generic,0,NULL);return 0;}rc=lyd_insert_child(nodes[a],nodes[b]);}
-        else if(!strcmp(cmd,"before")) {if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||!require_handle(a)||!require_handle(b)||(nodes[b]->schema&&!node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST)))return 4;if(!before_inputs(nodes[a],nodes[b]))return 4;rc=lyd_insert_before(nodes[a],nodes[b]);}
-        else if(!strcmp(cmd,"detach-siblings")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],1))return 4;rc=lyd_unlink_siblings(nodes[a]);}
-        else if(!strcmp(cmd,"change")) {if(sscanf(line,"%*s %u %255s",&a,value)!=2||a>=4096||!require_kind(a,LYD_NODE_TERM)||!change_inputs(nodes[a]))return 4;rc=lyd_change_term(nodes[a],value);}
+        else if(!strcmp(cmd,"unlink")) {if(a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],0))return 4;rc=lyd_unlink_tree(nodes[a]);}
+        else if(!strcmp(cmd,"attach")) {if(a>=4096||b>=4096||!require_parent(a)||!require_handle(b))return 4;if(!attachment_inputs(nodes[a],nodes[b]))return 4;if(merge2_input(nodes[a],nodes[b])){snapshot("boundary.merge2-driver-safe-prefix",NULL,generic,0,NULL);return 0;}rc=lyd_insert_child(nodes[a],nodes[b]);}
+        else if(!strcmp(cmd,"before")) {if(a>=4096||b>=4096||!require_handle(a)||!require_handle(b)||(nodes[b]->schema&&!node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST)))return 4;if(!before_inputs(nodes[a],nodes[b]))return 4;rc=lyd_insert_before(nodes[a],nodes[b]);}
+        else if(!strcmp(cmd,"detach-siblings")) {if(a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],1))return 4;rc=lyd_unlink_siblings(nodes[a]);}
+        else if(!strcmp(cmd,"change")) {if(a>=4096||!require_kind(a,LYD_NODE_TERM)||!change_inputs(nodes[a]))return 4;rc=lyd_change_term(nodes[a],value);}
         else if(!strcmp(cmd,"parse")) {
-            int offset=0;
             uint32_t options;
-            if(sscanf(line,"%*s %u %n",&a,&offset)<1 || !a || a>=4096 ||
-                    !json_inputs(line+offset,&options) || !prepare_output(a))return 4;
+            if(!a || a>=4096 ||
+                    !json_inputs(request.payload,&options) || !prepare_output(a))return 4;
             creating=1;pending_script=a;directed_reuse=begin_directed_reuse();
-            rc=lyd_parse_data_mem(ctx,line+offset,LYD_JSON,options,0,&nodes[a]);
+            rc=lyd_parse_data_mem(ctx,request.payload,LYD_JSON,options,0,&nodes[a]);
         }
         else if(!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find")) {
             int instance=!strcmp(cmd,"instance");
             if(instance) {
-                if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||(a&&!require_handle(a))||!require_handle(b))return 4;
-            } else if(sscanf(line,"%*s %u %79s",&a,name)!=2||a>=4096||(a&&!require_handle(a)))return 4;
+                if(a>=4096||b>=4096||(a&&!require_handle(a))||!require_handle(b))return 4;
+            } else if(a>=4096||(a&&!require_handle(a)))return 4;
             if(instance && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
             if(!instance && !opaque_read_inputs(nodes[a],name))return 4;
             const struct lyd_node *start=nodes[a];
@@ -1917,7 +2045,7 @@ int main(int argc, char **argv)
             /* Entry-rule control only, not a G2 read adapter. Keep the parent's
              * retained table observable while supplying NULL to all three APIs.
              * An invalid binary value must not be prepared by the value API. */
-            if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||!require_kind(a,LYD_NODE_INNER)||!require_handle(b)||!nodes[b]->schema||lyd_child(nodes[a]))return 4;
+            if(a>=4096||b>=4096||!require_kind(a,LYD_NODE_INNER)||!require_handle(b)||!nodes[b]->schema||lyd_child(nodes[a]))return 4;
             const struct ly_ht *queried=((const struct lyd_node_inner*)nodes[a])->children_ht;
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.null");
             number(j,"operation",op);number(j,"queried_parent",identity(nodes[a]));number(j,"target",identity(nodes[b]));
@@ -1938,8 +2066,7 @@ int main(int argc, char **argv)
             /* Independent public contexts; old nodes/contexts stay alive for the trace. */
             context_setup=1;
             rc=ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&ctx);
-            int offset=0;sscanf(line,"%*s %n",&offset);
-            const char *text=offset && line[offset] && line[offset]!='\n'?line+offset:!strcmp(cmd,"context-keyless")?read_keyless_schema:read_schema;
+            const char *text=request.payload?request.payload:!strcmp(cmd,"context-keyless")?read_keyless_schema:read_schema;
             if(ctx)context_identity(ctx);
             if(!rc)rc=lys_parse_mem(ctx,text,LYS_IN_YANG,&mod);
             /* Native sorting itself selects by local name. Refuse a
@@ -1949,39 +2076,38 @@ int main(int argc, char **argv)
             context_setup=0;
         }
         else if(!strcmp(cmd,"opaque-invalid-xml")) {
-            if(sscanf(line,"%*s %u %u",&a,&b)!=2||!a||a>=4096||b>=4096||(b&&!require_parent(b))||!prepare_output(a))return 4;
+            if(!a||a>=4096||b>=4096||(b&&!require_parent(b))||!prepare_output(a))return 4;
             const char invalid[]={(char)0xff,0};creating=1;pending_script=a;
             rc=lyd_new_opaq2(nodes[b],b?LYD_CTX(nodes[b]):ctx,"u",invalid,NULL,"urn:unknown",&nodes[a]);
         }
         else if(!strcmp(cmd,"parse-xml")) {
-            int offset=0;if(sscanf(line,"%*s %u %n",&a,&offset)<1||!a||a>=4096)return 4;
+            if(!a||a>=4096)return 4;
             if(!prepare_output(a))return 4;
             creating=1;pending_script=a;
-            rc=lyd_parse_data_mem(ctx,line+offset,LYD_XML,LYD_PARSE_ONLY|LYD_PARSE_OPAQ,0,&nodes[a]);
+            rc=lyd_parse_data_mem(ctx,request.payload,LYD_XML,LYD_PARSE_ONLY|LYD_PARSE_OPAQ,0,&nodes[a]);
         }
         else if(!strcmp(cmd,"child")) {
-            if(sscanf(line,"%*s %u %u %u",&a,&b,&c)!=3||!a||a>=4096||b>=4096||!require_parent(b)||!prepare_output(a))return 4;
+            if(!a||a>=4096||b>=4096||!require_parent(b)||!prepare_output(a))return 4;
             nodes[a]=(struct lyd_node*)lyd_child(nodes[b]);while(c-- && nodes[a])nodes[a]=nodes[a]->next;
             if(!nodes[a])return 4;
             refresh=1; /* Alias the returned child; allocation provenance is immutable. */
         }
         else if(!strcmp(cmd,"record") || !strcmp(cmd,"record-as")) {
             /* Synthetic occurrence control: retain real callback/schema/context. */
-            if(sscanf(line,"%*s %u %u %u %u",&a,&b,&c,&d)!=4||a>=4096||b>=4096||!require_kind(a,LYD_NODE_INNER)||!require_handle(b))return 4;
+            if(a>=4096||b>=4096||!require_kind(a,LYD_NODE_INNER)||!require_handle(b))return 4;
             struct ly_ht *ht=((struct lyd_node_inner*)nodes[a])->children_ht;if(!ht || !nodes[b]->schema)return 4;
             if(!strcmp(cmd,"record-as")){if(c>=4096||!require_handle(c))return 4;c=nodes[c]->hash;}
             rc=d?lyht_insert(ht,&nodes[b],c,NULL):lyht_insert_no_check(ht,&nodes[b],c,NULL);
         }
         else if(!strcmp(cmd,"equal")) {
-            if(sscanf(line,"%*s %u %u %u",&a,&b,&c)!=3||a>=4096||b>=4096||(a&&!require_handle(a))||(b&&!require_handle(b)))return 4;
+            if(a>=4096||b>=4096||(a&&!require_handle(a))||(b&&!require_handle(b)))return 4;
             if((c & ~(LYD_COMPARE_FULL_RECURSION|LYD_COMPARE_DEFAULTS|LYD_COMPARE_OPAQ)) ||
                     !comparison_inputs(nodes[a],nodes[b],c))return 4;
             rc=lyd_compare_single(nodes[a],nodes[b],c);
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.equal");number(j,"operation",op);number(j,"rc",rc);number(j,"left_generation",identity(nodes[a]));number(j,"right_generation",identity(nodes[b]));number(j,"options",c);emit(j);
         }
         else if(!strncmp(cmd,"read-",5)) {
-            int fields=sscanf(line,"%*s %u %u %u %255s",&a,&b,&c,value);
-            if(fields<2||a>=4096||b>=4096||c>=4096||(a&&!require_handle(a))||!require_handle(b)||(c&&!require_kind(c,LYD_NODE_INNER)))return 4;
+            if(a>=4096||b>=4096||c>=4096||(a&&!require_handle(a))||!require_handle(b)||(c&&!require_kind(c,LYD_NODE_INNER)))return 4;
             if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
             if((!strcmp(cmd,"read-schema") || !strcmp(cmd,"read-value")) && !schema_read_inputs(nodes[a],nodes[b]->schema))return 4;
             if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b],value))return 4;
@@ -2007,7 +2133,7 @@ int main(int argc, char **argv)
             cJSON_AddItemToObject(j,"before",before);cJSON_AddItemToObject(j,"after",table_json(queried));emit(j);
         }
         else if(!strcmp(cmd,"schema")) {
-            if(sscanf(line,"%*s %u %u",&a,&b)!=2||a>=4096||b>=4096||!require_kind(a,LYD_NODE_INNER)||!require_handle(b)||!nodes[b]->schema)return 4;
+            if(a>=4096||b>=4096||!require_kind(a,LYD_NODE_INNER)||!require_handle(b)||!nodes[b]->schema)return 4;
             const struct ly_ht *queried=((const struct lyd_node_inner*)nodes[a])->children_ht;
             cJSON *before=table_json(queried);
             struct lyd_node *winner=NULL;
@@ -2019,10 +2145,9 @@ int main(int argc, char **argv)
             number(j,"winner",identity(winner));number(j,"current_parent",identity(winner?winner->parent:NULL));
             cJSON_AddItemToObject(j,"before",before);cJSON_AddItemToObject(j,"after",table_json(queried));emit(j);
         }
-        else if(!strcmp(cmd,"find-next-loop")) {if(sscanf(line,"%*s %u %u %u",&a,&b,&c)!=3||a>=4096||c>1024||!generic||!require_handle(a)||!next_inputs(nodes[a],b))return 4;struct lyd_node *iter=nodes[a];unsigned steps=0;for(;steps<c;++steps){void *match=NULL;rc=lyht_find_next(generic,&iter,b,&match);if(rc)break;memcpy(&iter,match,sizeof iter);}if(steps==c){snapshot("boundary.watchdog.find-next-cycle",iter,generic,0,NULL);return 0;}}
+        else if(!strcmp(cmd,"find-next-loop")) {if(a>=4096||c>1024||!generic||!require_handle(a)||!next_inputs(nodes[a],b))return 4;struct lyd_node *iter=nodes[a];unsigned steps=0;for(;steps<c;++steps){void *match=NULL;rc=lyht_find_next(generic,&iter,b,&match);if(rc)break;memcpy(&iter,match,sizeof iter);}if(steps==c){snapshot("boundary.watchdog.find-next-cycle",iter,generic,0,NULL);return 0;}}
         else if(!strcmp(cmd,"insert") || !strcmp(cmd,"remove")) {
-            int fields=sscanf(line,"%*s %u %u %u %u",&a,&b,&c,&d);
-            if(fields<2||!a||a>=4096||!generic)return 4;
+            if(!a||a>=4096||!generic)return 4;
             if(fields==4 && (strcmp(cmd,"insert") || nodes[a]))return 4;
             if(nodes[a] && (!require_handle(a) || !nodes[a]->schema))return 4;
             if(!nodes[a]) {
@@ -2062,10 +2187,9 @@ int main(int argc, char **argv)
             if(!rc && removed)removed->live=0;
 #endif
         }else if(c)rc=lyht_insert(generic,&nodes[a],b,NULL);else rc=lyht_insert_no_check(generic,&nodes[a],b,NULL);}
-        else if(!strcmp(cmd,"I") || !strcmp(cmd,"U")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a))return 4;if(cmd[0]=='I')rc=lyd_insert_hash(nodes[a]);else lyd_unlink_hash(nodes[a]);}
+        else if(!strcmp(cmd,"I") || !strcmp(cmd,"U")) {if(a>=4096||!require_handle(a))return 4;if(cmd[0]=='I')rc=lyd_insert_hash(nodes[a]);else lyd_unlink_hash(nodes[a]);}
         else if(!strcmp(cmd,"free") || !strcmp(cmd,"free-root")) {
-            int fields=sscanf(line,"%*s %u %u",&a,&b);
-            if(fields<1||a>=4096||!require_handle(a))return 4;
+            if(a>=4096||!require_handle(a))return 4;
             if(!strcmp(cmd,"free") && !unlink_inputs(nodes[a],0))return 4;
             if(fields==2) {
                 if(b>=4096 || !require_kind(b,LYD_NODE_INNER|LYD_NODE_TERM) || !free_reuse_input(nodes[a],nodes[b],!strcmp(cmd,"free-root")))return 4;
@@ -2074,10 +2198,10 @@ int main(int argc, char **argv)
             if(!strcmp(cmd,"free-root"))lyd_free_all(nodes[a]);else lyd_free_tree(nodes[a]);if(!identities[handle_generations[a]].alive)nodes[a]=NULL;
             if(fields==2 && !reuse_reserved) {fputs("native free did not release the reuse target\n",stderr);return 100;}
         }
-        else if(!strcmp(cmd,"rewind")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a))return 4;refresh=1;nodes[a]=lyd_first_sibling(nodes[a]);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.first-sibling");number(j,"operation",op);number(j,"winner",identity(nodes[a]));emit(j);}
-        else if(!strcmp(cmd,"validate")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a)||LYD_CTX(nodes[a])!=ctx||!validation_inputs(nodes[a]))return 4;refresh=1;directed_reuse=begin_directed_reuse();rc=lyd_validate_all(&nodes[a],ctx,LYD_VALIDATE_PRESENT,NULL);}
-        else if(!strcmp(cmd,"check-handle")) {if(sscanf(line,"%*s %u",&a)!=1||!require_handle(a))return 4;}
-        else if(!strcmp(cmd,"print")) {if(sscanf(line,"%*s %u",&a)!=1||a>=4096||!require_handle(a))return 4;char *json=NULL;rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","public.result");number(j,"operation",op);number(j,"rc",rc);if(json)raw_bytes_or_null(j,"json",json);emit(j);free(json);}
+        else if(!strcmp(cmd,"rewind")) {if(a>=4096||!require_handle(a))return 4;refresh=1;nodes[a]=lyd_first_sibling(nodes[a]);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.first-sibling");number(j,"operation",op);number(j,"winner",identity(nodes[a]));emit(j);}
+        else if(!strcmp(cmd,"validate")) {if(a>=4096||!require_handle(a)||LYD_CTX(nodes[a])!=ctx||!validation_inputs(nodes[a]))return 4;refresh=1;directed_reuse=begin_directed_reuse();rc=lyd_validate_all(&nodes[a],ctx,LYD_VALIDATE_PRESENT,NULL);}
+        else if(!strcmp(cmd,"check-handle")) {if(!require_handle(a))return 4;}
+        else if(!strcmp(cmd,"print")) {if(a>=4096||!require_handle(a))return 4;char *json=NULL;rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","public.result");number(j,"operation",op);number(j,"rc",rc);if(json)raw_bytes_or_null(j,"json",json);emit(j);free(json);}
         else if(!strcmp(cmd,"dump")) { /* Snapshot below is the requested result. */ }
         else return 4;
         if(directed_reuse) {

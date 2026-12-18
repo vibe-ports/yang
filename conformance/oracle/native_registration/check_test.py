@@ -58,10 +58,19 @@ class ControlComparisonTest(unittest.TestCase):
 
     def test_command_inventory(self):
         from protocol import COMMANDS
-        from identity import MIN_ARGUMENTS
+        from identity import MIN_ARGUMENTS, MAX_ARGUMENTS, UINT_ARGUMENTS
         source = (pathlib.Path(__file__).resolve().parent / 'driver.c').read_text()
         self.assertEqual(COMMANDS, set(re.findall(r'!strcmp\(cmd,"([^"]+)"\)', source)))
         self.assertEqual(COMMANDS, MIN_ARGUMENTS.keys())
+        formats = source.split('command_formats[] = {', 1)[1].split('};', 1)[0]
+        entries = re.findall(r'\{"([^"]+)",(\d+),"([unvmp]*)"\}', formats)
+        self.assertEqual(len(entries), len(COMMANDS))
+        self.assertEqual({name for name, _, _ in entries}, COMMANDS)
+        for name, minimum, types in entries:
+            with self.subTest(command=name):
+                self.assertEqual(int(minimum), MIN_ARGUMENTS[name])
+                self.assertEqual(len(types), MAX_ARGUMENTS[name])
+                self.assertEqual(tuple(i for i, t in enumerate(types, 1) if t == 'u'), UINT_ARGUMENTS.get(name, ()))
 
     def test_request_preconditions(self):
         from identity import requests, request_contract
@@ -69,7 +78,8 @@ class ControlComparisonTest(unittest.TestCase):
             request_contract(requests(script)[0])
         for script in ('read-instance 2 0 1', 'print 0', 'unlink 0', 'term 2 1 p', 'record 1 2 3 bad',
                        'term 2 1 p value bad', 'new 40000 1', 'find-next-loop 1 1 1025', 'root 0 c',
-                       'opaque 1 0 ' + 'x' * 80 + ' A'):
+                       'opaque 1 0 ' + 'x' * 80 + ' A', 'read-instance 2 2 bad', 'read-schema 2 2 1 extra',
+                       'remove 2 7 0', 'free 2 2 extra', 'frontier 1 2 3 4 5 typo', 'dump extra'):
             with self.subTest(script=script), self.assertRaises(AssertionError):
                 request_contract(requests(script)[0])
 

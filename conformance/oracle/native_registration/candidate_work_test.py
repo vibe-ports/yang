@@ -12,6 +12,9 @@ BASELINE = 'a10a82a567a1fc79cb8c01e3479522be4afef932'
 def verify():
     baseline = subprocess.run(['git', 'show', BASELINE + ':conformance/oracle/native_registration/driver.c'],
                               check=True, capture_output=True, text=True).stdout
+    # Compare the same insert fields. Main has no cross-context copy guard.
+    scan = 'int fields=sscanf(line,"%*s %u %u %u %u",&a,&b,&c,&d);'
+    assert scan in baseline and 'duplicate_tree(' not in baseline
     samples = []
     with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
         work = pathlib.Path(temporary)
@@ -51,10 +54,47 @@ int main(int argc,char **argv) {
     unsigned buckets=ht->size, records=ht->used, visits=0, destination_visits=0, detached_visits=0;
     unsigned validation_visits=0, promotion_visits=0, key_visits=0, json_allocations=0, canon_allocations=0;
     unsigned typed_allocations=0, typed_visits=0;
+    unsigned mapped_visits=0, mapped_allocations=0, numeric_fields=0;
+    int mapped_ok=1;
     int accepted=1, destination_ok=1, duplicate_ok=1, attach_ok=1;
     int change_ok=1, unlink_ok=1, detach_ok=1, validate_ok=1;
     admitting=1;
+    for(unsigned i=0;i<n+aliases;++i) {
+        unsigned id=i<n?(reverse?n-i:i+1):1;
+        char line[64];
+        int len=snprintf(line,sizeof line,"insert %u +4294967295 0 2",id);
+        if(len<0 || (size_t)len>=sizeof line)return 123;
 ''' + (r'''
+        char *cursor=line;
+        const char *cmd=request_word(&cursor);
+        struct request req={0};
+        if(!command_arguments(cmd,cursor,&req))return 124;
+        unsigned fields=req.count,a=req.numbers[0],b=req.numbers[1],c=req.numbers[2],d=req.numbers[3];
+''' if guarded else '        unsigned a,b,c,d;\n        ' + scan + '\n') + r'''
+        if(fields!=4 || a!=id || b!=UINT32_MAX || c || d!=2)return 125;
+        numeric_fields+=fields;
+    }
+    if(allocations)return 126;
+''' + (r'''
+    /* A mapped root and eight-byte strings. Duplicate table records must
+     * not duplicate physical children or consume extra validation work. */
+    admitting=0;
+    struct ly_ctx *dest=NULL;
+    struct lys_module *other=NULL;
+    const struct lysc_node *mapped=NULL;
+    if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&dest) ||
+            lys_parse_mem(dest,text,LYS_IN_YANG,&other))return 127;
+    admitting=1;
+    mapped_ok=duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&mapped_visits);
+    mapped_allocations=allocations;
+    admitting=0;
+    if(mapped_ok) {
+        unsigned exact=4096-mapped_visits, short_by_one=exact+1;
+        if(!duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&exact) || exact!=4096 ||
+                duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&short_by_one))return 128;
+    }
+    ly_ctx_destroy(dest);
+    admitting=1;
     struct candidate_walk walk={0};
     accepted=candidate_tree(root,1,&walk);visits=walk.visits;
     destination_ok=destination_tree(root,&destination_visits);
@@ -135,11 +175,13 @@ int main(int argc,char **argv) {
 ''' if guarded else '/* Main has no candidate-admission traversal. */\n') + r'''
     admitting=0;
     printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
+           "\"numeric_fields\":%u,\"mapped_ok\":%d,\"mapped_visits\":%u,\"mapped_allocations\":%u,"
            "\"validation_visits\":%u,\"promotion_visits\":%u,\"key_visits\":%u,\"json_allocations\":%u,\"canon_allocations\":%u,\"typed_allocations\":%u,\"typed_visits\":%u,"
            "\"visits\":%u,\"destination_visits\":%u,\"detached_visits\":%u,\"allocations\":%u,\"accepted\":%d,\"destination_ok\":%d,"
            "\"duplicate_ok\":%d,\"attach_ok\":%d,\"change_ok\":%d,\"unlink_ok\":%d,\"detach_ok\":%d,\"validate_ok\":%d}\n",
-           n,aliases,reverse,buckets,records,validation_visits,promotion_visits,key_visits,json_allocations,canon_allocations,typed_allocations,typed_visits,
-           visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations,accepted,destination_ok,
+           n,aliases,reverse,buckets,records,numeric_fields,mapped_ok,mapped_visits,mapped_allocations,
+           validation_visits,promotion_visits,key_visits,json_allocations,canon_allocations,typed_allocations,typed_visits,
+           visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations-mapped_allocations,accepted,destination_ok,
            duplicate_ok,attach_ok,change_ok,unlink_ok,detach_ok,validate_ok);
     return 0;
 }
@@ -163,6 +205,12 @@ int main(int argc,char **argv) {
                     result = subprocess.run([binary, str(n), str(aliases), str(reverse)], check=True, capture_output=True, text=True)
                     sample = json.loads(result.stdout)
                     assert sample['allocations'] == 0, sample
+                    assert sample['numeric_fields'] == 4*(n+aliases), sample
+                    # Two visits per node plus bytes. The next node costs
+                    # two visits before the bounded length check refuses it.
+                    assert sample['mapped_ok'] == int(not guarded or 2+10*n <= 4096), sample
+                    assert sample['mapped_visits'] == (min(4094, 2+10*n) if guarded else 0), sample
+                    assert sample['mapped_allocations'] == (min(n, 409) if guarded else 0), sample
                     expected = 1 + n + sample['buckets'] + 2*sample['records'] if guarded else 0
                     assert sample['visits'] == min(4097, expected), sample
                     assert sample['accepted'] == int(expected <= 4096), sample
