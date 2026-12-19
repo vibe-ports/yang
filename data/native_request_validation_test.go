@@ -242,3 +242,101 @@ func TestNativeArgumentDefaults(t *testing.T) {
 		}
 	})
 }
+
+// G21 keeps the data schemas compatible. Only the copied annotation or its
+// canonical text conflicts with the destination.
+func TestNativeMappedMetadataValidation(t *testing.T) {
+	const (
+		module  = "context module m {yang-version 1.1;namespace urn:m;prefix m;"
+		data    = "container c {leaf p {type string;}list i {key k;leaf k {type string;}}}}\n"
+		md      = module + "import ietf-yang-metadata {prefix md;}"
+		note    = "md:annotation note {type string;}"
+		source  = md + note + data
+		missing = module + data
+		number  = md + "md:annotation note {type uint32;}" + data
+		root    = source + `parse 1 {"m:c":{"@":{"m:note":"01"},"p":"A"}}` + "\n"
+		child   = source + `parse 1 {"m:c":{"p":"A","@p":{"m:note":"01"}}}` + "\n"
+		key     = source + `parse 1 {"m:c":{"i":[{"k":"A","@k":{"m:note":"01"}}]}}` + "\nchild 2 1 0\nchild 3 2 0\n"
+	)
+	slots := make(chan struct{}, 2)
+	for _, tc := range []struct{ id, prefix, refused string }{
+		{"missing", root + missing, "dup-to-context 5 1 0 0"},
+		{"revision", root + md + "revision 2024-01-01;" + note + data, "dup-to-context 5 1 0 0"},
+		{"canonical", root + number, "dup-to-context 5 1 0 0"},
+		{"binary", root + md + "md:annotation note {type binary;}" + data, "dup-to-context 5 1 0 0"},
+		{"length", root + md + "md:annotation note {type string {length 1;}}" + data, "dup-to-context 5 1 0 0"},
+		{"union", root + md + "md:annotation note {type union {type binary;type string;}}" + data, "dup-to-context 5 1 0 0"},
+		{"second", md + note + "md:annotation extra {type string;}" + data +
+			`parse 1 {"m:c":{"@":{"m:note":"A","m:extra":"B"}}}` + "\n" + source, "dup-to-context 5 1 0 0"},
+		{"ancestor", root + "child 2 1 0\n" + missing, "dup-to-context 5 2 0 4"},
+		{"descendant", child + missing, "dup-to-context 5 1 0 1"},
+		{"terminal", child + "child 2 1 0\n" + number + "root 4 c\n", "dup-to-context 5 2 4 0"},
+		{"shallow-key", key + missing, "dup-to-context 5 2 0 0"},
+		{"ancestor-key", key + number, "dup-to-context 5 3 0 4"},
+	} {
+		t.Run("G21-"+tc.id, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			nativePreconditionRequest(t, tc.prefix+tc.refused+"\n")
+		})
+	}
+
+	for _, tc := range []struct{ id, script, metadata string }{
+		{"compatible", root + source + "dup-to-context 5 1 0 0", "note"},
+		{"converted", strings.Replace(root, "01", "1", 1) + number + "dup-to-context 5 1 0 0", "note"},
+		{"same-context", root + "dup 5 1 0 0", "note"},
+		{"no-meta", root + missing + "dup-to-context 5 1 0 2", ""},
+		{"no-meta-parents", root + "child 2 1 0\n" + missing + "dup-to-context 5 2 0 6", ""},
+		{"no-meta-recursive", child + missing + "dup-to-context 5 1 0 3", ""},
+		{"shallow", child + missing + "dup-to-context 5 1 0 0", ""},
+		{"matched-parent", root + "child 2 1 0\n" + missing + "root 4 c\ndup-to-context 5 2 4 4", ""},
+		{"lookup-key", key + missing + "root 4 c\nlist 6 4 i A\ndup-to-context 5 3 6 0", ""},
+		{"sorting", module + "container c {leaf-list v {type string;}}}\nroot 1 c\nterm 2 1 v A\nterm 3 1 v B\n" +
+			module + "container c {leaf-list v {type string;}}}\ndup-to-context 5 2 0 0", "lyds_tree"},
+	} {
+		t.Run("G21-"+tc.id, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			nativeCandidateReplay(t, tc.script+"\n", func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				last := rows[len(rows)-1]
+				if (last.Event != "dup" && last.Event != "dup-to-context") || last.RC != nativeOK || last.raw["output_generation"] == float64(0) {
+					t.Fatalf("compatible copy failed: %v", last.raw)
+				}
+				for _, item := range nativeEvidenceArray(last.raw["nodes"]) {
+					node := item.(map[string]any)
+					if node["generation"] != last.raw["output_generation"] {
+						continue
+					}
+					got := nativeEvidenceArray(node["metadata"])
+					if tc.metadata == "" && len(got) == 0 || len(got) == 1 && nativeByteText(t, got[0]) == tc.metadata {
+						return
+					}
+					t.Fatalf("copied metadata %v, want %q", got, tc.metadata)
+				}
+				t.Fatal("missing copied node")
+			})
+		})
+	}
+}
+
+// G22 directives have no operation of their own. A retired handle must leave
+// exactly the completed free request and its predecessors in the transcript.
+func TestNativeReuseDirectiveLiveness(t *testing.T) {
+	const prefix = "root 1 c\nfree 1\n"
+	for _, directive := range []string{
+		"# reuse-free 1 self", "# reuse-free 1 parent", "# reuse-free 1 child",
+		"# reuse-table-free 1", "# reuse-table-next 1",
+	} {
+		t.Run("G22-"+directive, func(t *testing.T) {
+			nativePreconditionRequest(t, prefix+directive+"\n")
+		})
+	}
+	t.Run("G22-descendant", func(t *testing.T) {
+		nativePreconditionRequest(t, "root 1 c\nterm 2 1 p A\nfree 1\n# reuse-free 2 parent\n")
+	})
+	t.Run("G22-reused", func(t *testing.T) {
+		nativePreconditionRequest(t, "root 1 c\nroot 2 c\nterm 3 2 p A\nfree 2 3\nterm 4 1 p B 0 3\n# reuse-free 3 self\n")
+	})
+}

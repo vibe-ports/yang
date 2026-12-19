@@ -41,7 +41,9 @@ int main(int argc,char **argv) {
     unsigned n=(unsigned)strtoul(argv[1],NULL,10), aliases=(unsigned)strtoul(argv[2],NULL,10);
     int reverse=atoi(argv[3]);
     struct lys_module *module=NULL;struct lyd_node *root=NULL,*leaf=NULL;
-    const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;container c {leaf-list ll {type string;}list item {key k;leaf k {type string;}leaf-list value {type string;}}}}";
+    const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;import ietf-yang-metadata {prefix md;}"
+            "md:annotation a {type string;}md:annotation b {type string;}"
+            "container c {leaf-list ll {type string;}list item {key k;leaf k {type string;}leaf-list value {type string;}}}}";
     if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&ctx) ||
             lys_parse_mem(ctx,text,LYS_IN_YANG,&module) || lyd_new_inner(NULL,module,"c",0,&root))return 102;
     for(unsigned i=0;i<n;++i) {
@@ -55,16 +57,27 @@ int main(int argc,char **argv) {
     unsigned validation_visits=0, promotion_visits=0, key_visits=0, json_allocations=0, canon_allocations=0;
     unsigned typed_allocations=0, typed_visits=0;
     unsigned mapped_visits=0, mapped_allocations=0, numeric_fields=0;
-    int mapped_ok=1;
+    unsigned meta_visits=0, meta_allocations=0, live_checks=0, retired_checks=0;
+    int mapped_ok=1, meta_ok=1;
     int accepted=1, destination_ok=1, duplicate_ok=1, attach_ok=1;
     int change_ok=1, unlink_ok=1, detach_ok=1, validate_ok=1;
+    /* Two generations at the same address. Only handle 1 is live. */
+    nodes[1]=nodes[2]=leaf;
+    handle_generations[1]=2;handle_generations[2]=1;
+    identities[1].ptr=identities[2].ptr=leaf;
+    identities[2].alive=1;
     admitting=1;
     for(unsigned i=0;i<n+aliases;++i) {
+        if(!require_handle(1))return 129;
+        ++live_checks;
         unsigned id=i<n?(reverse?n-i:i+1):1;
         char line[64];
         int len=snprintf(line,sizeof line,"insert %u +4294967295 0 2",id);
         if(len<0 || (size_t)len>=sizeof line)return 123;
 ''' + (r'''
+        char directive[]="reuse-free 2 self";
+        if(reuse_directive(directive))return 130;
+        ++retired_checks;
         char *cursor=line;
         const char *cmd=request_word(&cursor);
         struct request req={0};
@@ -75,25 +88,40 @@ int main(int argc,char **argv) {
         numeric_fields+=fields;
     }
     if(allocations)return 126;
+    admitting=0;
+    /* Repeated annotations belong to physical children, never table aliases. */
+    struct lyd_meta *notes[1024];
+    if(n>1024)return 131;
+    struct lyd_node *item=lyd_child(root);
+    for(unsigned i=0;i<n;++i,item=item->next)
+        if(!item || lyd_new_meta(ctx,item,module,"b","X",0,&notes[i]))return 132;
 ''' + (r'''
     /* A mapped root and eight-byte strings. Duplicate table records must
      * not duplicate physical children or consume extra validation work. */
-    admitting=0;
     struct ly_ctx *dest=NULL;
     struct lys_module *other=NULL;
     const struct lysc_node *mapped=NULL;
     if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&dest) ||
             lys_parse_mem(dest,text,LYS_IN_YANG,&other))return 127;
     admitting=1;
-    mapped_ok=duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&mapped_visits);
+    uint32_t plain=LYD_DUP_RECURSIVE|LYD_DUP_NO_META;
+    mapped_ok=duplicate_tree(root,dest,NULL,plain,0,&mapped,&mapped_visits);
     mapped_allocations=allocations;
+    meta_ok=duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&meta_visits);
+    meta_allocations=allocations-mapped_allocations;
     admitting=0;
     if(mapped_ok) {
         unsigned exact=4096-mapped_visits, short_by_one=exact+1;
+        if(!duplicate_tree(root,dest,NULL,plain,0,&mapped,&exact) || exact!=4096 ||
+                duplicate_tree(root,dest,NULL,plain,0,&mapped,&short_by_one))return 128;
+    }
+    if(meta_ok) {
+        unsigned exact=4096-meta_visits, short_by_one=exact+1;
         if(!duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&exact) || exact!=4096 ||
-                duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&short_by_one))return 128;
+                duplicate_tree(root,dest,NULL,LYD_DUP_RECURSIVE,0,&mapped,&short_by_one))return 133;
     }
     ly_ctx_destroy(dest);
+    for(unsigned i=0;i<n;++i)lyd_free_meta_single(notes[i]);
     admitting=1;
     struct candidate_walk walk={0};
     accepted=candidate_tree(root,1,&walk);visits=walk.visits;
@@ -176,12 +204,14 @@ int main(int argc,char **argv) {
     admitting=0;
     printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
            "\"numeric_fields\":%u,\"mapped_ok\":%d,\"mapped_visits\":%u,\"mapped_allocations\":%u,"
+           "\"meta_ok\":%d,\"meta_visits\":%u,\"meta_allocations\":%u,\"live_checks\":%u,\"retired_checks\":%u,"
            "\"validation_visits\":%u,\"promotion_visits\":%u,\"key_visits\":%u,\"json_allocations\":%u,\"canon_allocations\":%u,\"typed_allocations\":%u,\"typed_visits\":%u,"
            "\"visits\":%u,\"destination_visits\":%u,\"detached_visits\":%u,\"allocations\":%u,\"accepted\":%d,\"destination_ok\":%d,"
            "\"duplicate_ok\":%d,\"attach_ok\":%d,\"change_ok\":%d,\"unlink_ok\":%d,\"detach_ok\":%d,\"validate_ok\":%d}\n",
            n,aliases,reverse,buckets,records,numeric_fields,mapped_ok,mapped_visits,mapped_allocations,
+           meta_ok,meta_visits,meta_allocations,live_checks,retired_checks,
            validation_visits,promotion_visits,key_visits,json_allocations,canon_allocations,typed_allocations,typed_visits,
-           visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations-mapped_allocations,accepted,destination_ok,
+           visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations-mapped_allocations-meta_allocations,accepted,destination_ok,
            duplicate_ok,attach_ok,change_ok,unlink_ok,detach_ok,validate_ok);
     return 0;
 }
@@ -206,11 +236,19 @@ int main(int argc,char **argv) {
                     sample = json.loads(result.stdout)
                     assert sample['allocations'] == 0, sample
                     assert sample['numeric_fields'] == 4*(n+aliases), sample
+                    assert sample['live_checks'] == n+aliases, sample
+                    assert sample['retired_checks'] == (n+aliases if guarded else 0), sample
                     # Two visits per node plus bytes. The next node costs
                     # two visits before the bounded length check refuses it.
                     assert sample['mapped_ok'] == int(not guarded or 2+10*n <= 4096), sample
                     assert sample['mapped_visits'] == (min(4094, 2+10*n) if guarded else 0), sample
                     assert sample['mapped_allocations'] == (min(n, 409) if guarded else 0), sample
+                    # The leader adds 23 visits (lyds_tree after 13 extensions).
+                    # Each b costs a visit, a skipped extension and two bytes.
+                    # At 1024 children the 291st b fits but its terminal does not.
+                    assert sample['meta_ok'] == int(not guarded or 25+14*n <= 4096), sample
+                    assert sample['meta_visits'] == (min(4091, 25+14*n) if guarded else 0), sample
+                    assert sample['meta_allocations'] == (min(2*n, 581) if guarded else 0), sample
                     expected = 1 + n + sample['buckets'] + 2*sample['records'] if guarded else 0
                     assert sample['visits'] == min(4097, expected), sample
                     assert sample['accepted'] == int(expected <= 4096), sample

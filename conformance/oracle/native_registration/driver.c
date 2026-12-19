@@ -815,16 +815,25 @@ static int tombstoned_occurrence(void)
 
 /* Handles retain the allocation generation, even if a descendant is freed by
  * an API invoked on its parent, or its raw address is subsequently reused. */
-static int require_handle(unsigned handle)
+static int live_handle(unsigned handle)
 {
     if(!handle || handle>=4096)return 0;
     unsigned generation=handle_generations[handle];
+    return generation && identities[generation].alive && nodes[handle] && identities[generation].ptr==nodes[handle];
+}
+
+/* Only dispatched requests own an operation and can emit a boundary.
+ * Setup directives use live_handle directly. */
+static int require_handle(unsigned handle)
+{
+    if(live_handle(handle))return 1;
+    unsigned generation=handle<4096?handle_generations[handle]:0;
     if(generation && !identities[generation].alive) {
         cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","boundary.tombstoned-handle");
         number(j,"operation",op);number(j,"handle",handle);number(j,"generation",generation);
         cJSON_AddStringToObject(j,"current","unavailable");emit(j);exit(0);
     }
-    return nodes[handle] && generation && identities[generation].ptr==nodes[handle];
+    return 0;
 }
 
 /* Check the live allocation before inspecting its schema or a kind-specific
@@ -839,9 +848,14 @@ static int require_kind(unsigned handle, uint16_t mask)
     return require_handle(handle) && node_kind(nodes[handle],mask);
 }
 
+static int parent_kind(const struct lyd_node *node)
+{
+    return !node->schema || node_kind(node,LYD_NODE_INNER);
+}
+
 static int require_parent(unsigned handle)
 {
-    return require_handle(handle) && (!nodes[handle]->schema || node_kind(nodes[handle],LYD_NODE_INNER));
+    return require_handle(handle) && parent_kind(nodes[handle]);
 }
 
 /* Native entry contracts, audited against the pinned sources in README.
@@ -1338,11 +1352,12 @@ static int canonical_store(const struct lysc_node *schema, const struct lysc_typ
     return valid;
 }
 
-static int canonical_input(const struct lysc_node *schema, const char *value, unsigned *visits)
+static int canonical_typed_input(const struct lysc_node *schema, const struct lysc_type *type,
+        const char *value, unsigned *visits)
 {
     if(!value)return 0;
     size_t len=strnlen(value,4096-*visits+1);
-    const struct lysc_type *type=((const struct lysc_node_leaf *)schema)->type, *binary=NULL;
+    const struct lysc_type *binary=NULL;
     /* Scratch type storage must not produce replay events or diagnostics. */
     int observing=enabled;
     uint32_t quiet=0, *previous=ly_temp_log_options(&quiet);
@@ -1356,6 +1371,45 @@ static int canonical_input(const struct lysc_node *schema, const char *value, un
     return valid;
 }
 
+static int canonical_input(const struct lysc_node *schema, const char *value, unsigned *visits)
+{
+    return canonical_typed_input(schema,((const struct lysc_node_leaf *)schema)->type,value,visits);
+}
+
+/* lyd_dup_meta_single_to_ctx looks up the defining module by exact revision
+ * and stores CANON against the annotation type, with the copied node (which
+ * need not be a terminal) as schema context. Check storage before dispatch. */
+static int duplicate_metadata(const struct lyd_meta *meta, const struct lysc_node *mapped, unsigned *visits)
+{
+    const struct ly_ctx *destination=mapped->module->ctx;
+    for(;meta;meta=meta->next) {
+        if(++*visits>4096 || !meta->annotation || !meta->annotation->module || !meta->name)return 0;
+        const struct lys_module *source=meta->annotation->module;
+        if(source->ctx==destination)continue;
+        const struct lys_module *module=ly_ctx_get_module(destination,source->name,source->revision);
+        if(!module || !module->compiled)return 0;
+        size_t len=strnlen(meta->name,4096-*visits+1);
+        if(len>4096-*visits)return 0;
+        *visits+=(unsigned)len;
+        const struct lysc_ext_instance *annotation=lyd_get_meta_annotation(module,meta->name,len);
+        if(!annotation)return 0;
+        /* The lookup scans the compiled extensions in order. Charge the
+         * entries preceding the match in addition to this metadata visit. */
+        size_t skipped=(size_t)(annotation-module->compiled->exts);
+        if(skipped>4096-*visits)return 0;
+        *visits+=(unsigned)skipped;
+        const struct lysc_type *type=NULL;
+        if(lyplg_ext_get_storage(annotation,LY_STMT_TYPE,sizeof type,(const void **)&type) || !type)return 0;
+        const char *value=lyd_value_get_canonical(source->ctx,&meta->value);
+        /* The built-in yang:lyds_tree plugin accepts only CANON (empty)
+         * and LYB. Its JSON store would reject a valid sorted copy. */
+        if(!strcmp(module->name,"yang") && !strcmp(meta->name,"lyds_tree")) {
+            if(!value || *value)return 0;
+        } else if(!canonical_typed_input(mapped,type,value,visits))return 0;
+    }
+    return 1;
+}
+
 static int duplicate_tree(const struct lyd_node *node, const struct ly_ctx *destination,
         const struct lysc_node *parent, uint32_t options, int lookup_key,
         const struct lysc_node **mapped, unsigned *visits)
@@ -1367,8 +1421,10 @@ static int duplicate_tree(const struct lyd_node *node, const struct ly_ctx *dest
     /* lyd_dup_r trusts source text as CANON with STORE_ONLY in the mapped
      * type. Same-context copies use the plugin's duplicate callback. A
      * key returned by lyd_dup from a local parent is only looked up here. */
-    if(!lookup_key && node_kind(node,LYD_NODE_TERM) && LYD_CTX(node)!=destination &&
-            !canonical_input(*mapped,lyd_get_value(node),visits))return 0;
+    if(!lookup_key && *mapped && LYD_CTX(node)!=destination) {
+        if(!(options&LYD_DUP_NO_META) && !duplicate_metadata(node->meta,*mapped,visits))return 0;
+        if(node_kind(node,LYD_NODE_TERM) && !canonical_input(*mapped,lyd_get_value(node),visits))return 0;
+    }
     /* Native copies list keys even without RECURSIVE. Child lookups start at
      * the newly mapped parent, including when the original ancestry is absent. */
     for(const struct lyd_node *child=lyd_child(node);child;child=child->next) {
@@ -1457,7 +1513,8 @@ static int duplicate_inputs(const struct lyd_node *source, const struct lyd_node
                 if(first) {local_parent=parent->schema;existing_parent=parent;}
                 matched=1;break;
             }
-            if(!duplicate_tree(n,destination,NULL,0,0,&mapped,&visits))return 0;
+            uint32_t parent_options=options&(LYD_DUP_WITH_FLAGS|LYD_DUP_NO_META);
+            if(!duplicate_tree(n,destination,NULL,parent_options,0,&mapped,&visits))return 0;
             if(previous_parent && mapped && lysc_data_parent(previous_parent)!=mapped)return 0;
             if(first)local_parent=mapped;
             previous_parent=mapped;first=0;
@@ -1800,13 +1857,14 @@ static int reuse_directive(char *cursor)
     struct request request={0};
     const char *directive=request_word(&cursor);
     if(!strcmp(directive,"reuse-table-free")) {
-        if(!parse_arguments(cursor,"u",1,&request) || !require_handle(request.numbers[0]))return 0;
+        if(!parse_arguments(cursor,"u",1,&request) || !live_handle(request.numbers[0]))return 0;
         arm_table_reuse(nodes[request.numbers[0]]);
     } else if(!strcmp(directive,"reuse-table-next")) {
-        if(!parse_arguments(cursor,"u",1,&request) || table_reuse_next || !require_parent(request.numbers[0]))return 0;
+        if(!parse_arguments(cursor,"u",1,&request) || table_reuse_next || !live_handle(request.numbers[0]) ||
+                !parent_kind(nodes[request.numbers[0]]))return 0;
         table_reuse_next=request.numbers[0];
     } else if(!strcmp(directive,"reuse-free")) {
-        if(!parse_arguments(cursor,"ur",2,&request) || !require_handle(request.numbers[0]))return 0;
+        if(!parse_arguments(cursor,"ur",2,&request) || !live_handle(request.numbers[0]))return 0;
         const struct lyd_node *target=reuse_node(nodes[request.numbers[0]],request.name);
         if(!node_kind(target,LYD_NODE_INNER|LYD_NODE_TERM))return 0;
         arm_node_reuse(target);

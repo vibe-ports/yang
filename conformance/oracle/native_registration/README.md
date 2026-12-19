@@ -2407,9 +2407,10 @@ locations refer to `src/` in libyang v5.8.6 at
 argument contracts from assumptions made by the selected native path.
 Unchanged line references describe that revision. Updated rows name
 the validation functions in this worktree. IDs G01 through G18 refer to
-subtests of `TestNativeRequestValidation`. G19 and G20 refer to
-`TestNativeMappedTermValidation` and `TestNativeArgumentTokens` in the same file,
-`data/native_request_validation_test.go`.
+subtests of `TestNativeRequestValidation`. G19 through G22 refer to
+`TestNativeMappedTermValidation`, `TestNativeArgumentTokens`,
+`TestNativeMappedMetadataValidation` and `TestNativeReuseDirectiveLiveness`
+in the same file, `data/native_request_validation_test.go`.
 The two copy functions are `lyd_dup_single` and `lyd_dup_single_to_ctx`.
 
 Case IDs are paths under `cases/` without `.calls`. A refusal means exit 4
@@ -2433,6 +2434,7 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 | All 42 commands before dispatch | Each supplied unsigned argument needs a complete decimal token, optional leading `+`, and a value from 0 through 4294967295. Only absent trailing arguments take defaults. | `command_formats`, `parse_arguments` and `uint_token` check counts, widths and numbers before reuse, handle lookup or observation. The recorded and dispatched arguments come from the same line buffer. | `G20-reads`, `G20-null`, `G20-construct`, `G20-mutate`, `G20-index`, `G20-generic`, `G20-utility`, `G20-retired`. Successful omissions and numeric limits in `TestNativeArgumentDefaults`. |
 | `lyd_parse_data_mem`, `lys_parse_mem` | JSON and XML require an output handle and payload. The YANG payload is optional. Only the parser consumes the complete remaining text. | `parse_arguments` checks the handle separately and preserves interior and trailing payload bytes. | `G20-parse`, `TestNativeG2RawRequestArguments` (successful controls) |
 | Synthetic `frontier` and four reuse directives | Five handles followed by optional literal `mixed`. Reuse requires the exact handle and path positions in the command table. | `parse_arguments` checks the literal, selector and count before `frontier` or `reuse_directive` resolves a handle. | `G20-frontier`, `G20-reuse`, `G20-retired` |
+| `# reuse-free`, `# reuse-table-free`, `# reuse-table-next` | Directives run before request initialization. A retired handle cannot identify a live allocation or emit a boundary for the previous operation. | `reuse_directive` calls `live_handle` before selecting a node, inspecting a parent or arming reuse. Only dispatched operations use `require_handle` for tombstone boundaries. `# reuse-next` takes only a selector. | G22 covers `self`, `parent`, `child`, both table directives, a retired descendant and a reused address. |
 | All calls with node handles | Live allocation and matching layout. The first sibling's `prev` points to the tail. Opaque nodes have a NULL schema and a compatible child field (`tree_data.h:812-825,832-858,993-1022`). | `driver.c:795-830,1254-1285,1453,1726-1738` checks generations, guards semantic reads of retired records and stops after free on retired links. | `candidate_inputs_test.py:124-132` (empty parser handle). Stops at `handle-tombstone-probe` and `dead-occurrence`. |
 | Constructors, parsers and copies | Supply writable output storage. A result can be NULL or an existing node (`parser_data.h:251-256`, `tree_data.c:2448-2457,2493-2496`). | `driver.c:1288-1294,1465-1499,1526-1530,1537,1591-1606,1736-1739` reserves an empty or dead slot and binds the returned generation. | `custom_schema_test.py:266-271` (live output aliases) |
 | `ly_log_options`, `ly_set_log_clb` | No node arguments. Supply logging flags and a callback valid for the observation period (`log.c:259-266,292-296`). | `driver.c:224-241,1384-1385` sets `LY_LOSTORE` and `LY_LOLOG` with the static logger. | library guarantees storage of the supplied settings (`log.c:262-265,295`) |
@@ -2455,6 +2457,7 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 | Both copy functions | A direct copy must fit its destination. A foreign nested source maps relative to a supplied compiled parent. Other foreign mappings resolve the full data path. Preserve the allocation kind (`tree_data.c:1980-2035,2194-2243,2443-2446`). | `driver.c:1050-1064,1076-1080,1151-1157,1181` checks each mapped parent, including shallow keys and recursive children. | `preconditions/dup-parent-schema`, `admission/dup-missing-root-mapping`, `admission/dup-destination-kind-reverse`, `admission/dup-destination-recursive-kind` |
 | `lyd_dup_single_to_ctx` | A mapped list must preserve keyedness, key count, names and order for the source key copy and target hash (`tree_data.c:2296-2317`, `tree_data_hash.c:47-67`). | `driver.c:1065-1072,1092-1098` walks both compiled prefixes in parallel and checks mapped child kinds. | `preconditions/dup-context-key-keyedness`, `preconditions/dup-context-key-count`, `preconditions/dup-context-key-shape`, `admission/dup-destination-key-layout` |
 | `lyd_dup_single_to_ctx` via `lyd_dup_r` | A foreign terminal supplies canonical text to the mapped type with STORE_ONLY. Same-context copies use the type's duplicate callback (`tree_data.c:2276-2296`). | `duplicate_tree` obtains the source text with `lyd_get_value` and passes the actual destination-relative schema to `canonical_input` before output preparation. | `G19-binary`, `G19-relative`, `G19-length`, `G19-leafref` |
+| `lyd_dup_meta_single_to_ctx`, `ly_ctx_get_module`, `lyd_get_meta_annotation`, `lyplg_ext_get_storage` | Each copied annotation needs its defining module at the exact revision and a compiled type accepting the source canonical text (`tree_data.c:1352-1371,2244-2256,2440-2442,2559-2614`, `context.c:887-922`, `plugins_exts.c:540-557`). | `duplicate_metadata` checks each lookup before reading storage. `canonical_typed_input` uses the destination annotation type and mapped node as context. The built-in `yang:lyds_tree` accepts empty canonical text (`plugins_types/lyds_tree.c:37-74,117-129`). | `G21-missing`, `G21-revision`, `G21-second`, `G21-canonical`, `G21-binary`, `G21-length`, `G21-union`, `G21-ancestor`, `G21-descendant`, `G21-terminal`, `G21-shallow-key`, `G21-ancestor-key` |
 | `lyd_dup_get_local_parent`, `lyd_dup_r`, `lyd_dup` | Validate each copied key, even for shallow lists and newly created ancestors, and every recursively copied terminal. A key lookup with a local parent copies no source text (`tree_data.c:2297-2317,2380-2393,2448-2458`). | `duplicate_inputs` and `duplicate_tree` share one visit count across the parent chain, keys and children. Only the outer key lookup goes directly to `duplicate_key` after mapping. | `G19-key`, `G19-detached-key`, `G19-parent-key`, `G19-return-key`, `G19-recursive` |
 | `lyd_value_store`, `lyd_value_get_canonical`, `lysc_get_type_plugin`, plugin `free`, `ly_temp_log_options` | Validate with JSON storage and compare the canonical bytes. Tree-dependent references can await resolution (`tree_data_common.c:481-536,971-978`, `plugins.c:145-159`, `log.c:268-276`). | `canonical_store` uses the destination context and type and frees every successful scratch value. `canonical_input` restores logging and observation before native dispatch or refusal. | `G19-length`, `G19-leafref`, `G19-relative` |
 | `union_find_type`, `lyplg_type_store_binary` | CANON tries earlier union members before the JSON winner. Binary skips its encoding check in this format (`plugins_types/union.c:322-355,488-506`, `plugins_types/binary.c:295-334`). | `union_input` follows compiled members and leafref targets up to the selected type. For an earlier binary member, `canonical_store` checks JSON encoding separately, allowing a length mismatch to select a later member. | `G19-union`, `G19-fallback`, `G19-term` |
@@ -2508,7 +2511,7 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 | `lyht_find_next`, `lyht_find_next_with_collision_cb` | Start from a previously found value and hash. Resolve it in modification mode before comparing subsequent records in semantic mode (`hash_table.h:149-159`, `hash_table.c:343-381`). | `driver.c:266-273,282-289,1214-1232,1661` forwards wrapper arguments, verifies the initial pointer/hash and candidate trees, then uses each returned value for at most 1024 steps. | `preconditions/find-next-missing-record`, `preconditions/find-next-opaque`, `candidates/find-next-transitive` |
 | `lyht_get_rec` | Use the table's record buffer, stride and a valid slot (`hash_table_internal.h:97-101`). | `driver.c:473-490,503-508,640-645,859-866,881-887,1220-1225,1679-1683,1691-1695` bounds request and snapshot scans. The before-resize hook follows native chains. | library guarantees the old bucket links are still available at resize entry (`hash_table.c:220-223,244-254,408-418,494-509`) |
 
-### Live request controls for G01 through G20
+### Live request controls for G01 through G22
 
 Each refusal compares the complete decoded prefix against a separate
 successful run on the same build and in the same mode. Both native builds
@@ -2539,12 +2542,29 @@ surplus arguments and malformed requests involving a retired handle.
 `check_test.py` compares the complete command inventory, numeric positions
 and accepted argument counts with the independent Python evidence contract.
 
+G21 follows the copy walk through new ancestors, shallow list keys and
+recursive children. NO_META also applies to the ancestor chain. Same-context
+copies, opaque attributes, matched parents and keys found in an existing
+parent need no cross-context annotation check. Successful controls check
+the returned node's metadata, including a compatible change of type and
+the built-in sorting annotation. G22 compares each refusal with a separate
+run ending at the last completed request, including after address reuse.
+
 The request parser uses the existing 1023-byte line limit and six argument
 slots. In `candidate_work_test.py`, main (`a10a82a`) and this driver process
 3,576 numeric fields for 256 children plus 638 repeated table records,
 with zero parser allocations in either insertion order. Main has no mapped
-copy guard. Here the mapped root and 256 eight-byte values cost 2,562 visits
+copy guard. With NO_META the mapped root and 256 eight-byte values cost 2,562 visits
 and 256 temporary allocations in both orders, with or without the repeated
 records. The shared 4,096-visit limit charges each checked value byte and
 each visited union alternative. The 1,024-child request stops at 4,094 visits
 before storing value 410. The probe also tests exact fit and one visit short.
+
+With one `b` annotation per child, the same copy costs 3,609 visits and
+512 allocations in either order, with or without the repeated records.
+The same limit covers each annotation, preceding extension entries, name
+bytes and canonical value bytes. The sorting annotation costs 23 visits.
+At 1,024 children the driver stops at 4,091 visits and 581 allocations
+before storing terminal 291. Both revisions check 894 live handles with
+zero allocations. The new driver also refuses 894 retired directives at
+the same address with zero allocations. Main has no reuse directives.
