@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+// Ported from libyang v5.8.6 src/tree_data.c (BSD-3-Clause, © CESNET).
 
 //go:build oracle
 
