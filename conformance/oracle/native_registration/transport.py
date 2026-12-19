@@ -12,8 +12,25 @@ MAX_RECORD = 8 << 20
 MAX_RECORDS = 32768
 
 
+if not __debug__:
+    raise RuntimeError('native evidence checks require Python assertions')
+
+
 class TransportError(ValueError):
     pass
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise TransportError('duplicate JSON member')
+        result[key] = value
+    return result
+
+
+def decode_json(text):
+    return json.loads(text, object_pairs_hook=unique_object)
 
 
 def decode_rows(output):
@@ -34,7 +51,7 @@ def decode_rows(output):
     for line in lines:
         if not line or '\r' in line or '\x00' in line or len(line.encode('utf-8')) > MAX_RECORD:
             raise TransportError('invalid JSONL record framing or size')
-        row = json.loads(line)
+        row = decode_json(line)
         if not isinstance(row, dict):
             raise TransportError('JSONL record must be an object')
         result.append(row)
@@ -45,7 +62,7 @@ def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
         cwd=None, capture_output=False, stdout=None, stderr=None):
     """Capture both pipes under budgets, killing a producer on exhaustion."""
     if isinstance(input, str):
-        input = input.encode('utf-8')
+        input = input.encode('utf-8', 'surrogateescape')
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, env=env, cwd=cwd)
     # A separate writer prevents a child that emits before reading stdin from

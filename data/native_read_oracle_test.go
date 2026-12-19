@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -49,13 +48,15 @@ func nativeDriverRole(path string, instrumented int) error {
 	if len(rows) != 1 {
 		return fmt.Errorf("native ABI record count: %d", len(rows))
 	}
-	var actual map[string]int
+	var actual map[string]*int
 	if err := json.Unmarshal(rows[0], &actual); err != nil {
 		return fmt.Errorf("native ABI JSON: %w", err)
 	}
 	expected := map[string]int{"pointer_bytes": 8, "long_double_bytes": 16, "long_double_mantissa_bits": 64, "pointer_record_bytes": 16, "rb_node_bytes": 40, "ndebug": 1, "instrumented": instrumented}
-	if !reflect.DeepEqual(actual, expected) {
-		return fmt.Errorf("native ABI/role mismatch: %v want %v", actual, expected)
+	for name, want := range expected {
+		if len(actual) != len(expected) || actual[name] == nil || *actual[name] != want {
+			return fmt.Errorf("native ABI/role mismatch: %s want %v", rows[0], expected)
+		}
 	}
 	return nil
 }

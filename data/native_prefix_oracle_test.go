@@ -92,6 +92,7 @@ type nativePrefixEvidence struct {
 	current int
 	modules map[int][]nativePrefixModule
 	work    workCounter
+	calls   int
 }
 
 func (e *nativePrefixEvidence) observe(row nativeDriverResult) error {
@@ -99,7 +100,7 @@ func (e *nativePrefixEvidence) observe(row nativeDriverResult) error {
 		e.current++
 	}
 	if row.raw["modules"] == nil || e.modules[e.current] != nil {
-		return nil
+		return fmt.Errorf("invalid prefix inventory for context %d", e.current)
 	}
 	modules := make([]nativePrefixModule, 0, len(row.Modules))
 	for _, module := range row.Modules {
@@ -129,7 +130,11 @@ func (e *nativePrefixEvidence) operand(n map[string]any) (nativePrefixValue, err
 	if v.modules == nil {
 		return v, fmt.Errorf("missing prefix context %d", ctx)
 	}
-	text, err := hex.DecodeString(n["opaque_value"].(string))
+	wire, ok := n["opaque_value"].(string)
+	if !ok {
+		return v, fmt.Errorf("missing opaque value")
+	}
+	text, err := hex.DecodeString(wire)
 	if err != nil {
 		return v, err
 	}
@@ -157,25 +162,30 @@ func (e *nativePrefixEvidence) operand(n map[string]any) (nativePrefixValue, err
 }
 
 func (e *nativePrefixEvidence) equal(raw, snapshot map[string]any, nodes map[float64]map[string]any) error {
-	a, b := nodes[raw["left_generation"].(float64)], nodes[raw["right_generation"].(float64)]
-	// Leave schema dispatch, recursive descendants and OPAQ schema resolution
-	// to their own controls. Here both operands reach the opaque value branch.
-	if a["opaque_value"] == nil || b["opaque_value"] == nil ||
-		(a["prefix_format"] != float64(3) && b["prefix_format"] != float64(3)) ||
-		int(raw["options"].(float64))&4 != 0 || a["first"] != float64(0) || b["first"] != float64(0) {
+	x, y := raw["left_generation"].(float64), raw["right_generation"].(float64)
+	options := int(raw["options"].(float64))
+	// Native NULL, compiled schema and LYD_COMPARE_OPAQ schema resolution
+	// have separate contracts. Neither a child link nor a missing value
+	// determines whether a pair reaches the opaque XML branch.
+	if x == 0 || y == 0 || options&4 != 0 {
 		return nil
 	}
-	left, err := e.operand(a)
+	a, b := nodes[x], nodes[y]
+	if a["schema"] != nil || b["schema"] != nil {
+		return nil
+	}
+	if a["prefix_format"] != float64(3) && b["prefix_format"] != float64(3) {
+		return nil
+	}
+	walk := nativePrefixWalk{remaining: 4096}
+	result, err := e.compareNodes(a, b, nodes, options&1 != 0, &walk)
 	if err != nil {
 		return err
 	}
-	right, err := e.operand(b)
-	if err != nil {
-		return err
-	}
-	result, err := nativePrefixPay(newNativeHarness(&e.work).pay).compare(&left, &right)
-	if err != nil {
-		return err
+	if walk.compiled {
+		// All preceding opaque values matched. The remaining compiled
+		// subtree verdict and its diagnostics stay in the peer projection.
+		return nil
 	}
 	diagnostics, logs := []any{}, []any{}
 	if result.code != nativeOK {
@@ -189,17 +199,72 @@ func (e *nativePrefixEvidence) equal(raw, snapshot map[string]any, nodes map[flo
 	return nil
 }
 
+type nativePrefixWalk struct {
+	remaining int
+	compiled  bool
+}
+
+// Compare opaque descendants in sibling order after the parent value.
+// Each link consumes the shared allowance, including empty child values.
+func (e *nativePrefixEvidence) compareNodes(a, b map[string]any, nodes map[float64]map[string]any, recursive bool, walk *nativePrefixWalk) (nativePrefixResult, error) {
+	if walk.remaining == 0 {
+		return nativePrefixResult{}, newNativeHarness(&e.work).refuse("comparison traversal limit")
+	}
+	walk.remaining--
+	pay := nativePrefixPay(newNativeHarness(&e.work).pay)
+	unequal := nativePrefixResult{rc: nativeUnequal}
+	if a["hash"] != b["hash"] {
+		return unequal, nil
+	}
+	left, err := e.operand(a)
+	if err != nil {
+		return nativePrefixResult{}, err
+	}
+	right, err := e.operand(b)
+	if err != nil {
+		return nativePrefixResult{}, err
+	}
+	e.calls++
+	result, err := pay.compare(&left, &right)
+	if err != nil || result.rc != nativeOK || !recursive {
+		return result, err
+	}
+	x, y := a["first"].(float64), b["first"].(float64)
+	for x != 0 && y != 0 {
+		if err := pay(1); err != nil {
+			return nativePrefixResult{}, err
+		}
+		a, b = nodes[x], nodes[y]
+		if a["schema"] != nil || b["schema"] != nil {
+			if a["schema"] == nil || b["schema"] == nil {
+				return unequal, nil
+			}
+			walk.compiled = true
+			return result, nil
+		}
+		result, err = e.compareNodes(a, b, nodes, true, walk)
+		if err != nil || result.rc != nativeOK || walk.compiled {
+			return result, err
+		}
+		x, y = a["next"].(float64), b["next"].(float64)
+	}
+	if x != y {
+		return unequal, nil
+	}
+	return result, nil
+}
+
 func TestNativePrefixLive(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		count int
-	}{{"read-empty-prefix", 6}, {"read-retained-diagnostics", 3}, {"read-prefix", 16}, {"read-prefix-binding", 10}} {
+		name         string
+		count, calls int
+	}{{"read-empty-prefix", 6, 6}, {"read-retained-diagnostics", 3, 2}, {"read-prefix", 16, 16}, {"read-prefix-binding", 10, 10}} {
 		t.Run(tc.name, func(t *testing.T) {
 			script := nativePrefixRequest(t, tc.name)
 			for _, verbose := range []bool{false, true} {
 				left := nativeDriverReplay(t, script, "", verbose)
 				right := nativeDriverReplayPath(t, script, "", verbose, nativeComparisonDriver())
-				if err := nativeG2CompareEvidence(script, left, right); err != nil {
+				if err := nativeG2CompareEvidence(script, left, right, tc.calls); err != nil {
 					t.Fatal(err)
 				}
 				count := 0
@@ -211,7 +276,7 @@ func TestNativePrefixLive(t *testing.T) {
 					}
 				}
 				if count != tc.count {
-					t.Fatalf("compared %d pairs, want %d", count, tc.count)
+					t.Fatalf("completed %d equality commands, want %d", count, tc.count)
 				}
 			}
 		})
@@ -278,6 +343,45 @@ func TestNativePrefixBinding(t *testing.T) {
 	}
 }
 
+// Keep scanner integers exact. A typed zero alone would also accept a
+// missing or null field, so require the exact six non-null wire members.
+type nativeScannerRecord struct {
+	Input             string
+	Begin, RC, Length int
+	Prefix            bool
+	Next              int
+}
+
+func nativeScanRecord(row []byte) (nativeScannerRecord, error) {
+	var r nativeScannerRecord
+	if err := nativeUniqueJSON(row); err != nil {
+		return r, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(row, &fields); err != nil {
+		return r, err
+	}
+	if len(fields) != 6 {
+		return r, fmt.Errorf("invalid scanner field count")
+	}
+	for name, dst := range map[string]any{"input": &r.Input, "begin": &r.Begin, "length": &r.Length, "rc": &r.RC, "prefix": &r.Prefix, "next": &r.Next} {
+		v := fields[name]
+		if len(v) == 0 || string(v) == "null" {
+			return r, fmt.Errorf("missing scanner %s", name)
+		}
+		if err := json.Unmarshal(v, dst); err != nil {
+			return r, err
+		}
+	}
+	n := len(r.Input) / 2
+	if n > 511 || len(r.Input)%2 != 0 || strings.Trim(r.Input, "0123456789abcdef") != "" ||
+		r.Begin < 0 || r.Begin > n || r.Length < 0 || r.Length > n-r.Begin || r.RC != 0 && r.RC != int(nativeInvalid) ||
+		(r.Next != -1 && (r.Next <= r.Begin || r.Next >= n)) {
+		return r, fmt.Errorf("invalid scanner bytes or offsets")
+	}
+	return r, nil
+}
+
 // Compare every scanner call, including failures and offsets after a rescan,
 // directly with the pinned native symbol in each build.
 func TestValuePrefixNativeScanner(t *testing.T) {
@@ -315,12 +419,12 @@ func TestValuePrefixNativeScanner(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var native map[string]any
-				if err := json.Unmarshal(row, &native); err != nil {
+				native, err := nativeScanRecord(row)
+				if err != nil {
 					t.Fatal(err)
 				}
-				expected := map[string]any{"input": input, "begin": float64(begin), "rc": float64(got.rc), "length": float64(got.length), "prefix": got.prefix, "next": float64(got.next)}
-				if !reflect.DeepEqual(expected, native) {
+				expected := nativeScannerRecord{input, begin, int(got.rc), got.length, got.prefix, got.next}
+				if expected != native {
 					t.Fatalf("scanner disagreement: Go %v native %v", expected, native)
 				}
 				begin = got.next

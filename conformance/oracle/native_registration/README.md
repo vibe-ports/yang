@@ -111,6 +111,8 @@ The complete byte-carrying output inventory is:
 | Snapshot `logs[]` | `msg`, `path`, `schema_path` |
 | Snapshot `nodes[]` | `schema`, `module`, term `value`, `metadata[]` names |
 | Opaque `nodes[]` | `opaque_name`, `opaque_module`, `opaque_prefix`, `opaque_value` |
+| Bound XML `nodes[].prefixes[]` | Nullable `prefix` (null selects the default namespace), non-null `uri`. Only bound XML values have this array. An empty set emits `[]`. |
+| Separate `--value-prefix` scanner | `input` (the complete lowercase hex argument) |
 | Snapshot `schemas[]` | `module`, `name` |
 | Snapshot `modules[]` | `name`, `namespace`, `revision` |
 | `read.opaque`, `read.selection.opaque` | `name` |
@@ -129,12 +131,13 @@ consumer relaxes transport UTF-8 checks or parses/replaces native printer bytes.
 `cases/read/output-invalid-xml.calls` is the reviewer's live printer replay.
 `TestNativeOutputInvalidXML` requires successful printing and the exact `ff`
 byte in both builds. `TestNativeOutputByteEmitters` compiles output-statement
-probes for all 24 byte emitters against both native libraries; only the copied
+probes for all 26 replay byte emitters against both native libraries; only the copied
 argument is replaced with a 256-byte pattern containing control bytes, quotes,
 backslashes and malformed UTF-8 (`01 0a 0d 09 22 5c ff fe c0 80`). This covers fields whose native
 syntax forbids malformed UTF-8, without changing native storage or claiming
-public reachability for invalid schema/module names. `--source` selects an older
-driver for the same sensitivity probes. The generic field sweep also runs three
+public reachability for invalid schema/module names. Use `--source` with a
+pre-prefix driver to probe the 24 historical replay byte emitters on both builds.
+The scanner has its own six-field wire checks. The generic field sweep also runs three
 invalid byte sequences at every name/value request position in both builds and
 quiet/verbose modes (including raw JSON/XML/YANG payloads). List-name refusals
 and surplus arguments on `read-schema` and `read-instance` must preserve the prefix.
@@ -2585,10 +2588,23 @@ An empty array denotes a captured empty set. An unbound node has no array.
 Each entry uses the existing hex byte transport. The normalized allocation
 identity carries the capture, including after an alias or handle reuse.
 
-The shared validator checks the literal operands and modules of these
-requests on each peer. The Python checker pins the ordered verdicts.
-The Go test compares each eligible pair using the recorded module view of
-its own context. The model uses the existing hash allowance for scanner
+The `# prefix-case` header selects explicit operation and context expectations
+for each of the four request files. The validator checks parser bytes separately.
+Generic XML validation follows the compiled node layout and checks every live
+opaque capture through later observations, including safe terminal snapshots.
+The allocation registry marks unfinished recursive opaque parents as
+`constructing` only during instrumented duplication. The validator binds
+each copy to its requested source and destination and checks the ordered
+capture before and after the copy. Existing list keys can alias the local key.
+The unmodified build has no allocation hook or comparison entry callback.
+
+The Python checker pins the ordered verdicts. The instrumented `read.compare`
+record identifies the arguments entering `lyd_compare_single` for each equality.
+The Go test resolves both operands from the preceding completed snapshot.
+It retains each module inventory from bootstrap or a completed context switch.
+The four files contain 35 comparisons with 34 XML kernel calls and one NULL
+control per build and mode. Compiled schema comparisons and
+`LYD_COMPARE_OPAQ` schema resolution have separate controls. The model uses the existing hash allowance for scanner
 bytes, namespace and module visits, and byte comparisons. It scans XML
 tokens on both sides and uses only the first colon for mixed pairs.
 A zero-length mixed prefix produces LY_ENOT with LY_EINVAL in the retained

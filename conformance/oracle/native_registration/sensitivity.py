@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Attribute go-test JSON results to the selected sensitivity regressions."""
-import json
+from transport import decode_json
 import re
 
 SETUP_FAILURES = ('[build failed]', 'ModuleNotFoundError', 'ImportError', 'SyntaxError',
@@ -17,7 +17,7 @@ def selected_tests(records, selector):
 
 
 def go_result(result, selector, *, passing=False, diagnostic=None, expected_tests=None):
-    records = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
+    records = [decode_json(line) for line in result.stdout.split('\n') if line.startswith('{')]
     assert records, 'missing go test JSON events'
     output = ''.join(r.get('Output', '') for r in records)
     assert not any(failure in output for failure in SETUP_FAILURES), ('unrelated setup failure', output)

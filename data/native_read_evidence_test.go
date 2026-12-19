@@ -26,12 +26,12 @@ var nativeG2Location = regexp.MustCompile(`^(Internal error) \([^()]*\.(?:c|h):[
 // Observer wrapper names are the exact wrap() inventory in instrument.py.
 var nativeG2ObserverFunction = regexp.MustCompile(`^(Invalid argument .+ \()(lyd_insert_hash|lyd_unlink_hash|lyd_insert_hash_add|lyht_resize|_lyht_insert_with_resize_cb|lyht_remove_with_resize_cb|lyht_find_next_with_collision_cb|lyd_insert_after_node|lyd_insert_before_node|lyd_unlink_ignore_lyds|lyd_insert_only_child|lyd_insert_node_last|lyds_move_meta|lyds_merge_nodes2_front|lyds_merge_nodes2_among|lyds_merge_nodes2_back|lyd_validate_duplicates)_nr_impl(\(\)\)\.)$`)
 
-func nativeG2CompareEvidence(script string, left, right []nativeDriverResult) error {
-	a, err := nativeG2Evidence(script, left)
+func nativeG2CompareEvidence(script string, left, right []nativeDriverResult, wantCalls ...int) error {
+	a, err := nativeG2Evidence(script, left, wantCalls...)
 	if err != nil {
 		return err
 	}
-	b, err := nativeG2Evidence(script, right)
+	b, err := nativeG2Evidence(script, right, wantCalls...)
 	if err != nil {
 		return err
 	}
@@ -487,7 +487,7 @@ func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, termi
 	return result, nil
 }
 
-func nativeG2Evidence(script string, rows []nativeDriverResult) ([]any, error) {
+func nativeG2Evidence(script string, rows []nativeDriverResult, wantCalls ...int) ([]any, error) {
 	command, err := nativeCompletedCommandEvidence(script, rows)
 	if err != nil {
 		return nil, err
@@ -496,10 +496,17 @@ func nativeG2Evidence(script string, rows []nativeDriverResult) ([]any, error) {
 	var prefixes *nativePrefixEvidence
 	if command.prefixes {
 		prefixes = &nativePrefixEvidence{current: 1, modules: make(map[int][]nativePrefixModule)}
+		var bootstrap nativeDriverResult
+		if err := json.Unmarshal(rows[0].bootstrap, &bootstrap); err != nil {
+			return nil, err
+		}
+		if err := prefixes.observe(bootstrap); err != nil {
+			return nil, err
+		}
 	}
 	for _, row := range rows {
 		raw := row.raw
-		if prefixes != nil {
+		if prefixes != nil && (row.Event == "context" || row.Event == "context-keyless") {
 			if err := prefixes.observe(row); err != nil {
 				return nil, err
 			}
@@ -511,7 +518,12 @@ func nativeG2Evidence(script string, rows []nativeDriverResult) ([]any, error) {
 		if snapshot == nil || raw["rc"] != snapshot["rc"] {
 			return nil, fmt.Errorf("missing result snapshot at %d", row.Operation)
 		}
-		nodes, ok := snapshot["nodes"].([]any)
+		// Resolve equality operands in the state that entered the call.
+		state := snapshot
+		if row.Event == "read.equal" && row.Operation > 1 {
+			state = snapshots[row.Operation-1]
+		}
+		nodes, ok := state["nodes"].([]any)
 		if !ok {
 			return nil, fmt.Errorf("missing identity registry")
 		}
@@ -629,6 +641,9 @@ func nativeG2Evidence(script string, rows []nativeDriverResult) ([]any, error) {
 		if row.Event == "read.equal" || strings.HasPrefix(row.Event, "read.selection.") {
 			results++
 		}
+	}
+	if len(wantCalls) != 0 && (prefixes == nil || prefixes.calls != wantCalls[0]) {
+		return nil, fmt.Errorf("wrong prefix kernel count, want %d", wantCalls[0])
 	}
 	if results == 0 {
 		return nil, fmt.Errorf("empty G2 result set")
@@ -832,14 +847,23 @@ func TestNativeG2UnmodifiedReplayControls(t *testing.T) {
 	}
 	valid = nativeDriver(t, script)
 	reference := filepath.Join(t.TempDir(), "reference.json")
-	b, err := json.Marshal([]json.RawMessage{valid[0].bootstrap, valid[0].Evidence, valid[1].Evidence})
+	raw := []json.RawMessage{valid[0].bootstrap}
+	for _, row := range valid {
+		raw = append(raw, row.Evidence)
+	}
+	b, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(reference, b, 0600); err != nil {
 		t.Fatal(err)
 	}
-	result, completed := string(valid[0].Evidence), string(valid[1].Evidence)
+	// Only the instrumented build emits the native entry observation.
+	plain := nativeDriverReplayPath(t, script, "", false, nativeComparisonDriver())
+	if len(plain) != 2 || plain[0].Event != "read.equal" || plain[1].Event != "equal" {
+		t.Fatal("incomplete untouched control")
+	}
+	result, completed := string(plain[0].Evidence), string(plain[1].Evidence)
 	for name, rows := range map[string][]string{
 		"valid": {result, completed}, "results-only": {result}, "truncated": {result},
 		"missing-result": {completed}, "wrong-operation": {strings.Replace(result, `"operation":1`, `"operation":2`, 1), completed},
@@ -847,7 +871,7 @@ func TestNativeG2UnmodifiedReplayControls(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			driver := filepath.Join(t.TempDir(), "synthetic-control")
-			body := "#!/bin/sh\ncat <<'NATIVE_CONTROL'\n" + string(valid[0].bootstrap) + "\n" + strings.Join(rows, "\n") + "\nNATIVE_CONTROL\n"
+			body := "#!/bin/sh\ncat <<'NATIVE_CONTROL'\n" + string(plain[0].bootstrap) + "\n" + strings.Join(rows, "\n") + "\nNATIVE_CONTROL\n"
 			if err := os.WriteFile(driver, []byte(body), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -1113,10 +1137,9 @@ func TestNativeG2CurrentHashEvidence(t *testing.T) {
 			}
 		})
 	}
-	// Identical peers with a changed current hash remain valid: recorded
-	// occurrence hashes are immutable history, independent of current state.
-	if err := nativeG2CompareEvidence(script, mutant, mutant); err != nil {
-		t.Fatal(err)
+	// A read cannot itself change the current hash on either peer.
+	if err := nativeG2CompareEvidence(script, mutant, mutant); err == nil {
+		t.Fatal("accepted changed current operand hash")
 	}
 }
 

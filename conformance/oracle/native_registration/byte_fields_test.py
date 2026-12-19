@@ -11,18 +11,17 @@ import os
 import pathlib
 import re
 import subprocess
-from transport import run
+from transport import run, decode_rows
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent
 # Independent inventory: (object variable, field, native expression).
-FIELDS = (
+HISTORICAL_FIELDS = (
     ('j', 'msg', 'msg'), ('j', 'path', 'data_path'), ('j', 'schema_path', 'schema_path'),
     ('j', 'schema', 'n->schema->name'), ('j', 'module', 'n->schema->module->name'),
     ('j', 'value', 'lyd_get_value(n)'),
     ('j', 'opaque_name', 'o->name.name'), ('j', 'opaque_module', 'o->name.module_name'),
     ('j', 'opaque_prefix', 'o->name.prefix'), ('j', 'opaque_value', 'o->value'),
-    ('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'),
     ('r', 'module', 's->module->name'), ('r', 'name', 's->name'),
     ('mj', 'name', 'm->name'), ('mj', 'namespace', 'm->ns'), ('mj', 'revision', 'm->revision'),
     ('ej', 'msg', 'e->msg'), ('ej', 'path', 'e->data_path'), ('ej', 'apptag', 'e->apptag'),
@@ -31,20 +30,30 @@ FIELDS = (
 )
 
 
+FIELDS = HISTORICAL_FIELDS + (('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'))
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--source', type=pathlib.Path, default=pathlib.Path(os.environ.get('YANG_NATIVE_BYTE_SOURCE', ROOT / 'driver.c')))
+    parser.add_argument('--source', type=pathlib.Path)
     args = parser.parse_args()
-    source = args.source.read_text()
+    # A sensitivity mutant supplied by the environment still has the
+    # current inventory. Only an explicit historical source changes it.
+    path = args.source or pathlib.Path(os.environ.get('YANG_NATIVE_BYTE_SOURCE', ROOT / 'driver.c'))
+    source = path.read_text()
+    fields = HISTORICAL_FIELDS if args.source and path.resolve() != (ROOT / 'driver.c').resolve() else FIELDS
+    inventory = (ROOT / 'README.md').read_text()
+    assert f'all {len(FIELDS) + 2} replay byte emitters' in inventory
+    assert f'{len(HISTORICAL_FIELDS) + 2} historical replay byte emitters' in inventory
     inventory_source = '\n'.join(line for line in source.splitlines() if not line.startswith('#define'))
     # Each real call is copied verbatim except its byte argument. This isolates
     # encoding from native grammar restrictions and optional log dispatch.
     labels = {'event', 'continuity', 'current', 'allocation_scope'}
     emitters = re.findall(r'(?:raw_bytes_or_null|bytes_or_null|cJSON_AddStringToObject)\((\w+),"([^"]+)",', source)
-    assert sorted((obj, key) for obj, key in emitters if key not in labels) == sorted((obj, key) for obj, key, _ in FIELDS), 'byte emitter inventory drift'
+    assert sorted((obj, key) for obj, key in emitters if key not in labels) == sorted((obj, key) for obj, key, _ in fields), 'byte emitter inventory drift'
     assert set(re.findall(r'cJSON_CreateString\(([^)]+)\)', inventory_source)) <= {'hex', 'm->name', 'value'}, 'unlisted byte array emitter'
     calls = []
-    for obj, key, expression in FIELDS:
+    for obj, key, expression in fields:
         candidates = [f'{fn}({obj},"{key}",{expression})' for fn in ('bytes_or_null', 'raw_bytes_or_null', 'cJSON_AddStringToObject')]
         matches = [c for c in candidates if re.search(r'(?<![A-Za-z0-9_])' + re.escape(c), source)]
         assert len(matches) == 1, ('missing/ambiguous emitter', obj, key, expression)
@@ -115,27 +124,20 @@ cJSON_InitHooks(NULL);return 0;}'''
             output = run([binary], check=True, capture_output=True).stdout
             # Strict transport, then exact byte round-trip, independently of the
             # production evidence validator's knowledge of the field names.
-            lines = output.splitlines()
-            assert len(lines) == len(FIELDS) + 3
+            rows = decode_rows(output)
+            assert len(rows) == len(fields) + 3
+            expected = bytes((1, 10, 13, 9, 34, 92, 255, 254, 192, 128)[i % 10] for i in range(256)).hex()
             failures = []
-            for line, (obj, key, expression) in zip(lines, FIELDS):
-                try:
-                    row = json.loads(line.decode('utf-8'))
-                    assert bytes.fromhex(row[key]) == bytes((1, 10, 13, 9, 34, 92, 255, 254, 192, 128)[i % 10] for i in range(256))
-                except (UnicodeError, ValueError, AssertionError):
+            for row, (obj, key, expression) in zip(rows[:-3], fields, strict=True):
+                if row[key] != expected:
                     failures.append((obj, key, expression))
-            for line, key in ((lines[-3], 'metadata'), (lines[-2], 'argument')):
-                try:
-                    row = json.loads(line.decode('utf-8'))
-                    value = row[key][0] if key == 'metadata' else row[key]
-                    assert bytes.fromhex(value) == bytes((1, 10, 13, 9, 34, 92, 255, 254, 192, 128)[i % 10] for i in range(256))
-                except (UnicodeError, ValueError, AssertionError):
-                    failures.append((key, key, 'element'))
-            measured = json.loads(lines[-1])['encoding_work']
+            if rows[-3]['metadata'] != [expected]: failures.append(('metadata', 'element'))
+            if rows[-2]['argument'] != expected: failures.append(('request', 'element'))
+            measured = rows[-1]['encoding_work']
             assert [row[0] for row in measured] == [0, 1, 16, 64, 256]
             allocation_failure = any(raw_calls != 2 or hex_calls != raw_calls or hex_bytes != raw_bytes
                                      for size, raw_calls, raw_bytes, hex_calls, hex_bytes in measured)
-            print(json.dumps({'byte_emitters': len(FIELDS) + 2, 'unmodified': plain, 'unencoded': failures,
+            print(json.dumps({'byte_emitters': len(fields) + 2, 'unmodified': plain, 'unencoded': failures,
                               'encoding_work': measured, 'allocation_failure': allocation_failure}), flush=True)
             if allocation_failure: failed_builds += 1
             if failures: failed_builds += 1

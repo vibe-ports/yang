@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
+# prefix-case read-prefix
 # Implemented module, imported latest revision and reversed declaration order.
 parse-xml 1 <u xmlns="urn:m" xmlns:t="urn:ietf:params:xml:ns:yang:ietf-yang-types" xmlns:p="urn:m">p:a/t:b/p:a</u>
 parse-xml 2 <u xmlns="urn:m" xmlns:q="urn:m" xmlns:y="urn:ietf:params:xml:ns:yang:ietf-yang-types">q:a/y:b/q:a</u>

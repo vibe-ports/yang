@@ -2,7 +2,7 @@
 """Count admission visits and allocations against the approved main baseline."""
 import json
 import pathlib
-import subprocess
+from transport import run, decode_rows
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -10,7 +10,7 @@ BASELINE = 'a10a82a567a1fc79cb8c01e3479522be4afef932'
 
 
 def verify():
-    baseline = subprocess.run(['git', 'show', BASELINE + ':conformance/oracle/native_registration/driver.c'],
+    baseline = run(['git', 'show', BASELINE + ':conformance/oracle/native_registration/driver.c'],
                               check=True, capture_output=True, text=True).stdout
     # Compare the same insert fields. Main has no cross-context copy guard.
     scan = 'int fields=sscanf(line,"%*s %u %u %u %u",&a,&b,&c,&d);'
@@ -227,13 +227,13 @@ int main(int argc,char **argv) {
                        '-o', str(binary), str(work / 'probe.c'), str(ROOT / 'entry_contracts.c'),
                        str(ROOT / '../cjson/cJSON.c'), str(ROOT / '.build/libyang-unmodified.a'),
                        '-lpcre2-8', '-lm', '-lpthread', '-ldl']
-            result = subprocess.run(command, capture_output=True, text=True)
+            result = run(command, capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
             for n, aliases in ((16, 0), (64, 0), (256, 0), (16, 32), (64, 128), (256, 508), (256, 509), (256, 510), (256, 512),
                                (252, 516), (253, 515), (254, 514), (256, 637), (256, 638), (1024, 0)):
                 for reverse in (0, 1):
-                    result = subprocess.run([binary, str(n), str(aliases), str(reverse)], check=True, capture_output=True, text=True)
-                    sample = json.loads(result.stdout)
+                    result = run([binary, str(n), str(aliases), str(reverse)], check=True, capture_output=True, text=True)
+                    sample = decode_rows(result.stdout)[0]
                     assert sample['allocations'] == 0, sample
                     assert sample['numeric_fields'] == 4*(n+aliases), sample
                     assert sample['live_checks'] == n+aliases, sample

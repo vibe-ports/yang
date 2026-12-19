@@ -39,7 +39,40 @@ func TestNativeOutputByteEmitters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("byte emitter controls: %v\n%s", err, output)
 	}
-	t.Log(string(output))
+	for _, count := range []int{26, 24} {
+		if count == 24 {
+			// Use the independently pinned pre-prefix inventory on both libraries.
+			src, err := nativeCommandOutput(exec.Command("git", "show", "0ddcbfc1ffba5212cb3adf6a104fc2eb83816f95:conformance/oracle/native_registration/driver.c"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "driver.c")
+			if err := os.WriteFile(path, src, 0600); err != nil {
+				t.Fatal(err)
+			}
+			//nolint:gosec // Test-owned snapshot of the pinned driver source.
+			historical := exec.Command("python3", "byte_fields_test.py", "--source", path)
+			historical.Dir = cmd.Dir
+			output, err = nativeCommandOutput(historical)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows, err := nativeTranscriptRows(output)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("missing byte probes: %v", err)
+		}
+		for i, row := range rows {
+			var probe struct {
+				Count int   `json:"byte_emitters"`
+				Plain *bool `json:"unmodified"`
+			}
+			if err := json.Unmarshal(row, &probe); err != nil || probe.Count != count || probe.Plain == nil || *probe.Plain != (i == 1) {
+				t.Fatalf("byte probe %s: %v", row, err)
+			}
+		}
+		t.Log(string(output))
+	}
 }
 
 func TestNativeOutputInvalidXML(t *testing.T) {

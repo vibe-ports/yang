@@ -3,6 +3,9 @@
 import re
 from functools import lru_cache
 
+if not __debug__:
+    raise RuntimeError('native evidence checks require Python assertions')
+
 # libyang v5.8.6 tree_data.h:LYD_NODE_INNER / LYD_NODE_TERM.
 INNER_NODE_TYPES = 0x0711
 TERM_NODE_TYPES = 0x000c
@@ -121,7 +124,7 @@ def node_fields(read_context, module, schema, nodetype, sorted_metadata, bound):
         if nodetype & INNER_NODE_TYPES: fields |= {'first': int, 'tail': int, 'table': table}
     else:
         fields |= {'first': int, 'tail': int, 'prefix_format': int, 'prefix_bound': bool,
-                   'opaque_name': opaque_name, 'opaque_module': opaque_bytes, 'opaque_prefix': opaque_bytes, 'opaque_value': opaque_bytes}
+                   'opaque_name': opaque_name, 'opaque_module': opaque_bytes, 'opaque_prefix': opaque_bytes, 'opaque_value': native_bytes}
         if bound:
             fields['prefixes'] = array(required_record({'prefix': opaque_bytes, 'uri': native_bytes}))
     if sorted_metadata:
@@ -133,7 +136,7 @@ def node(value, read_context, module):
     assert type(value) is dict, 'expected node object'
     if not value.get('alive') or 'current' in value:
         unavailable(value)
-        assert value['current'] in ('unavailable', 'unsafe-native-links'), 'invalid availability'
+        assert value['current'] in ('unavailable', 'unsafe-native-links', 'constructing'), 'invalid availability'
         assert value['alive'] or value['current'] == 'unavailable', 'invalid tombstone'
         return
     fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), encoded('lyds_tree') in value.get('metadata', []), value.get('prefix_bound') is True)
@@ -141,7 +144,13 @@ def node(value, read_context, module):
     if 'prefix_bound' in value:
         assert value['prefix_format'] in (3, 4), 'invalid opaque format'
         if value['prefix_bound']:
-            assert value['prefix_format'] == 3 and len(value['prefixes']) <= 4096, 'invalid XML capture'
+            entries = value['prefixes']
+            assert value['prefix_format'] == 3 and len(entries) <= 4096, 'invalid XML capture'
+            seen = set()
+            for index, entry in enumerate(entries):
+                prefix = entry['prefix']
+                assert prefix not in seen and (prefix or (prefix is None and not index)), 'invalid XML prefix'
+                seen.add(prefix)
 
 
 def diagnostic(value):

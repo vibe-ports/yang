@@ -561,6 +561,11 @@ static cJSON *node_json(unsigned i)
     if (!id->alive) { cJSON_AddStringToObject(j,"current","unavailable"); return j; }
     if(unsafe_snapshot && id->operation) { cJSON_AddStringToObject(j,"current","unsafe-native-links");return j; }
     const struct lyd_node *n=id->ptr;
+    /* lyd_dup_r initializes an opaque parent only after copying its children. */
+    if(id->source && !n->schema && !((const struct lyd_node_opaq *)n)->name.name) {
+        cJSON_AddStringToObject(j,"current","constructing");
+        return j;
+    }
     number(j,"context",LYD_CTX(n)==ctx?1:0);
     if(read_schema_enabled)number(j,"context_generation",context_identity(LYD_CTX(n)));
     number(j,"hash",n->hash); number(j,"flags",n->flags); number(j,"prev",identity(n->prev)); number(j,"next",identity(n->next)); number(j,"parent",identity(n->parent));
@@ -1503,12 +1508,17 @@ static int free_reuse_input(const struct lyd_node *node, const struct lyd_node *
     return 0;
 }
 
+static int duplicate_options(uint32_t options)
+{
+    return !(options & ~(LYD_DUP_RECURSIVE|LYD_DUP_NO_META|LYD_DUP_WITH_PARENTS|LYD_DUP_WITH_FLAGS|
+            LYD_DUP_NO_EXT|LYD_DUP_WITH_PRIV|LYD_DUP_NO_LYDS));
+}
+
 static int duplicate_inputs(const struct lyd_node *source, const struct lyd_node *parent,
         const struct ly_ctx *destination, uint32_t options)
 {
     unsigned visits=0;
-    if(options & ~(LYD_DUP_RECURSIVE|LYD_DUP_NO_META|LYD_DUP_WITH_PARENTS|LYD_DUP_WITH_FLAGS|
-            LYD_DUP_NO_EXT|LYD_DUP_WITH_PRIV|LYD_DUP_NO_LYDS))return 0;
+    if(!duplicate_options(options))return 0;
     if((options&LYD_DUP_WITH_PARENTS) && !source->parent && lysc_is_key(source->schema))return 0;
     if(parent && LYD_CTX(parent)!=destination)return 0;
     /* Retain the existing direct-parent contract for compiled nested sources:
@@ -1957,7 +1967,12 @@ static int value_prefix_scan(const char *hex)
 
 int main(int argc, char **argv)
 {
-    if(argc>1 && !strcmp(argv[1],"--value-prefix"))return argc==3?value_prefix_scan(argv[2]):4;
+    /* Exclusive controls must be admitted before any replay setup or ABI output. */
+    for(int i=1;i<argc;++i) {
+        if(!strcmp(argv[i],"--value-prefix"))
+            return i==1 && argc==3 ? value_prefix_scan(argv[2]) : 4;
+        if(!strcmp(argv[i],"--abi") && argc!=2)return 4;
+    }
     if(argc>1 && !strcmp(argv[1],"--abi")) {
         int ndebug=0, instrumented=1;
 #ifdef NR_UNMODIFIED
@@ -2009,6 +2024,8 @@ int main(int argc, char **argv)
         struct request request={0};
         if(!command_arguments(cmd,cursor,&request))return 4;
         unsigned a=request.numbers[0], b=request.numbers[1], c=request.numbers[2], d=request.numbers[3];
+        if(!strcmp(cmd,"equal") && (c & ~(LYD_COMPARE_FULL_RECURSION|LYD_COMPARE_DEFAULTS|LYD_COMPARE_OPAQ)))return 4;
+        if((!strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context")) && !duplicate_options(d))return 4;
         unsigned fields=request.count;
         const char *name=request.name, *value=request.value;
         int creating=0,refresh=0;
@@ -2194,9 +2211,11 @@ int main(int argc, char **argv)
             rc=lyd_parse_data_mem(ctx,request.payload,LYD_XML,LYD_PARSE_ONLY|LYD_PARSE_OPAQ,0,&nodes[a]);
         }
         else if(!strcmp(cmd,"child")) {
-            if(!a||a>=4096||b>=4096||!require_parent(b)||!prepare_output(a))return 4;
-            nodes[a]=(struct lyd_node*)lyd_child(nodes[b]);while(c-- && nodes[a])nodes[a]=nodes[a]->next;
-            if(!nodes[a])return 4;
+            if(!a||a>=4096||b>=4096||!require_parent(b)||c>=4096)return 4;
+            struct lyd_node *selected=lyd_child(nodes[b]);
+            while(c-- && selected)selected=selected->next;
+            if(!selected || !prepare_output(a))return 4;
+            nodes[a]=selected;
             refresh=1; /* Alias the returned child; allocation provenance is immutable. */
         }
         else if(!strcmp(cmd,"record") || !strcmp(cmd,"record-as")) {
@@ -2208,9 +2227,10 @@ int main(int argc, char **argv)
         }
         else if(!strcmp(cmd,"equal")) {
             if(a>=4096||b>=4096||(a&&!require_handle(a))||(b&&!require_handle(b)))return 4;
-            if((c & ~(LYD_COMPARE_FULL_RECURSION|LYD_COMPARE_DEFAULTS|LYD_COMPARE_OPAQ)) ||
-                    !comparison_inputs(nodes[a],nodes[b],c))return 4;
+            if(!comparison_inputs(nodes[a],nodes[b],c))return 4;
+            observe_read=1;
             rc=lyd_compare_single(nodes[a],nodes[b],c);
+            observe_read=0;
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.equal");number(j,"operation",op);number(j,"rc",rc);number(j,"left_generation",identity(nodes[a]));number(j,"right_generation",identity(nodes[b]));number(j,"options",c);emit(j);
         }
         else if(!strncmp(cmd,"read-",5)) {

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
+# prefix-case read-prefix-binding
 # The two children have identical text and different bindings.
 parse-xml 1 <v xmlns="urn:m" xmlns:p="urn:m"><u>p:x</u><u xmlns:p="urn:other">p:x</u></v>
 child 2 1 0

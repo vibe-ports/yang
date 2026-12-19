@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
+# prefix-case read-empty-prefix
 # A captured XML default namespace cannot resolve a zero-length value prefix.
 parse-xml 1 <u xmlns="urn:m">:value</u>
 opaque 2 0 u m:value

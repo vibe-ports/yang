@@ -291,6 +291,8 @@ def pin_exclusions():
         if 'nodes' in row: row['allocation_scope'] = 'survivors-and-observed-frees'
         for _, value in paths(row):
             if type(value) is dict and 'continuity' in value: value['continuity'] = 'unknown'
+    # The unmodified build has no comparison entry hook.
+    altered = [r for r in altered if r['event'] != 'read.compare']
     assert validate(script, altered) == expected, 'documented assurance difference changed semantics'
     # Discovery order and unobserved temporary objects differ across builds.
     altered = copy.deepcopy(rows)

@@ -24,6 +24,7 @@ def verify_driver(driver, instrumented):
     result = run([str(driver), '--abi'], timeout=5)
     assert result.returncode == 0, ('native ABI exit', str(driver), result.returncode, result.stderr)
     rows = decode_rows(result.stdout)
+    assert all(type(v) is int for row in rows for v in row.values()), "invalid ABI integer"
     assert rows == [ABI | {'instrumented': int(instrumented)}], ('native ABI/role mismatch', str(driver), rows)
 
 

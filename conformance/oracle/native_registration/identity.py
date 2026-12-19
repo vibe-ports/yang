@@ -14,6 +14,7 @@ from protocol import BOUNDARIES, COMMANDS, INNER_NODE_TYPES, TERM_NODE_TYPES, sh
 def requests(script):
     result = []
     for line in script.split('\n'):
+        assert '\x00' not in line and len(line.encode('utf-8', 'surrogateescape')) <= 1023, 'invalid physical request'
         line = line.lstrip(' \t\r\v\f')
         fields = re.findall(r'\S+', line, re.ASCII)
         if not fields or fields[0].startswith('#'): continue
@@ -141,6 +142,9 @@ def request_contract(fields):
     for position, limit in TOKEN_LIMITS.get(command, {}).items():
         if position < len(fields):
             assert len(fields[position].encode('utf-8', 'surrogateescape')) <= limit, 'truncated request argument'
+    if command == 'equal': assert int(fields[3]) <= 7, 'unsupported comparison flags'
+    if command == 'child': assert int(fields[3]) < 4096, 'child traversal limit'
+    if command in COPY_COMMANDS: assert int(fields[4]) <= 127, 'unsupported duplication flags'
     if command == 'new':
         assert int(fields[1]) <= 32768 and int(fields[2]) <= 65535, 'invalid constructor request range'
     if command == 'find-next-loop':
@@ -195,105 +199,197 @@ def completion(script, rows, terminal=None, *, allow_remote=False):
             assert terminal and (row['operation'], row['event']) == terminal, 'unexpected native boundary'
 
 
-# Independent expectations for the literal XML operands in the prefix
-# requests. Keep declaration order separate from the captured order. This
-# inventory does not parse arbitrary XML or infer a request from its outcome.
+# Trusted fixture descriptors are selected by the script header, never by
+# native output or by spelling an XML or YANG payload a particular way.
 YANG_TYPES = 'urn:ietf:params:xml:ns:yang:ietf-yang-types'
-PREFIX_CONTEXT = 'module other {yang-version 1.1;namespace urn:m;prefix o;revision 2024-01-01;}'
-PREFIX_PARENT = '<v xmlns="urn:m" xmlns:p="urn:m"><u>p:x</u><u xmlns:p="urn:other">p:x</u></v>'
 DEFAULT_NS = ((None, 'urn:m'),)
-PREFIX_XML = {
-    '<u xmlns="urn:m">:value</u>': (':value', DEFAULT_NS),
-    '<u xmlns="urn:m">plain</u>': ('plain', DEFAULT_NS),
-    '<u xmlns="urn:m" xmlns:p="urn:m">p:value</u>': ('p:value', DEFAULT_NS + (('p', 'urn:m'),)),
-    f'<u xmlns="urn:m" xmlns:t="{YANG_TYPES}" xmlns:p="urn:m">p:a/t:b/p:a</u>':
-        ('p:a/t:b/p:a', DEFAULT_NS + (('p', 'urn:m'), ('t', YANG_TYPES))),
-    f'<u xmlns="urn:m" xmlns:q="urn:m" xmlns:y="{YANG_TYPES}">q:a/y:b/q:a</u>':
-        ('q:a/y:b/q:a', DEFAULT_NS + (('q', 'urn:m'), ('y', YANG_TYPES))),
-    '<u xmlns="urn:m" xmlns:p="urn:m" xmlns:t="urn:m">p:a/t:b/p:a</u>':
-        ('p:a/t:b/p:a', DEFAULT_NS + (('p', 'urn:m'), ('t', 'urn:m'))),
-    '<u xmlns="urn:m" xmlns:p="urn:missing">p:a</u>': ('p:a', DEFAULT_NS + (('p', 'urn:missing'),)),
-    '<u xmlns="urn:m">p:a</u>': ('p:a', DEFAULT_NS),
-    '<p:u xmlns:p="urn:m">plain</p:u>': ('plain', ()),
-    f'<u xmlns="urn:m" xmlns:t="{YANG_TYPES}">t:a/t:b</u>': ('t:a/t:b', DEFAULT_NS + (('t', YANG_TYPES),)),
-    '<u xmlns="urn:m" xmlns:p="urn:other">p:x</u>': ('p:x', DEFAULT_NS + (('p', 'urn:other'),)),
-    PREFIX_PARENT: ('', DEFAULT_NS),
-}
 
 
-def prefix_modules(modules, context):
-    # The read schema has no revision. The imported module is latest but
-    # not implemented. Removing either namespace must fail on a single trace.
-    expected = [('ietf-yang-types', YANG_TYPES, '2025-12-22', False, 7)]
-    if not context:
-        expected.append(('m', 'urn:m', None, True, 1))
-    elif context == PREFIX_CONTEXT:
-        expected.append(('other', 'urn:m', '2024-01-01', True, 1))
-    else:
-        return  # custom schemas outside these controls
-    for name, namespace, revision, implemented, latest in expected:
-        name, namespace = argument(name), argument(namespace)
-        record = dict(name=name, namespace=namespace, implemented=implemented, latest=latest)
-        if revision: record['revision'] = argument(revision)
-        assert [m for m in modules if m['name'] == name or m.get('namespace') == namespace] == [record], 'wrong prefix module'
-
-
-def prefix_operand(context, value, entries, fmt=3, name='u', prefix=None, module='urn:m'):
-    return dict(context_generation=context, opaque_name=argument(name), opaque_module=argument(module),
+def prefix_operand(value, entries=DEFAULT_NS, fmt=3, name='u', prefix=None, module='urn:m'):
+    return dict(opaque_name=argument(name), opaque_module=argument(module),
                 opaque_prefix=argument(prefix) if prefix else None, opaque_value=argument(value),
                 prefix_format=fmt, prefix_bound=entries is not None, prefixes=None if entries is None else
                 [dict(prefix=argument(p) if p else None, uri=argument(uri)) for p, uri in entries])
 
 
-def prefix_command(row, fields, nodes, bindings, captures, context):
+# Operation -> root followed by any children in physical order.
+PREFIX_CASES = {
+    'read-empty-prefix': {
+        1: [prefix_operand(':value')],
+        5: [prefix_operand('p:value', DEFAULT_NS + (('p', 'urn:m'),))],
+        8: [prefix_operand('plain')]},
+    'read-retained-diagnostics': {1: [prefix_operand(':value')]},
+    'read-prefix-binding': {
+        1: [prefix_operand('', name='v'), prefix_operand('p:x', DEFAULT_NS + (('p', 'urn:m'),)),
+            prefix_operand('p:x', DEFAULT_NS + (('p', 'urn:other'),))],
+        10: [prefix_operand('p:x', DEFAULT_NS + (('p', 'urn:other'),))]},
+    'read-prefix': {
+        1: [prefix_operand('p:a/t:b/p:a', DEFAULT_NS + (('p', 'urn:m'), ('t', YANG_TYPES)))],
+        2: [prefix_operand('q:a/y:b/q:a', DEFAULT_NS + (('q', 'urn:m'), ('y', YANG_TYPES)))],
+        5: [prefix_operand('p:a/t:b/p:a', DEFAULT_NS + (('p', 'urn:m'), ('t', 'urn:m')))],
+        8: [prefix_operand('p:a', DEFAULT_NS + (('p', 'urn:missing'),))],
+        9: [prefix_operand('p:a')],
+        13: [prefix_operand('plain', (), prefix='p')],
+        17: [prefix_operand('t:a/t:b', DEFAULT_NS + (('t', YANG_TYPES),))]},
+}
+
+
+def prefix_modules(modules, case, context):
+    expected = [('ietf-yang-types', YANG_TYPES, '2025-12-22', False, 7)]
+    if case == 'read-prefix-binding' and context == 2:
+        expected.append(('other', 'urn:m', '2024-01-01', True, 1))
+    else:
+        expected.append(('m', 'urn:m', None, True, 1))
+    for name, namespace, revision, implemented, latest in expected:
+        name, namespace = argument(name), argument(namespace)
+        record = dict(name=name, namespace=namespace, implemented=implemented, latest=latest)
+        if revision: record['revision'] = argument(revision)
+        assert [m for m in modules if m['name'] == name or m.get('namespace') == namespace] == [record], 'wrong prefix module'
+    assert all(m.get('namespace') not in (argument('urn:missing'), argument('urn:other')) for m in modules), 'resolved missing namespace'
+
+
+OPAQUE_FIELDS = ('opaque_name', 'opaque_module', 'opaque_prefix', 'opaque_value', 'prefix_format', 'prefix_bound', 'prefixes')
+COPY_COMMANDS = ('dup', 'dup-to-context')
+
+
+def assert_capture(node, expected):
+    assert all(node.get(k) == expected.get(k) for k in OPAQUE_FIELDS), 'wrong prefix operand binding'
+
+
+def copy_observation(row, fields, nodes, old, copies):
+    # The opaque parent may still be under construction during a child's
+    # callback. The destination of this callback must already have its value.
+    dst, src = row['node_generation'], row['source_generation']
+    assert fields[0] in COPY_COMMANDS and row['allocation_scope'] == 'every-allocation', 'unexpected copy event'
+    assert src in old and old[src].get('prefix_bound') and nodes[dst]['source'] == src, 'wrong copy event source'
+    assert dst not in old and nodes[dst]['creation_operation'] == row['operation'], 'wrong copy destination'
+    if row['event'] == 'prefix.copy.before':
+        assert dst not in copies and not row['rc'], 'unexpected copy start'
+        assert_capture(nodes[dst], dict(old[src], prefix_bound=False, prefixes=None))
+        copies[dst] = None
+    else:
+        assert dst in copies and copies[dst] is None, 'unpaired copy completion'
+        if not row['rc']: assert_capture(nodes[dst], old[src])
+        copies[dst] = row['rc']
+
+
+def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
+    """Match lyd_dup, lyd_dup_get_local_parent and lyd_dup_r by physical allocation."""
+    op = row['operation']
+    src, parent, flags = map(int, fields[2:])
+    src = bindings[src]['generation']
+    parent = bindings[parent]['generation'] if parent else 0
+    dst = row['output_generation']
+    target = context if fields[0] == 'dup-to-context' else old[src].get('context_generation', 1)
+    hooked = row['allocation_scope'] == 'every-allocation'
+    made = set()
+
+    def pair(s, d):
+        assert len(made) < 4096 and d and d not in old and d not in made, 'expected fresh copy'
+        made.add(d)
+        orig, new = old[s], nodes[d]
+        assert orig['alive'] and new['alive'] and new['creation_operation'] == op, 'invalid copied allocation'
+        assert new['source'] == (s if hooked else 0), 'wrong duplication source'
+        assert new.get('context_generation', 1) == target, 'wrong duplication context'
+        assert new.get('schema') == orig.get('schema') and new.get('nodetype') == orig.get('nodetype'), 'wrong copied schema'
+        if 'schema' not in orig:
+            assert_capture(new, orig)
+            if hooked and verbose and orig['prefix_bound']:
+                assert copies.get(d) == 0, 'missing successful copy transition'
+
+    # A supplied ancestor can terminate the parent walk. All newly made
+    # ancestors are shallow list copies, including the complete key prefix.
+    def key_prefix(s, d):
+        left, right = old[s].get('first', 0), nodes[d].get('first', 0)
+        while left and old[left].get('key'):
+            pair(left, right)
+            assert nodes[right]['parent'] == d, 'wrong copied key parent'
+            left, right = old[left]['next'], nodes[right]['next']
+        return right
+
+    local = parent
+    if flags & 4:
+        s, d = old[src]['parent'], nodes[dst]['parent']
+        local = d
+        while s and d != parent:
+            pair(s, d)
+            if old[s].get('nodetype') == 16: key_prefix(s, d)
+            s, d = old[s]['parent'], nodes[d]['parent']
+        assert d == (parent if old[src]['parent'] else 0) and bool(s) == bool(d), 'wrong copied ancestor'
+        if s:
+            assert old[s].get('schema') == old[d].get('schema'), 'wrong matched ancestor'
+    assert nodes[dst]['parent'] == local, 'wrong duplication parent'
+    if old[src].get('key') and local:
+        # A local list already has keys. Native returns its corresponding key.
+        key = nodes[local]['first']
+        for _ in range(4096):
+            assert key and nodes[key].get('key'), 'missing local key'
+            if nodes[key]['schema'] == old[src]['schema']: break
+            key = nodes[key]['next']
+        else: raise AssertionError('key traversal limit')
+        assert key == dst and (dst in old or dst in made), 'wrong existing-key alias'
+    else:
+        pair(src, dst)
+        pending = [(src, dst)]
+        while pending:
+            s, d = pending.pop()
+            left, right = old[s].get('first', 0), nodes[d].get('first', 0)
+            if flags & 1:
+                while left:
+                    pair(left, right)
+                    assert nodes[right]['parent'] == d, 'wrong copied child parent'
+                    pending.append((left, right))
+                    left, right = old[left]['next'], nodes[right]['next']
+            elif old[s].get('nodetype') == 16:
+                right = key_prefix(s, d)
+            assert not right, 'extra copied children'
+    assert made == {g for g, n in nodes.items() if n['creation_operation'] == op and n['alive']}, 'wrong duplication allocation set'
+    assert copies.keys() <= made, 'unrequested copy event'
+
+
+def prefix_command(row, fields, nodes, old, bindings, context, case):
     event, g = row['event'], row['output_generation']
-    if event == 'parse-xml' and fields[2] in PREFIX_XML:
-        assert row['rc'] == 0 and g, 'missing parsed prefix operand'
-        xml = fields[2]
-        captures[g] = prefix_operand(context, *PREFIX_XML[xml], name='v' if xml == PREFIX_PARENT else 'u',
-                                     prefix='p' if xml.startswith('<p:') else None)
-        if xml == PREFIX_PARENT:
+    if event == 'parse-xml':
+        # The compiled schema decides the layout. Only successful opaque
+        # XML allocations store a set, even when no prefix was captured.
+        for n in nodes.values():
+            if n['creation_operation'] != row['operation'] or not n['alive'] or 'schema' in n: continue
+            assert n['prefix_format'] == 3 and n['prefix_bound'], 'missing XML capture'
+            assert n.get('context_generation', 1) == context, 'wrong parse context'
+            if n['opaque_prefix'] is None and n['opaque_module']:
+                assert n['prefixes'] and n['prefixes'][0] == dict(prefix=None, uri=n['opaque_module']), 'missing default namespace'
+        if case:
+            assert row['rc'] == 0 and g and context == 1, 'missing parsed prefix operand'
+            root, *children = PREFIX_CASES[case][row['operation']]
+            assert_capture(nodes[g], root)
             child = nodes[g]['first']
-            for uri in ('urn:m', 'urn:other'):
+            for expected in children:
                 assert child and nodes[child]['parent'] == g, 'missing prefix child'
-                captures[child] = prefix_operand(context, 'p:x', DEFAULT_NS + (('p', uri),))
+                assert_capture(nodes[child], expected)
                 child = nodes[child]['next']
             assert not child, 'extra prefix child'
     elif event in ('opaque', 'opaque-invalid-xml') and g:
         parent = int(fields[2])
-        ctx = nodes[bindings[parent]['generation']]['context_generation'] if parent else context
+        ctx = old[bindings[parent]['generation']].get('context_generation', 1) if parent else context
+        assert nodes[g].get('context_generation', 1) == ctx, 'wrong constructor context'
         if event == 'opaque':
-            captures[g] = prefix_operand(ctx, fields[4], None, fmt=4, name=fields[3], module='m')
+            assert_capture(nodes[g], prefix_operand(fields[4], None, fmt=4, name=fields[3], module='m'))
         else:
-            captures[g] = prefix_operand(ctx, chr(0xdcff), None, module='urn:unknown')
-    elif event in ('dup', 'dup-to-context') and g and not int(fields[3]) and not int(fields[4]):
-        source = bindings[int(fields[2])]['generation']
-        if source in captures:
-            copy = captures[source].copy()
-            if event == 'dup-to-context': copy['context_generation'] = context
-            captures[g] = copy
+            assert_capture(nodes[g], prefix_operand(chr(0xdcff), None, module='urn:unknown'))
     elif event == 'child':
-        parent = nodes[bindings[int(fields[2])]['generation']]
-        if parent['generation'] in captures:
-            child = parent['first']
-            assert int(fields[3]) < 4096, 'prefix child traversal limit'
-            for _ in range(int(fields[3])):
-                assert child, 'invalid prefix child index'
-                child = nodes[child]['next']
-            assert g == child, 'prefix alias selected wrong child'
+        child = old[bindings[int(fields[2])]['generation']]['first']
+        for _ in range(int(fields[3])):
+            assert child, 'invalid child index'
+            child = old[child]['next']
+        assert child and g == child, 'alias selected wrong child'
     elif event == 'equal':
-        operands = [captures.get(bindings[int(h)]['generation']) if int(h) else None for h in fields[1:3]]
-        if all(operands) and not (int(fields[3]) & 4):
-            xml = next((v for v in operands if v['prefix_format'] == 3), None)
-            if xml and any(v['prefix_format'] == 4 for v in operands) and xml['opaque_value'].startswith('3a'):
+        operands = [old[bindings[int(h)]['generation']] if int(h) else {} for h in fields[1:3]]
+        if {v.get('prefix_format') for v in operands} == {3, 4} and not (int(fields[3]) & 4):
+            xml = next(v for v in operands if v['prefix_format'] == 3)
+            if xml['opaque_value'].startswith('3a'):
                 msg = argument('Invalid argument prefix_len (ly_resolve_prefix()).')
                 assert row['rc'] == 11 and row['diagnostics'] == [dict(code=3, context_generation=xml['context_generation'], msg=msg)], 'missing prefix diagnostic'
                 assert row['logs'] == [dict(code=3, level=0, line=0, msg=msg)], 'missing prefix log'
-    for gen, expected in captures.items():
-        node = nodes[gen]
-        if node['alive']:
-            assert all(node.get(k) == v for k, v in expected.items()), 'wrong prefix operand binding'
-            assert node['context'] == int(context == expected['context_generation']), 'wrong current prefix context'
 
 
 def validate(script, rows, refs=None, *, project=True, read_context=None):
@@ -329,8 +425,17 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         if 'nodes' in rows[index]: upcoming = rows[index]
         if rows[index]['event'] in ('allocation.address-reuse', 'table.address-reuse'):
             next_snapshots[index] = upcoming
-    prefix_controls = read_context_evidence and any(f[0] == 'parse-xml' and f[2] in PREFIX_XML for f in req)
-    captures, prefix_context, context_number = {}, None, 1
+    headers = [line[14:] for line in script.split('\n', 2)[:2] if line.startswith('# prefix-case ')]
+    case = headers[0] if headers else None
+    if headers:
+        assert len(headers) == 1 and case in PREFIX_CASES, 'unknown prefix case'
+        # A caller may replay just an accepted prefix before a refusal or
+        # watchdog stop. Full-case completion belongs to the case runner.
+        assert {i for i, f in enumerate(req, 1) if f[0] == 'parse-xml'} <= PREFIX_CASES[case].keys(), 'wrong prefix schedule'
+    context_number, modules, copies = 1, None, {}
+    instrumented = rows[0]['allocation_scope'] == 'every-allocation'
+    verbose = any('nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
+    compared = set()
     previous, provenance, labels, retired, table_owners, serials = {}, {}, {}, set(), {}, {}
     previous_tables, bindings, keys, indexes, creations = {}, {}, {}, Counter(), {}
     normalized, last_nodes, completed_nodes, completed_bindings = {}, {}, {}, {}
@@ -455,8 +560,20 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 normalized[operation, event] = (operation, row['rc'], keys.get(supplied, 0), keys.get(winner, 0), keys.get(parent, 0),
                                                 keys[target] if event == 'read.instance' else row['name'])
             if event == 'read.compare':
-                assert 0 < operation <= len(req) and req[operation - 1][0] == 'instance', 'comparison at wrong operation'
-                assert all(g in keys and last_nodes[g]['alive'] for g in (row['left'], row['right'])), 'invalid comparison operands'
+                assert instrumented and fields[0] in ('instance', 'equal'), 'comparison at wrong operation'
+                assert operation not in results and operation == completed_operation + 1, 'late comparison entry'
+                if fields[0] == 'equal' and operation not in compared:
+                    args = tuple(completed_bindings[h]['generation'] if h else 0 for h in map(int, fields[1:3]))
+                    assert (row['left'], row['right'], row['options']) == (*args, int(fields[3])), 'wrong native comparison order'
+                    compared.add(operation)
+                else:
+                    assert all(g in keys and last_nodes[g]['alive'] for g in (row['left'], row['right'])), 'invalid comparison operands'
+                    if fields[0] == 'equal':
+                        # lyd_compare_siblings_ calls lyd_find_sibling_first
+                        # for system-ordered instances inside recursive equal.
+                        # The lookup compares candidates in its own order.
+                        assert int(fields[3]) & 1 and row['options'] in (0, 1), 'unexpected nested comparison'
+                        assert 'schema' in last_nodes[row['right']] and last_nodes[row['right']]['parent'], 'not a sibling lookup'
             if event == 'read.null':
                 parent = row['queried_parent']
                 assert last_nodes[parent]['alive'] and last_nodes[parent]['first'] == 0, 'non-null supplied sibling'
@@ -494,6 +611,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 assert g in last_nodes and not last_nodes[g]['alive'] and bindings[row['handle']]['generation'] == g, 'invalid tombstone probe'
             if event == 'read.equal':
                 fields = req[operation - 1]
+                assert (operation in compared) == instrumented, 'missing native comparison entry'
                 assert fields[0] == 'equal' and row['options'] == int(fields[3]), 'wrong comparison request'
                 operands = []
                 for field, handle in zip(('left_generation', 'right_generation'), map(int, fields[1:3]), strict=True):
@@ -598,6 +716,17 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         assert row['allocation_scope'] in ('every-allocation', 'survivors-and-observed-frees')
         assert type(row['node_count']) is int and 0 < row['node_count'] < 65536, 'invalid allocation count'
         assert type(row['table_count']) is int and 0 <= row['table_count'] < 65536, 'invalid table count'
+        assert row['allocation_scope'] == rows[0]['allocation_scope'], 'allocation coverage drift'
+        if command and event in ('context', 'context-keyless'):
+            context_number += 1
+            modules = None
+        if 'modules' in row:
+            if modules is None:
+                assert operation == 0 or command, 'intermediate context inventory'
+                modules = row['modules']
+                if case: prefix_modules(modules, case, context_number)
+            else:
+                assert row['modules'] == modules, 'module inventory drift'
         nodes = {n['generation']: n for n in row['nodes']}
         registry_schemas = {s['identity']: s for s in row['schemas']}
         assert len(registry_schemas) == len(row['schemas']), 'collapsed schema registry'
@@ -645,6 +774,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             assert g not in retired or not n['alive'], 'revived tombstone'
             if not n['alive']: retired.add(g)
             if n['alive']:
+                if n.get('current') == 'constructing':
+                    assert not command and not boundary_snapshot and fields[0] in COPY_COMMANDS and instrumented, 'unfinished node'
+                    assert n['creation_operation'] == operation and g not in completed_nodes and completed_nodes[n['source']].get('prefix_format'), 'invalid construction'
+                    assert g not in previous or previous[g].get('current') == 'constructing', 'restarted construction'
+                    continue
                 if unsafe and n['creation_operation']:
                     assert n['current'] == 'unsafe-native-links', 'missing unsafe availability'
                     continue
@@ -657,6 +791,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     if n['nodetype'] & TERM_NODE_TYPES: assert 'value' in n, 'missing terminal value'
                 else:
                     assert {'first', 'tail', 'prefix_format', 'prefix_bound'} <= n.keys(), 'missing opaque state'
+                    assert n.get('context_generation', 1) <= context_number and n['context'] == int(n.get('context_generation', 1) == context_number), 'wrong current prefix context'
+                if g in completed_nodes and 'prefix_format' in completed_nodes[g]:
+                    assert_capture(n, completed_nodes[g])
+                    assert n.get('context_generation') == completed_nodes[g].get('context_generation'), 'opaque context changed'
+                if g in copies and copies[g] == 0:
+                    assert_capture(n, completed_nodes[n['source']])
                 if n.get('schema'):
                     s = n['schema_identity']
                     assert type(s) is int and s > 0 and s in schemas, 'missing schema identity'
@@ -772,13 +912,22 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
             else:
                 assert row['output_handle'] == row['output_generation'] == 0, 'unrequested output binding'
-        if prefix_controls:
-            if command and event in ('context', 'context-keyless'):
-                context_number += 1
-                prefix_context = fields[1] if len(fields) > 1 else None
-            prefix_modules(row['modules'], prefix_context)
-            if command:
-                prefix_command(row, fields, nodes, completed_bindings, captures, context_number)
+        if event.startswith('prefix.copy.'):
+            copy_observation(row, fields, nodes, completed_nodes, copies)
+        if command:
+            if event in PREPARED_OUTPUTS - {'child'} and row['output_generation'] and not row['rc']:
+                out = nodes[row['output_generation']]
+                if out['creation_operation'] == operation:
+                    assert out['id'] == int(fields[1]), 'missing returned allocation label'
+            if event in COPY_COMMANDS:
+                assert all(rc is not None for rc in copies.values()), 'unfinished copy observation'
+                if not row['rc']:
+                    copy_contract(row, fields, nodes, completed_nodes, completed_bindings, context_number, copies, verbose)
+                copies.clear()
+            prefix_command(row, fields, nodes, completed_nodes, completed_bindings, context_number, case)
+            if event in ('child', 'rewind', 'equal'):
+                assert all(nodes[g] == n for g, n in completed_nodes.items()), 'read changed operand state'
+                assert all(g in completed_nodes or not n['alive'] for g, n in nodes.items()), 'read added live operand'
         if command or boundary_snapshot:
             # Parent children_ht survives insertions, removals and resizing;
             # only destroying its owner ends that table lifetime. Generic new
@@ -799,6 +948,8 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             # preceding one. Fresh local IDs with identical layout are still a
             # storage replacement; they must not disappear in normalization.
             for g, old in completed_nodes.items():
+                if old['alive'] and 'prefix_format' in old:
+                    assert nodes[g]['alive'], 'read retired opaque allocation'
                 if old['alive'] and 'table' in old:
                     assert nodes[g]['alive'] and nodes[g].get('table') == old['table'], 'read replaced/changed owned storage'
             assert row.get('table') == completed_row.get('table'), 'read replaced/changed generic storage'
@@ -897,7 +1048,8 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
 if __name__ == '__main__':
     payload_bytes = sys.stdin.buffer.read((64 << 20) + 1)
     assert len(payload_bytes) <= 64 << 20, 'identity input exceeds byte budget'
-    payload = json.loads(payload_bytes.decode('utf-8', 'strict'))
+    from transport import decode_json
+    payload = decode_json(payload_bytes.decode('utf-8', 'strict'))
     refs = {} if payload.get('project') else None
     script = bytes.fromhex(payload['script_hex']).decode('utf-8', 'surrogateescape')
     result = validate(script, payload['rows'], refs, project=bool(payload.get('project')), read_context=payload.get('read_context'))

@@ -60,8 +60,8 @@ type nativeDriverResult struct {
 }
 
 func (r *nativeDriverResult) UnmarshalJSON(b []byte) error {
-	if !utf8.Valid(b) {
-		return fmt.Errorf("invalid UTF-8 in native evidence")
+	if err := nativeUniqueJSON(b); err != nil {
+		return err
 	}
 	type plain nativeDriverResult
 	if err := json.Unmarshal(b, (*plain)(r)); err != nil {
@@ -302,10 +302,23 @@ func nativeDriverReplay(t *testing.T, script, terminal string, verbose bool) []n
 func nativeDriverReplayPath(t *testing.T, script, terminal string, verbose bool, path string) []nativeDriverResult {
 	t.Helper()
 	nativeVerifyConfiguredDriverRoles(t)
-	if _, err := nativeReplayPathRole(path); err != nil {
+	role, err := nativeReplayPathRole(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return nativeDriverReplayTransport(t, script, terminal, verbose, path)
+	rows := nativeDriverReplayTransport(t, script, terminal, verbose, path)
+	if len(rows) > 0 {
+		var ready struct {
+			Scope string `json:"allocation_scope"`
+		}
+		if err := json.Unmarshal(rows[0].bootstrap, &ready); err != nil {
+			t.Fatal(err)
+		}
+		if ready.Scope != []string{"survivors-and-observed-frees", "every-allocation"}[role] {
+			t.Fatal("wrong native allocation coverage")
+		}
+	}
+	return rows
 }
 
 func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose bool, path string) []nativeDriverResult {
@@ -430,6 +443,9 @@ func nativeIdentityEvidenceRunContext(script string, rows []json.RawMessage, pro
 	}
 	if !utf8.Valid(out) {
 		return result, fmt.Errorf("invalid UTF-8 in native identity projection")
+	}
+	if err := nativeUniqueJSON(out); err != nil {
+		return result, err
 	}
 	if err := json.Unmarshal(out, &result); err != nil {
 		return result, err
@@ -593,6 +609,9 @@ func TestNativeObserverEvidence(t *testing.T) {
 			Case     string `json:"case"`
 			Negative string `json:"negative_evidence"`
 			Rejected bool   `json:"rejected"`
+		}
+		if err := nativeUniqueJSON(scan.Bytes()); err != nil {
+			t.Fatal(err)
 		}
 		if err := json.Unmarshal(scan.Bytes(), &record); err != nil {
 			t.Fatal(err)

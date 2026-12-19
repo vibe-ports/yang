@@ -250,6 +250,8 @@ func TestNativeG2BootstrapChannelsContract(t *testing.T) {
 // The generic control walks actual native JSON, including every nested field.
 // It uses the same Python acceptance predicate as the Go and standalone checker.
 func TestNativeG2EveryEmittedField(t *testing.T) {
+	// Independent of TestNativeCustomSchemaSweep, including its driver state.
+	t.Parallel()
 	if os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER") == "" {
 		t.Skip("set native drivers")
 	}

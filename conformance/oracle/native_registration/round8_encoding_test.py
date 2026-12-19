@@ -5,7 +5,7 @@ import importlib.util
 import json
 import os
 import pathlib
-import subprocess
+from transport import run, decode_rows
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -92,21 +92,21 @@ int main(int argc,char **argv) {
                        '-I' + str(build / 'compat'), '-I' + str(native / 'src/plugins_exts'),
                        '-o', str(binary), str(work / 'probe.c'), str(ROOT / 'entry_contracts.c'),
                        str(ROOT / '../cjson/cJSON.c'), str(library), '-lpcre2-8', '-lm', '-lpthread', '-ldl']
-            subprocess.run(command, check=True, capture_output=True)
-            positive = subprocess.run([binary], check=True, capture_output=True)
+            run(command, check=True, capture_output=True)
+            positive = run([binary], check=True, capture_output=True)
             count, size = map(int, positive.stderr.split())
-            live = subprocess.run([binary, '0', 'native'], check=True, capture_output=True)
-            live_row = json.loads(live.stdout)
+            live = run([binary, '0', 'native'], check=True, capture_output=True)
+            live_row = decode_rows(live.stdout)[0]
             assert live_row['rc'] != 0 and live_row['diagnostics'] and live_row['logs']
             if 'code' in live_row['logs'][-1]:
                 assert live_row['logs'][-1]['code'] == live_row['diagnostics'][-1]['code']
             if not args.work_only:
-                live_failed = subprocess.run([binary, '1', 'native'], capture_output=True)
+                live_failed = run([binary, '1', 'native'], capture_output=True)
                 assert live_failed.returncode == 91, ('native logger allocation certified evidence', plain, live_failed.returncode, live_failed.stdout)
 
-            assert len(json.loads(positive.stdout)['logs']) == 1
+            assert len(decode_rows(positive.stdout)[0]['logs']) == 1
             for index in (() if args.work_only else range(1, count + 1)):
-                failed = subprocess.run([binary, str(index)], capture_output=True)
+                failed = run([binary, str(index)], capture_output=True)
                 assert failed.returncode == 91, ('allocation failure certified evidence', plain, index, failed.returncode, failed.stdout)
             print(json.dumps({'unmodified': plain, 'allocation_work': [count, size], 'injected_failures': count}), flush=True)
 

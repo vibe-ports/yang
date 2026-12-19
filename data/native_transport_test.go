@@ -25,6 +25,67 @@ const (
 
 var errNativeProjectionBudget = errors.New("native projection input byte budget exceeded")
 
+// json.Valid establishes the token grammar. Walk only object keys, so arrays
+// of numeric evidence need no token allocations. Reuse maps between siblings.
+// Escaped names must collide with the same unescaped name.
+func nativeUniqueJSON(b []byte) error {
+	if !utf8.Valid(b) {
+		return fmt.Errorf("invalid UTF-8 in native evidence")
+	}
+	if !json.Valid(b) {
+		return fmt.Errorf("invalid native JSON")
+	}
+	var levels []map[string]struct{}
+	depth := 0
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '{':
+			if depth == len(levels) {
+				levels = append(levels, make(map[string]struct{}))
+			}
+			depth++
+		case '}':
+			depth--
+			// Do not repeatedly clear a large map for tiny sibling objects.
+			if len(levels[depth]) > 64 {
+				levels[depth] = make(map[string]struct{})
+			} else {
+				clear(levels[depth])
+			}
+		case '"':
+			start := i
+			escaped := false
+			for i++; b[i] != '"'; i++ {
+				if b[i] == '\\' {
+					escaped = true
+					i++
+				}
+			}
+			end := i
+			for i+1 < len(b) && b[i+1] <= ' ' {
+				i++
+			}
+			if i+1 == len(b) || b[i+1] != ':' {
+				continue
+			}
+			var key string
+			if escaped {
+				if err := json.Unmarshal(b[start:end+1], &key); err != nil {
+					return err
+				}
+			} else {
+				key = string(b[start+1 : end])
+			}
+			keys := levels[depth-1]
+			if _, exists := keys[key]; exists {
+				return fmt.Errorf("duplicate native JSON member")
+			}
+			keys[key] = struct{}{}
+		}
+	}
+	return nil
+}
+
 // Charge the exact transport representation before allocating a full copy.
 // Raw rows remain JSON rather than undergoing Marshal's HTML escaping; valid
 // JSON is required here so a candidate row cannot alter the transport envelope.
@@ -67,7 +128,7 @@ func nativeEvidencePayload(script string, rows []json.RawMessage, project bool, 
 	}
 	for _, row := range rows {
 		trimmed := bytes.TrimSpace(row)
-		if !utf8.Valid(row) || !json.Valid(row) || len(trimmed) == 0 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		if nativeUniqueJSON(row) != nil || len(trimmed) == 0 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
 			return nil, fmt.Errorf("invalid JSON object in native projection row")
 		}
 	}

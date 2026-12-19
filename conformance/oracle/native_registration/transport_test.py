@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Transport controls use synthetic producers, never native role evidence."""
 import json
+import pathlib
 import sys
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,17 @@ class TransportControls(unittest.TestCase):
             with self.subTest(output=output):
                 with self.assertRaises((ValueError, UnicodeError)):
                     decode_rows(output)
+
+    def test_unique_members(self):
+        for row in (r'{"length":9,"length":0}', r'{"prefixes":[{"uri":"ff","u\u0072i":"aa"}]}',
+                    r'{"prefix":null,"prefix":""}', r'{"rows":[],"rows":[]}'):
+            with self.assertRaisesRegex(TransportError, 'duplicate'):
+                decode_rows(row + '\n')
+
+    def test_optimized_execution(self):
+        result = run([sys.executable, '-O', '-c', 'import identity'], cwd=pathlib.Path(__file__).parent)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'require Python assertions', result.stderr)
 
     def test_capture_budgets(self):
         cases = (

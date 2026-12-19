@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
+# prefix-case read-retained-diagnostics
 # The XML prefix resolver reports EINVAL to the operand's retained context.
 parse-xml 1 <u xmlns="urn:m">:value</u>
 opaque 2 0 u m:value

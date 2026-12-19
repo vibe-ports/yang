@@ -5,6 +5,7 @@ Every Go mutant uses a temporary compiler overlay, never a tracked edit.
 Native mutants change only observer context collection/cleanup. A compile
 error cannot satisfy a regression's sensitivity check.
 """
+from transport import decode_json
 import json
 import re
 import os
@@ -24,7 +25,9 @@ os.environ["YANG_NATIVE_REGISTRATION_DRIVER"] = str(aux / ".build/driver")
 os.environ["YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER"] = str(aux / ".build/driver-unmodified")
 
 
-REJECTIONS = {'dropped-terminal-table-continuity': 'accepted terminal table replacement',
+REJECTIONS = {'reversed-prefix-kernel': 'wrong prefix scan order',
+ 'reversed-native-equality': 'wrong native comparison order',
+ 'dropped-terminal-table-continuity': 'accepted terminal table replacement',
  'dropped-terminal-snapshot': 'accepted changed terminal snapshot',
  'missing-read-completion': 'incomplete native replay',
  'empty-equality-registry': 'accepted incomplete equality identities',
@@ -112,6 +115,8 @@ config = dict(line.split(' = ', 1) for line in flags.read_text().splitlines() if
 driver_source = aux / 'driver.c'
 # Require the live native witnesses to catch both Go defects independently.
 prefix_kernel = "data/native_prefix_kernel_test.go"
+go_mutant('reversed-prefix-kernel', 'data/native_prefix_oracle_test.go',
+          'pay.compare(&left, &right)', 'pay.compare(&right, &left)', '^TestNativePrefixOperandOrder$')
 go_mutant('leading-nul', prefix_kernel, 'if at == begin && n == 1 {', 'if false {',
           '^TestValuePrefixNativeScanner$')
 go_mutant('empty-prefix-diagnostic', prefix_kernel,
@@ -157,7 +162,10 @@ for name, before, after, test in (
 ):
     assert before in identity, name
     path = work / (name + '.py')
-    path.write_text(identity.replace(before, after))
+    mutant = identity.replace(before, after)
+    if name == 'ignored-current-hash':
+        mutant = mutant.replace('nodes[g] == n for g, n', 'True for g, n')
+    path.write_text(mutant)
     go_mutant(name, completion,
               'filepath.Join("..", "conformance", "oracle", "native_registration", "identity.py")',
               json.dumps(str(path)), test)
@@ -208,6 +216,9 @@ def native_driver_mutant(name, before, after, test):
     print(json.dumps({'mutant':name, 'rejected':True}), flush=True)
 
 
+native_driver_mutant('reversed-native-equality',
+    'rc=lyd_compare_single(nodes[a],nodes[b],c);', 'rc=lyd_compare_single(nodes[b],nodes[a],c);',
+    '^TestNativePrefixActualOrder$')
 native_driver_mutant('current-context-diagnostics',
     'for(unsigned ci=1;ci<=read_context_count;++ci)for(const struct ly_err_item *e=ly_err_first(read_contexts[ci]);e;e=e->next)',
     'for(unsigned ci=context_identity(ctx);ci==context_identity(ctx);++ci)for(const struct ly_err_item *e=ly_err_first(ctx);e;e=e->next)',
@@ -232,7 +243,7 @@ mutants = (
     ('dropped-terminal-snapshot', identity.replace('if command or operation == 0 or terminal_snapshot:', 'if command or operation == 0:'), '^TestNativeTerminalSnapshotEvidence/.*/.*/value$'),
     ('unchecked-selection-identities', selection_unchecked, '^TestNativeG2SelectionContract/(identity|occurrence)/delete$'),
     ('payload-dispatched-equality', identity.replace(shape_line, "        if event != 'read.equal':\n    " + shape_line), '^TestNativeG2EqualityResultContract/add-nodes$'),
-    ('dropped-opaque-state', identity.replace("n.get('opaque_name'), n.get('opaque_module'), n.get('opaque_prefix'), n.get('opaque_value')", 'None, None, None, None'), '^TestNativeG2OpaqueOperandContract$'),
+    ('dropped-opaque-state', identity.replace('def assert_capture(node, expected):', 'def assert_capture(node, expected):\n    return').replace("n.get('opaque_name'), n.get('opaque_module'), n.get('opaque_prefix'), n.get('opaque_value')", 'None, None, None, None'), '^TestNativeG2OpaqueOperandContract$'),
     ('dropped-context-metadata', identity.replace("row.get('modules')", 'None').replace("n['metadata'],", '[],') , '^TestNativeG2ContextMetadataContract/.*/.*/mutate$'),
     ('dropped-bootstrap-channels', identity.replace("(row['event'], row['rc'], row.get('modules'),", "(row['event'], row['rc'] if operation else 0, row.get('modules'),").replace("messages(row['diagnostics']), messages(row.get('logs', [])),", "messages(row['diagnostics']) if operation else [], messages(row.get('logs', [])) if operation else [],"), '^TestNativeG2BootstrapChannelsContract/.*/mutate$'),
 )
@@ -262,7 +273,7 @@ print(json.dumps({'mutant': 'uncompared-bucket', 'rejected': True}), flush=True)
 
 # Native opaque names may contain bytes outside UTF-8; neither the observer nor
 # the Go transport may silently convert them into equal replacement text.
-go_mutant('invalid-utf8-transport', completion, 'if !utf8.Valid(b) {',
+go_mutant('invalid-utf8-transport', 'data/native_transport_test.go', 'if !utf8.Valid(b) {',
           'if false && !utf8.Valid(b) {', '^TestNativeG2EvidenceUTF8$')
 native_driver_mutant('raw-opaque-byte-name',
     'bytes_or_null(j,"opaque_name",o->name.name);',
@@ -291,6 +302,7 @@ go_mutant('schema-coverage-history', completion,
 name_control = work / 'function-name-control'
 name_control.mkdir(exist_ok=True)
 (name_control / 'identity.py').write_text(identity)
+(name_control / 'transport.py').write_text((aux / 'transport.py').read_text())
 protocol_source = (aux / 'protocol.py').read_text()
 argument_normalizer = "if code == 3: return OBSERVER_FUNCTION.sub(r'\\1\\2\\3', value)"
 assert argument_normalizer in protocol_source, 'missing native-origin argument normalizer'
@@ -322,6 +334,7 @@ go_mutant('unbound-request', completion,
 payload_control = work / 'optional-success-payload'
 payload_control.mkdir(exist_ok=True)
 (payload_control / 'identity.py').write_text(identity)
+(payload_control / 'transport.py').write_text((aux / 'transport.py').read_text())
 (payload_control / 'protocol.py').write_text((aux / 'protocol.py').read_text().replace(
     "if event == 'public.result' and row.get('rc') == 0:", "if False and event == 'public.result':").replace(
     "if event == 'public.result' and row.get('rc') != 0 else {}", "if event == 'public.result' else {}"))
@@ -509,7 +522,7 @@ result.stdout += result.stderr
 (work / 'admission-base.log').write_text(result.stdout)
 go_result(result, '^TestNativeDriverPreconditions$', diagnostic='unsafe native request must exit 4',
           expected_tests=control_tests('^TestNativeDriverPreconditions$'))
-records = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
+records = [decode_json(line) for line in result.stdout.split('\n') if line.startswith('{')]
 assert not any('setup exit' in r.get('Output', '') for r in records), 'baseline setup failed before rejection test'
 failed = {r.get('Test') for r in records if r.get('Action') == 'fail'}
 for file in sorted((aux / 'cases/preconditions').glob('*.calls')):

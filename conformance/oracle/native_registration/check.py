@@ -20,10 +20,14 @@ ENTRY_CASES = ("retained-null", "retained-opaque", "entry-guard", "entry-order",
                "entry-duplicate", "entry-schema-lineage")
 
 
+def request_script(name):
+    return (root / "cases" / (name + ".calls")).read_bytes().decode("utf-8", "surrogateescape")
+
+
 def run(name, option="--quiet", unmodified=False):
     script = (root / "cases" / (name + ".calls")).read_bytes()
     options = [option] + (["--event-schema"] if name.startswith("entry-") or name in ("list-events", "schema-pointer", "schema-pointer-reverse", "lifetime/list-key", "lifetime/validation-delete") else [])
-    if any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in requests(script.decode())):
+    if any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in requests(script.decode("utf-8", "surrogateescape"))):
         options.append('--read-schema')
     env = dict(os.environ)
     if b"# reuse-" in script or name in ("handle-tombstone", "handle-tombstone-probe", "retained-address-reuse", "lifetime/stale-handle",
@@ -36,6 +40,8 @@ def run(name, option="--quiet", unmodified=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(result.stdout)
     rows = decode_rows(result.stdout)
+    expected = 'survivors-and-observed-frees' if unmodified else 'every-allocation'
+    assert rows[0]['allocation_scope'] == expected, 'wrong driver coverage'
     return result.returncode, rows
 
 
@@ -95,6 +101,10 @@ def prefix_scanner():
             result = native_run(driver, instrumented=role, options=['--value-prefix', value], check=True)
             expected = [dict(input=value, begin=b, rc=rc, length=n, prefix=p, next=k) for b, rc, n, p, k in tokens]
             assert json.dumps(decode_rows(result.stdout), sort_keys=True) == json.dumps(expected, sort_keys=True), value
+        for mode in ('--quiet', '--events', '--abi', '--read-schema', '--event-schema', '--value-prefix'):
+            for options in ([mode, '--value-prefix', '00'], ['--value-prefix', '00', mode]):
+                result = native_run(driver, instrumented=role, options=options, input=b'root 1 c\n')
+                assert result.returncode == 4 and not result.stdout, ('conflicting scanner mode', options)
         for args in ([], ['0'], ['zz'], ['AB'], ['00', '00'], ['00' * 512]):
             result = native_run(driver, instrumented=role, options=['--value-prefix', *args])
             assert result.returncode == 4 and not result.stdout, 'malformed scanner control'
@@ -102,11 +112,13 @@ def prefix_scanner():
 
 
 def normalized_reads(name, rows, *, project=True):
-    script = (root / "cases" / (name + ".calls")).read_text()
+    script = request_script(name)
     if name in REFUSALS: script = accepted_prefix(name)
     if name in ('invalid-capacity', 'invalid-mode'):
         script = ''  # Refused before entry: the completed prefix is bootstrap.
-    if name in PREFIX_RESULTS: prefix_outcomes(name, rows)
+    if name in PREFIX_RESULTS:
+        assert '# prefix-case ' + name.split('/')[1] in script.split('\n')[:2], 'missing case descriptor'
+        prefix_outcomes(name, rows)
     return validate(script, rows, project=project)
 
 
@@ -154,15 +166,15 @@ REFUSALS = frozenset(('lifetime/retained-links', 'remote-last', 'remote-last-res
 
 
 def accepted_prefix(name):
-    script = (root / 'cases' / (name + '.calls')).read_text()
+    script = request_script(name)
     count = STOPS[name][0]
     lines = []
-    for line in script.splitlines(keepends=True):
+    for line in script.split('\n'):
         lines.append(line)
-        if line.strip() and not line.lstrip().startswith('#'):
+        if requests(line):
             count -= 1
             if not count: break
-    return ''.join(lines)
+    return '\n'.join(lines) + '\n'
 
 
 def retained_refusal(name, rc, rows, option='--quiet', unmodified=False):
@@ -184,12 +196,11 @@ def retained_refusal(name, rc, rows, option='--quiet', unmodified=False):
 
 
 def request_commands(name):
-    return [line.split()[0] for line in (root / "cases" / (name + ".calls")).read_text().splitlines()
-            if line.strip() and not line.lstrip().startswith("#")]
+    return [f[0] for f in requests(request_script(name))]
 
 
 def completed_replay(name, rows, stopped=True):
-    script = (root / 'cases' / (name + '.calls')).read_text()
+    script = request_script(name)
     if name in ('invalid-capacity', 'invalid-mode'): script = ''
     completion(script, rows, STOPS.get(name) if stopped or name in REFUSALS else None, allow_remote=name.startswith('remote-last'))
     script_commands = {f[0] for f in requests(script)}
@@ -237,7 +248,7 @@ def control_equal(name, rc, rows, stopped=True):
     plain_rc, plain_rows = run(name, unmodified=True)
     compare_control(name, rc, rows, plain_rc, plain_rows, stopped)
     from evidence_test import request_substitutions
-    script = accepted_prefix(name) if name in REFUSALS else (root / 'cases' / (name + '.calls')).read_text()
+    script = accepted_prefix(name) if name in REFUSALS else request_script(name)
     if name in ("invalid-capacity", "invalid-mode"): script = ''
     terminal = STOPS.get(name) if stopped and name not in REFUSALS and script else None
     substitutions = request_substitutions(script, rows, plain_rows, terminal)
@@ -863,8 +874,7 @@ def invariants(rows, name, stopped=True):
                 assert "schema" in node or {"prefix_format", "prefix_bound"} <= node.keys(), (name, "missing schema/opaque metadata")
                 require_inner_fields(node)
         if row["event"] == "dup" and row["rc"] == 0:
-            fields = [line.split() for line in (root / "cases" / (name + ".calls")).read_text().splitlines()
-                      if line.strip() and not line.lstrip().startswith("#")][row["operation"] - 1]
+            fields = requests(request_script(name))[row["operation"] - 1]
             duplication(row, fields)
         if row["event"] == "dup.table.initialized":
             duplicate, source = nodes[row["node_generation"]], nodes[row["source_generation"]]
@@ -918,8 +928,7 @@ def negative_evidence(name, rows, stopped=True):
             rejected(label, [dict(r, nodes=[n for n in r["nodes"] if n["generation"] not in generations])
                              if "nodes" in r else r for r in rows])
 
-    script = [line.split()[0] for line in (root / "cases" / (name + ".calls")).read_text().splitlines()
-              if line.strip() and not line.lstrip().startswith("#")]
+    script = [f[0] for f in requests(request_script(name))]
     script_commands = set(script)
     rejected("truncated-replay", rows[:-1])
     rejected("unexpected-terminal", rows[:-1] + [dict(rows[-1], event="boundary.unexpected")])

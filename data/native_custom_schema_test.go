@@ -285,6 +285,9 @@ func TestNativeCustomSchemaCheckerCases(t *testing.T) {
 				Runs  int    `json:"driver_runs"`
 				Skips int    `json:"skips"`
 			}
+			if err := nativeUniqueJSON(out); err != nil {
+				t.Fatal(err)
+			}
 			if err := json.Unmarshal(out, &summary); err != nil || summary.Name != name || summary.Runs != 4 || summary.Skips != 0 {
 				t.Fatalf("incomplete checker case: %v, %s", err, out)
 			}
@@ -293,6 +296,9 @@ func TestNativeCustomSchemaCheckerCases(t *testing.T) {
 }
 
 func TestNativeCustomSchemaSweep(t *testing.T) {
+	// The two Python sweeps use independent processes and read-only inputs.
+	// Run them together within the oracle package time limit.
+	t.Parallel()
 	if os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER") == "" {
 		t.Skip("set native drivers")
 	}
@@ -332,6 +338,9 @@ func TestNativeCustomSchemaSweep(t *testing.T) {
 			Runs     int `json:"driver_runs"`
 			Skips    int `json:"skips"`
 		} `json:"preconditions"`
+	}
+	if err := nativeUniqueJSON(out); err != nil {
+		t.Fatal(err)
 	}
 	if err := json.Unmarshal(out, &summary); err != nil || !summary.Passed || summary.Names != 21 || summary.Kinds != 9 || summary.Skips != 0 || summary.Valid != 470 || summary.Rejected != 672 || summary.Runs != 2284 {
 		t.Fatalf("incomplete sweep: %v, %s", err, out)
