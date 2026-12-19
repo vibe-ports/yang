@@ -14,6 +14,8 @@
 #include "hash_table_internal.h"
 #include "tree_data_internal.h"
 #include "tree_data_sorted.h"
+#include "xml.h"
+#include "ly_common.h"
 #include "validation.h"
 #include "native_observer.h"
 #include "../cjson/cJSON.h"
@@ -535,6 +537,23 @@ static const struct nr_rb *sorting_tree(const struct lyd_meta *meta)
     return tree?(const void *)tree->rbt:NULL;
 }
 
+/* ly_store_prefix_data and ly_dup_prefix_data retain a ly_set in capture
+ * order. Never resolve a namespace or dereference a retired operand here. */
+static void xml_prefixes(cJSON *j, const struct lyd_node_opaq *o)
+{
+    if(o->format!=LY_VALUE_XML || !o->val_prefix_data)return;
+    const struct ly_set *set=o->val_prefix_data;
+    if(set->count>4096)exit(93);
+    cJSON *entries=cJSON_AddArrayToObject(j,"prefixes");
+    for(uint32_t i=0;i<set->count;++i) {
+        const struct lyxml_ns *ns=set->objs[i];
+        cJSON *entry=cJSON_CreateObject();
+        raw_bytes_or_null(entry,"prefix",ns->prefix);
+        raw_bytes_or_null(entry,"uri",ns->uri);
+        cJSON_AddItemToArray(entries,entry);
+    }
+}
+
 static cJSON *node_json(unsigned i)
 {
     cJSON *j=cJSON_CreateObject(); struct identity *id=&identities[i];
@@ -551,6 +570,7 @@ static cJSON *node_json(unsigned i)
         bytes_or_null(j,"opaque_module",o->name.module_name);
         bytes_or_null(j,"opaque_prefix",o->name.prefix);
         bytes_or_null(j,"opaque_value",o->value);
+        xml_prefixes(j,o);
         number(j,"first",identity(o->child));number(j,"tail",identity(o->child?o->child->prev:NULL));number(j,"prefix_format",o->format);cJSON_AddBoolToObject(j,"prefix_bound",o->val_prefix_data!=NULL);}
 
     if(n->schema && (n->schema->nodetype & LYD_NODE_INNER)) { const struct lyd_node_inner *in=(const void*)n; number(j,"first",identity(in->child)); number(j,"tail",identity(in->child ? in->child->prev : NULL)); cJSON_AddItemToObject(j,"table",table_json(in->children_ht)); }
@@ -1907,8 +1927,37 @@ static int merge2_input(const struct lyd_node *parent, const struct lyd_node *so
     return 0;
 }
 
+/* Direct scanner control, separate from the C-string command transport.
+ * The explicit end includes embedded zero bytes. Keep readable trailing
+ * zeros for ly_getutf8 on a truncated multibyte character. */
+static int value_prefix_scan(const char *hex)
+{
+    const char digits[]="0123456789abcdef";
+    char input[511+4]={0};
+    size_t size=strnlen(hex,1023);
+    if(size%2)return 4;
+    for(size_t i=0;i<size;i+=2) {
+        const char *hi=strchr(digits,hex[i]), *lo=strchr(digits,hex[i+1]);
+        if(!hi || !lo)return 4;
+        input[i/2]=(char)((hi-digits)*16+(lo-digits));
+    }
+    const char *begin=input, *end=input+size/2, *next;
+    do {
+        uint32_t length;
+        ly_bool prefix;
+        LY_ERR rc=ly_value_prefix_next(begin,end,&length,&prefix,&next);
+        if(next && (next<=begin || next>=end))return 98;
+        if(printf("{\"input\":\"%s\",\"begin\":%td,\"rc\":%d,\"length\":%u,\"prefix\":%s,\"next\":%td}\n",
+                hex,begin-input,(int)rc,length,prefix?"true":"false",next?next-input:-1)<0)return 91;
+        if(rc)break;
+        begin=next;
+    } while(begin);
+    return fflush(stdout)?91:0;
+}
+
 int main(int argc, char **argv)
 {
+    if(argc>1 && !strcmp(argv[1],"--value-prefix"))return argc==3?value_prefix_scan(argv[2]):4;
     if(argc>1 && !strcmp(argv[1],"--abi")) {
         int ndebug=0, instrumented=1;
 #ifdef NR_UNMODIFIED

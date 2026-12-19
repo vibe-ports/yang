@@ -62,11 +62,51 @@ def final_public(rows):
     return [r for r in rows if r.get("event") == "public.result"]
 
 
+# Independent public-call outcomes. Each sequence follows the equal
+# requests in file order, including both operand orders and the clean read.
+PREFIX_RESULTS = {
+    'read/read-empty-prefix': (11, 11, 0, 0, 0, 0),
+    'read/read-retained-diagnostics': (11, 11, 0),
+    'read/read-prefix': (0, 0, 11, 11, 11, 11, 11, 0, 0, 0, 0, 11, 11, 11, 11, 11),
+    'read/read-prefix-binding': (11, 11, 0, 11, 11, 0, 0, 11, 11, 0),
+}
+
+
+def prefix_outcomes(name, rows):
+    comparisons = commands(rows, 'equal')
+    assert tuple(r['rc'] for r in comparisons) == PREFIX_RESULTS[name], (name, 'prefix verdict')
+    for index, row in enumerate(comparisons):
+        if index < 2 and name in ('read/read-empty-prefix', 'read/read-retained-diagnostics'):
+            msg = encoded('Invalid argument prefix_len (ly_resolve_prefix()).')
+            assert row['diagnostics'] == [dict(code=3, context_generation=1, msg=msg)], 'prefix diagnostic'
+            assert row['logs'] == [dict(code=3, level=0, line=0, msg=msg)], 'prefix log'
+        else:
+            assert not row['diagnostics'] and not row['logs'], 'unexpected prefix diagnostic'
+
+
+def prefix_scanner():
+    # An explicit end pointer makes interior NUL and leading NUL distinct.
+    for driver, role in ((binary, True), (plain, False)):
+        for value, tokens in (
+                ('00', [(0, 0, 0, False, -1)]),
+                ('6100', [(0, 3, 0, False, -1)]),
+                ('613a00', [(0, 0, 1, True, 2), (2, 0, 0, False, -1)]),
+                ('21703a78', [(0, 0, 1, False, 1), (1, 0, 1, True, 3), (3, 0, 1, False, -1)])):
+            result = native_run(driver, instrumented=role, options=['--value-prefix', value], check=True)
+            expected = [dict(input=value, begin=b, rc=rc, length=n, prefix=p, next=k) for b, rc, n, p, k in tokens]
+            assert json.dumps(decode_rows(result.stdout), sort_keys=True) == json.dumps(expected, sort_keys=True), value
+        for args in ([], ['0'], ['zz'], ['AB'], ['00', '00'], ['00' * 512]):
+            result = native_run(driver, instrumented=role, options=['--value-prefix', *args])
+            assert result.returncode == 4 and not result.stdout, 'malformed scanner control'
+    print(json.dumps({'native_value_prefix': True, 'builds': 2}))
+
+
 def normalized_reads(name, rows, *, project=True):
     script = (root / "cases" / (name + ".calls")).read_text()
     if name in REFUSALS: script = accepted_prefix(name)
     if name in ('invalid-capacity', 'invalid-mode'):
         script = ''  # Refused before entry: the completed prefix is bootstrap.
+    if name in PREFIX_RESULTS: prefix_outcomes(name, rows)
     return validate(script, rows, project=project)
 
 
@@ -228,6 +268,32 @@ def control_equal(name, rc, rows, stopped=True):
         if STOPS.get(name, (None, None))[1] == 'boundary.merge2-driver-safe-prefix':
             empty = lambda trace: [r for r in trace if not r['operation']]
         mutate("empty-results-control", empty)
+        if name in PREFIX_RESULTS:
+            def flip_prefix_status(trace):
+                op = commands(trace, 'equal')[0]['operation']
+                return [dict(r, rc=0 if r['rc'] else 11)
+                        if r['operation'] == op and r['event'] in ('equal', 'read.equal') else r for r in trace]
+            mutate('prefix-verdict', flip_prefix_status)
+        if name in ('read/read-prefix', 'read/read-empty-prefix'):
+            for channel, module, field in (
+                    ('modules', 'm', 'namespace'), ('modules', 'ietf-yang-types', 'namespace'),
+                    ('modules', 'ietf-yang-types', 'revision'), ('logs', None, 'msg'), ('diagnostics', None, 'msg')):
+                if not module and name != 'read/read-empty-prefix': continue
+                for action in ('delete', 'corrupt'):
+                    def change_prefix_field(trace):
+                        bad = copy.deepcopy(trace)
+                        changed = 0
+                        for row in bad:
+                            if not module and row['event'] != 'equal': continue
+                            for item in row.get(channel, []):
+                                if module and item['name'] != encoded(module): continue
+                                assert field in item
+                                if action == 'delete': del item[field]
+                                else: item[field] = encoded('changed')
+                                changed += 1
+                        assert changed, 'missing mutation target'
+                        return bad
+                    mutate(f'prefix-{action}-{module or channel}-{field}', change_prefix_field)
         if name == 'entry-guard':
             def skipped(trace):
                 return [dict(r, supplied=0, before={'present': False}, after={'present': False})
@@ -1115,6 +1181,10 @@ def main():
         if args.suite == "all":
             from custom_schema_test import sweep
             sweep(binary, plain)
+        prefix_scanner()
+        for name in PREFIX_RESULTS:
+            rc, rows = run(name, '--events')
+            control_equal(name, rc, rows)
         for case in ('read-request-binding', 'read-success-payload', 'output-invalid-xml', 'read-empty-parser'):
             name = 'read/' + case
             rc, rows = run(name)

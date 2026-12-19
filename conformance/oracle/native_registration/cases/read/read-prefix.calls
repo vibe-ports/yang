@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Implemented module, imported latest revision and reversed declaration order.
+parse-xml 1 <u xmlns="urn:m" xmlns:t="urn:ietf:params:xml:ns:yang:ietf-yang-types" xmlns:p="urn:m">p:a/t:b/p:a</u>
+parse-xml 2 <u xmlns="urn:m" xmlns:q="urn:m" xmlns:y="urn:ietf:params:xml:ns:yang:ietf-yang-types">q:a/y:b/q:a</u>
+equal 1 2 1
+equal 2 1 1
+parse-xml 3 <u xmlns="urn:m" xmlns:p="urn:m" xmlns:t="urn:m">p:a/t:b/p:a</u>
+equal 1 3 1
+equal 3 1 1
+# Same spelling, distinct namespace. An unresolved prefix never matches itself.
+parse-xml 4 <u xmlns="urn:m" xmlns:p="urn:missing">p:a</u>
+parse-xml 5 <u xmlns="urn:m">p:a</u>
+equal 4 4 1
+equal 4 5 1
+equal 5 4 1
+# Empty captures and the first-colon rule for mixed representations.
+parse-xml 6 <p:u xmlns:p="urn:m">plain</p:u>
+opaque 7 0 u plain
+equal 6 7 1
+equal 7 6 1
+parse-xml 8 <u xmlns="urn:m" xmlns:t="urn:ietf:params:xml:ns:yang:ietf-yang-types">t:a/t:b</u>
+opaque 9 0 u ietf-yang-types:a/t:b
+equal 8 9 1
+equal 9 8 1
+opaque 10 0 u ietf-yang-types:a/ietf-yang-types:b
+equal 8 10 1
+equal 10 8 1
+# Two malformed XML values fail comparison, including the same allocation.
+opaque-invalid-xml 11 0
+equal 11 11 1
+equal 11 6 1
+equal 6 11 1

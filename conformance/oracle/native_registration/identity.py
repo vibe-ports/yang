@@ -195,6 +195,107 @@ def completion(script, rows, terminal=None, *, allow_remote=False):
             assert terminal and (row['operation'], row['event']) == terminal, 'unexpected native boundary'
 
 
+# Independent expectations for the literal XML operands in the prefix
+# requests. Keep declaration order separate from the captured order. This
+# inventory does not parse arbitrary XML or infer a request from its outcome.
+YANG_TYPES = 'urn:ietf:params:xml:ns:yang:ietf-yang-types'
+PREFIX_CONTEXT = 'module other {yang-version 1.1;namespace urn:m;prefix o;revision 2024-01-01;}'
+PREFIX_PARENT = '<v xmlns="urn:m" xmlns:p="urn:m"><u>p:x</u><u xmlns:p="urn:other">p:x</u></v>'
+DEFAULT_NS = ((None, 'urn:m'),)
+PREFIX_XML = {
+    '<u xmlns="urn:m">:value</u>': (':value', DEFAULT_NS),
+    '<u xmlns="urn:m">plain</u>': ('plain', DEFAULT_NS),
+    '<u xmlns="urn:m" xmlns:p="urn:m">p:value</u>': ('p:value', DEFAULT_NS + (('p', 'urn:m'),)),
+    f'<u xmlns="urn:m" xmlns:t="{YANG_TYPES}" xmlns:p="urn:m">p:a/t:b/p:a</u>':
+        ('p:a/t:b/p:a', DEFAULT_NS + (('p', 'urn:m'), ('t', YANG_TYPES))),
+    f'<u xmlns="urn:m" xmlns:q="urn:m" xmlns:y="{YANG_TYPES}">q:a/y:b/q:a</u>':
+        ('q:a/y:b/q:a', DEFAULT_NS + (('q', 'urn:m'), ('y', YANG_TYPES))),
+    '<u xmlns="urn:m" xmlns:p="urn:m" xmlns:t="urn:m">p:a/t:b/p:a</u>':
+        ('p:a/t:b/p:a', DEFAULT_NS + (('p', 'urn:m'), ('t', 'urn:m'))),
+    '<u xmlns="urn:m" xmlns:p="urn:missing">p:a</u>': ('p:a', DEFAULT_NS + (('p', 'urn:missing'),)),
+    '<u xmlns="urn:m">p:a</u>': ('p:a', DEFAULT_NS),
+    '<p:u xmlns:p="urn:m">plain</p:u>': ('plain', ()),
+    f'<u xmlns="urn:m" xmlns:t="{YANG_TYPES}">t:a/t:b</u>': ('t:a/t:b', DEFAULT_NS + (('t', YANG_TYPES),)),
+    '<u xmlns="urn:m" xmlns:p="urn:other">p:x</u>': ('p:x', DEFAULT_NS + (('p', 'urn:other'),)),
+    PREFIX_PARENT: ('', DEFAULT_NS),
+}
+
+
+def prefix_modules(modules, context):
+    # The read schema has no revision. The imported module is latest but
+    # not implemented. Removing either namespace must fail on a single trace.
+    expected = [('ietf-yang-types', YANG_TYPES, '2025-12-22', False, 7)]
+    if not context:
+        expected.append(('m', 'urn:m', None, True, 1))
+    elif context == PREFIX_CONTEXT:
+        expected.append(('other', 'urn:m', '2024-01-01', True, 1))
+    else:
+        return  # custom schemas outside these controls
+    for name, namespace, revision, implemented, latest in expected:
+        name, namespace = argument(name), argument(namespace)
+        record = dict(name=name, namespace=namespace, implemented=implemented, latest=latest)
+        if revision: record['revision'] = argument(revision)
+        assert [m for m in modules if m['name'] == name or m.get('namespace') == namespace] == [record], 'wrong prefix module'
+
+
+def prefix_operand(context, value, entries, fmt=3, name='u', prefix=None, module='urn:m'):
+    return dict(context_generation=context, opaque_name=argument(name), opaque_module=argument(module),
+                opaque_prefix=argument(prefix) if prefix else None, opaque_value=argument(value),
+                prefix_format=fmt, prefix_bound=entries is not None, prefixes=None if entries is None else
+                [dict(prefix=argument(p) if p else None, uri=argument(uri)) for p, uri in entries])
+
+
+def prefix_command(row, fields, nodes, bindings, captures, context):
+    event, g = row['event'], row['output_generation']
+    if event == 'parse-xml' and fields[2] in PREFIX_XML:
+        assert row['rc'] == 0 and g, 'missing parsed prefix operand'
+        xml = fields[2]
+        captures[g] = prefix_operand(context, *PREFIX_XML[xml], name='v' if xml == PREFIX_PARENT else 'u',
+                                     prefix='p' if xml.startswith('<p:') else None)
+        if xml == PREFIX_PARENT:
+            child = nodes[g]['first']
+            for uri in ('urn:m', 'urn:other'):
+                assert child and nodes[child]['parent'] == g, 'missing prefix child'
+                captures[child] = prefix_operand(context, 'p:x', DEFAULT_NS + (('p', uri),))
+                child = nodes[child]['next']
+            assert not child, 'extra prefix child'
+    elif event in ('opaque', 'opaque-invalid-xml') and g:
+        parent = int(fields[2])
+        ctx = nodes[bindings[parent]['generation']]['context_generation'] if parent else context
+        if event == 'opaque':
+            captures[g] = prefix_operand(ctx, fields[4], None, fmt=4, name=fields[3], module='m')
+        else:
+            captures[g] = prefix_operand(ctx, chr(0xdcff), None, module='urn:unknown')
+    elif event in ('dup', 'dup-to-context') and g and not int(fields[3]) and not int(fields[4]):
+        source = bindings[int(fields[2])]['generation']
+        if source in captures:
+            copy = captures[source].copy()
+            if event == 'dup-to-context': copy['context_generation'] = context
+            captures[g] = copy
+    elif event == 'child':
+        parent = nodes[bindings[int(fields[2])]['generation']]
+        if parent['generation'] in captures:
+            child = parent['first']
+            assert int(fields[3]) < 4096, 'prefix child traversal limit'
+            for _ in range(int(fields[3])):
+                assert child, 'invalid prefix child index'
+                child = nodes[child]['next']
+            assert g == child, 'prefix alias selected wrong child'
+    elif event == 'equal':
+        operands = [captures.get(bindings[int(h)]['generation']) if int(h) else None for h in fields[1:3]]
+        if all(operands) and not (int(fields[3]) & 4):
+            xml = next((v for v in operands if v['prefix_format'] == 3), None)
+            if xml and any(v['prefix_format'] == 4 for v in operands) and xml['opaque_value'].startswith('3a'):
+                msg = argument('Invalid argument prefix_len (ly_resolve_prefix()).')
+                assert row['rc'] == 11 and row['diagnostics'] == [dict(code=3, context_generation=xml['context_generation'], msg=msg)], 'missing prefix diagnostic'
+                assert row['logs'] == [dict(code=3, level=0, line=0, msg=msg)], 'missing prefix log'
+    for gen, expected in captures.items():
+        node = nodes[gen]
+        if node['alive']:
+            assert all(node.get(k) == v for k, v in expected.items()), 'wrong prefix operand binding'
+            assert node['context'] == int(context == expected['context_generation']), 'wrong current prefix context'
+
+
 def validate(script, rows, refs=None, *, project=True, read_context=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
@@ -228,6 +329,8 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         if 'nodes' in rows[index]: upcoming = rows[index]
         if rows[index]['event'] in ('allocation.address-reuse', 'table.address-reuse'):
             next_snapshots[index] = upcoming
+    prefix_controls = read_context_evidence and any(f[0] == 'parse-xml' and f[2] in PREFIX_XML for f in req)
+    captures, prefix_context, context_number = {}, None, 1
     previous, provenance, labels, retired, table_owners, serials = {}, {}, {}, set(), {}, {}
     previous_tables, bindings, keys, indexes, creations = {}, {}, {}, Counter(), {}
     normalized, last_nodes, completed_nodes, completed_bindings = {}, {}, {}, {}
@@ -669,6 +772,13 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
             else:
                 assert row['output_handle'] == row['output_generation'] == 0, 'unrequested output binding'
+        if prefix_controls:
+            if command and event in ('context', 'context-keyless'):
+                context_number += 1
+                prefix_context = fields[1] if len(fields) > 1 else None
+            prefix_modules(row['modules'], prefix_context)
+            if command:
+                prefix_command(row, fields, nodes, completed_bindings, captures, context_number)
         if command or boundary_snapshot:
             # Parent children_ht survives insertions, removals and resizing;
             # only destroying its owner ends that table lifetime. Generic new
@@ -758,7 +868,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                         live[ref(g)] = (schema_keys.get(n.get('schema_identity')), n.get('module'), n.get('schema'), n.get('value'), n.get('flags'),
                                         tuple(ref(n.get(f, 0)) for f in ('parent', 'prev', 'next', 'first', 'tail')),
                                         n.get('context_generation', n.get('context')), n.get('nodetype'), n.get('key'),
-                                        n.get('prefix_format'), n.get('prefix_bound'), storage(n.get('table')), n['hash'],
+                                        n.get('prefix_format'), n.get('prefix_bound'), n.get('prefixes'), storage(n.get('table')), n['hash'],
                                         n['context'], n['metadata'], n.get('opaque_name'), n.get('opaque_module'), n.get('opaque_prefix'), n.get('opaque_value'),
                                         ref(n.get('rb_root', 0)), ref(n.get('rb_stored_root', 0)),
                                         [{f: ref(v) if f != 'color' else v for f, v in r.items()} for r in n.get('rb', [])])

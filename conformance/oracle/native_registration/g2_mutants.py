@@ -29,8 +29,10 @@ REJECTIONS = {'dropped-terminal-table-continuity': 'accepted terminal table repl
  'missing-read-completion': 'incomplete native replay',
  'empty-equality-registry': 'accepted incomplete equality identities',
  'ignored-current-hash': 'accepted changed current operand hash',
- 'current-context-diagnostics': 'native G2 evidence differs',
- 'current-context-cleanup': 'native G2 evidence differs',
+ 'leading-nul': 'scanner disagreement',
+ 'empty-prefix-diagnostic': 'prefix comparison 3',
+ 'current-context-diagnostics': 'missing prefix diagnostic',
+ 'current-context-cleanup': 'missing prefix diagnostic',
  'unchecked-selection-identities': 'accepted corrupted evidence',
  'payload-dispatched-equality': 'accepted corrupted evidence',
  'dropped-opaque-state': 'accepted corrupted evidence',
@@ -108,6 +110,15 @@ evidence = "data/native_read_evidence_test.go"
 flags = aux / ".build/static/CMakeFiles/yang.dir/flags.make"
 config = dict(line.split(' = ', 1) for line in flags.read_text().splitlines() if line.startswith('C_'))
 driver_source = aux / 'driver.c'
+# Require the live native witnesses to catch both Go defects independently.
+prefix_kernel = "data/native_prefix_kernel_test.go"
+go_mutant('leading-nul', prefix_kernel, 'if at == begin && n == 1 {', 'if false {',
+          '^TestValuePrefixNativeScanner$')
+go_mutant('empty-prefix-diagnostic', prefix_kernel,
+          'result.message = "Invalid argument prefix_len (ly_resolve_prefix())."',
+          '*result = nativePrefixResult{rc: nativeUnequal}',
+          '^TestNativePrefixLive$/read-empty-prefix$')
+
 # Removing a result mapping rejects the valid complete replay. Keep this
 # positive control in its own leaf, with no unexecuted corruption descendants.
 go_mutant("missing-read-completion", completion, '"read-instance": "read.selection.instance",', '',

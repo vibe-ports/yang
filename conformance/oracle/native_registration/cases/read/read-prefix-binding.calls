@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The two children have identical text and different bindings.
+parse-xml 1 <v xmlns="urn:m" xmlns:p="urn:m"><u>p:x</u><u xmlns:p="urn:other">p:x</u></v>
+child 2 1 0
+child 3 1 1
+child 4 1 0
+equal 2 3 1
+equal 3 2 1
+equal 2 4 1
+dup 5 2 0 0
+free 1
+parse-xml 2 <u xmlns="urn:m" xmlns:p="urn:other">p:x</u>
+equal 2 5 1
+equal 5 2 1
+# A copy keeps its namespace bytes and resolves them in the destination.
+context module other {yang-version 1.1;namespace urn:m;prefix o;revision 2024-01-01;}
+dup-to-context 6 5 0 0
+opaque 7 0 u other:x
+equal 6 7 1
+equal 7 6 1
+opaque 8 0 u m:x
+equal 6 8 1
+equal 8 6 1
+# Both original operands still refer to the first context.
+equal 5 5 1

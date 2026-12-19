@@ -22,6 +22,7 @@ FIELDS = (
     ('j', 'value', 'lyd_get_value(n)'),
     ('j', 'opaque_name', 'o->name.name'), ('j', 'opaque_module', 'o->name.module_name'),
     ('j', 'opaque_prefix', 'o->name.prefix'), ('j', 'opaque_value', 'o->value'),
+    ('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'),
     ('r', 'module', 's->module->name'), ('r', 'name', 's->name'),
     ('mj', 'name', 'm->name'), ('mj', 'namespace', 'm->ns'), ('mj', 'revision', 'm->revision'),
     ('ej', 'msg', 'e->msg'), ('ej', 'path', 'e->data_path'), ('ej', 'apptag', 'e->apptag'),

@@ -336,19 +336,26 @@ def pin_exclusions():
         assert rejected_or_changed(script, altered, expected)
 
 
-def validation_work():
+def validation_work(prefixes=False):
     """Count executed validator lines on a fixed duplicate-heavy read workload.
 
     Run unchanged with main's validate function too. Work must scale with the
     emitted evidence, rather than repeated scans introduced by argument checks.
     """
     setup = 'root 1 c\n' + ''.join(f'term {i + 2} 1 v {i % 3}\n' for i in reversed(range(16)))
+    read = 'print 1\n'
+    if prefixes:
+        # Reverse handle order and duplicate captures. The same prefix
+        # occurs twice and the declarations run opposite to first use.
+        xml = '<u xmlns="urn:m" xmlns:t="urn:ietf:params:xml:ns:yang:ietf-yang-types" xmlns:p="urn:m">p:a/t:b/p:a</u>'
+        setup = ''.join(f'parse-xml {i} {xml}\n' for i in reversed(range(1, 17)))
+        read = 'equal 1 16 1\n'
     measured = []
     sources = {validate.__code__.co_filename, shape.__code__.co_filename}
     # Nested contracts execute in protocol.py; both files retain no trace data.
     for reads in (4, 16):
-        script = setup + 'print 1\n' * reads
-        rows = replay(script, read=False)
+        script = setup + read * reads
+        rows = replay(script, read=prefixes)
         fields = sum(1 for row in rows for _ in paths(row))
         lines = 0
         def trace(frame, event, arg):
@@ -363,7 +370,8 @@ def validation_work():
         assert lines < 64 * fields, ('evidence work exceeds linear field allowance', reads, lines, fields)
         measured.append((reads, fields, lines))
     assert measured[1][2] * measured[0][1] * 100 <= measured[0][2] * measured[1][1] * 105, ('read work grew superlinearly', measured)
-    print(json.dumps({'validation_work': measured}), flush=True)
+    label = 'prefix_validation_work' if prefixes else 'validation_work'
+    print(json.dumps({label: measured}), flush=True)
 
 
 # Every name/value-bearing request position, including raw parser payloads.
@@ -446,6 +454,7 @@ def main():
     for k, v in counts.items(): total[k] += v
     pin_exclusions()
     validation_work()
+    validation_work(prefixes=True)
     print(json.dumps({'every_emitted_field': total}, sort_keys=True))
 
 

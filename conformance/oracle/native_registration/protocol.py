@@ -109,7 +109,7 @@ def table(value):
 
 
 @lru_cache(maxsize=128)
-def node_fields(read_context, module, schema, nodetype, sorted_metadata):
+def node_fields(read_context, module, schema, nodetype, sorted_metadata, bound):
     # Cache only immutable layout descriptions, never trace data or identities.
     fields = PROVENANCE | dict.fromkeys(('context', 'hash', 'flags', 'prev', 'next', 'parent'), int)
     fields['metadata'] = array(native_bytes)
@@ -122,6 +122,8 @@ def node_fields(read_context, module, schema, nodetype, sorted_metadata):
     else:
         fields |= {'first': int, 'tail': int, 'prefix_format': int, 'prefix_bound': bool,
                    'opaque_name': opaque_name, 'opaque_module': opaque_bytes, 'opaque_prefix': opaque_bytes, 'opaque_value': opaque_bytes}
+        if bound:
+            fields['prefixes'] = array(required_record({'prefix': opaque_bytes, 'uri': native_bytes}))
     if sorted_metadata:
         fields |= {'rb_stored_root': int, 'rb_root': int, 'rb': array(rb_member)}
     return required_record(fields)
@@ -134,8 +136,12 @@ def node(value, read_context, module):
         assert value['current'] in ('unavailable', 'unsafe-native-links'), 'invalid availability'
         assert value['alive'] or value['current'] == 'unavailable', 'invalid tombstone'
         return
-    fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), encoded('lyds_tree') in value.get('metadata', []))
+    fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), encoded('lyds_tree') in value.get('metadata', []), value.get('prefix_bound') is True)
     fields(value)
+    if 'prefix_bound' in value:
+        assert value['prefix_format'] in (3, 4), 'invalid opaque format'
+        if value['prefix_bound']:
+            assert value['prefix_format'] == 3 and len(value['prefixes']) <= 4096, 'invalid XML capture'
 
 
 def diagnostic(value):

@@ -383,6 +383,7 @@ func TestNativeG2OutputSlotBindings(t *testing.T) {
 
 // Shared with validation-only traces: G2 adds its nonempty read-result contract below.
 type nativeCommandEvidence struct {
+	prefixes   bool
 	identity   nativeIdentityEvidence
 	snapshots  map[int]map[string]any
 	projection []any
@@ -418,6 +419,9 @@ func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, termi
 		fields := strings.Fields(line)
 		if len(fields) > 0 && !strings.HasPrefix(fields[0], "#") {
 			commands = append(commands, fields[0])
+			if fields[0] == "parse-xml" || fields[0] == "opaque-invalid-xml" {
+				result.prefixes = true
+			}
 		}
 	}
 	for _, row := range rows {
@@ -489,8 +493,17 @@ func nativeG2Evidence(script string, rows []nativeDriverResult) ([]any, error) {
 		return nil, err
 	}
 	identity, snapshots, out := command.identity, command.snapshots, command.projection
+	var prefixes *nativePrefixEvidence
+	if command.prefixes {
+		prefixes = &nativePrefixEvidence{current: 1, modules: make(map[int][]nativePrefixModule)}
+	}
 	for _, row := range rows {
 		raw := row.raw
+		if prefixes != nil {
+			if err := prefixes.observe(row); err != nil {
+				return nil, err
+			}
+		}
 		if row.Event != "read.equal" && !strings.HasPrefix(row.Event, "read.selection.") {
 			continue
 		}
@@ -529,6 +542,11 @@ func nativeG2Evidence(script string, rows []nativeDriverResult) ([]any, error) {
 			return id, nil
 		}
 		result := map[string]any{"operation": row.Operation, "event": row.Event, "rc": row.RC}
+		if row.Event == "read.equal" && prefixes != nil {
+			if err := prefixes.equal(raw, snapshot, registry); err != nil {
+				return nil, err
+			}
+		}
 		if row.Event != "read.equal" {
 			for field, scriptField := range map[string]string{"winner": "winner_script", "current_parent": "parent_script", "next_generation": "next_script"} {
 				id, err := resolve(raw[field])

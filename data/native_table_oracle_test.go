@@ -31,6 +31,7 @@ type nativeDriverResult struct {
 	Modules []struct {
 		Name        string `json:"name"`
 		Namespace   string `json:"namespace"`
+		Revision    string `json:"revision"`
 		Implemented bool   `json:"implemented"`
 		Latest      uint8  `json:"latest"`
 	} `json:"modules"`
@@ -612,6 +613,12 @@ func TestNativeObserverEvidence(t *testing.T) {
 			if !controls[name][label] {
 				t.Errorf("%s: checker omitted rejection of %s", name, label)
 			}
+		}
+	}
+	for _, side := range []string{"instrumented", "unmodified", "both"} {
+		for _, action := range []string{"delete", "corrupt"} {
+			require("read/read-empty-prefix", "prefix-"+action+"-logs-msg-"+side, "prefix-"+action+"-diagnostics-msg-"+side)
+			require("read/read-prefix", "prefix-"+action+"-m-namespace-"+side, "prefix-"+action+"-ietf-yang-types-revision-"+side)
 		}
 	}
 	cases, err := filepath.Glob(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "*.calls"))
