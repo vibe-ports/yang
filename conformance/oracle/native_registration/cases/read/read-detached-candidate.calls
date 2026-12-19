@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf-list ll {type string;}leaf p {type string;}leaf q {type string;}leaf r {type string;}}}
+parse 1 {"m:c":{"ll":["A"],"p":"P","q":"Q","r":"R"}}
+parse 2 {"m:c":{"ll":["B"],"p":"P","q":"Q","r":"R"}}
+child 11 1 0
+child 21 2 0
+dup 3 11 0 0
+# Only the second table has the detached copy of A. Its physical child is B.
+record-as 2 3 11 0
+equal 1 2 1
+equal 2 1 1
+# Without a table, the right siblings are compared first, starting at A.
+parse 4 {"m:c":{"ll":["A","B"]}}
+parse 5 {"m:c":{"ll":["A","B"]}}
+child 41 4 0
+child 42 4 1
+child 51 5 0
+child 52 5 1
+equal 4 5 1
+equal 5 4 1

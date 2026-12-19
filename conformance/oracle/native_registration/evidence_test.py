@@ -338,7 +338,7 @@ def pin_exclusions():
         assert rejected_or_changed(script, altered, expected)
 
 
-def validation_work(prefixes=False):
+def validation_work(prefixes=False, *, comparisons_per_read=None):
     """Count executed validator lines on a fixed duplicate-heavy read workload.
 
     Run unchanged with main's validate function too. Work must scale with the
@@ -346,18 +346,31 @@ def validation_work(prefixes=False):
     """
     setup = 'root 1 c\n' + ''.join(f'term {i + 2} 1 v {i % 3}\n' for i in reversed(range(16)))
     read = 'print 1\n'
+    label = 'validation_work'
     if prefixes:
         # Reverse handle order and duplicate captures. The same prefix
         # occurs twice and the declarations run opposite to first use.
         xml = '<u xmlns="urn:m" xmlns:t="urn:ietf:params:xml:ns:yang:ietf-yang-types" xmlns:p="urn:m">p:a/t:b/p:a</u>'
         setup = ''.join(f'parse-xml {i} {xml}\n' for i in reversed(range(1, 17)))
         read = 'equal 1 16 1\n'
+        label = 'prefix_validation_work'
+    nested = comparisons_per_read is not None
+    if nested:
+        # Sixteen same-hash misses precede the detached winner. A table
+        # rescan for every callback would repeatedly visit the same chain.
+        setup = (ROOT / 'cases/read/read-detached-candidate.calls').read_text().split('record-as', 1)[0]
+        setup += 'record-as 2 21 11 0\n' * 16 + 'record-as 2 3 11 0\n'
+        read = 'equal 1 2 1\n'
+        label = 'nested_validation_work'
     measured = []
     sources = {validate.__code__.co_filename, shape.__code__.co_filename}
     # Nested contracts execute in protocol.py; both files retain no trace data.
     for reads in (4, 16):
         script = setup + read * reads
-        rows = replay(script, read=prefixes)
+        rows = replay(script, read=prefixes or nested)
+        if nested:
+            assert [r['rc'] for r in rows if r['event'] == 'read.equal'] == [0] * reads
+            assert sum(r['event'] == 'read.compare' for r in rows) == comparisons_per_read * reads
         fields = sum(1 for row in rows for _ in paths(row))
         lines = 0
         def trace(frame, event, arg):
@@ -372,7 +385,6 @@ def validation_work(prefixes=False):
         assert lines < 64 * fields, ('evidence work exceeds linear field allowance', reads, lines, fields)
         measured.append((reads, fields, lines))
     assert measured[1][2] * measured[0][1] * 100 <= measured[0][2] * measured[1][1] * 105, ('read work grew superlinearly', measured)
-    label = 'prefix_validation_work' if prefixes else 'validation_work'
     print(json.dumps({label: measured}), flush=True)
 
 
@@ -457,6 +469,7 @@ def main():
     pin_exclusions()
     validation_work()
     validation_work(prefixes=True)
+    validation_work(comparisons_per_read=18)  # main recorded no equal callbacks
     print(json.dumps({'every_emitted_field': total}, sort_keys=True))
 
 

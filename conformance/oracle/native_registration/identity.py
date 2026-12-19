@@ -392,6 +392,54 @@ def prefix_command(row, fields, nodes, old, bindings, context, case):
                 assert row['logs'] == [dict(code=3, level=0, line=0, msg=msg)], 'missing prefix log'
 
 
+def nested_comparisons(nodes, left, right, calls):
+    """Bind recursive equal callbacks to the preceding snapshot's lookup runs."""
+    call = next(calls, None)
+    if not call: return
+    assert left and right, 'nested comparison with NULL operand'
+    # lyd_compare_siblings_ advances the physical pair even when the lookup
+    # selects a retained instance. Only descent follows the selected node.
+    pending = [(nodes[left].get('first'), nodes[right].get('first'), right)]
+    indexes, visits = {}, 0
+    while call:
+        assert pending, 'unexpected nested comparison target'
+        target, peer, parent = pending.pop()
+        if not target or not peer: continue
+        visits += 1
+        assert visits <= 4096, 'nested comparison traversal limit/cycle'
+        a, b = nodes[target], nodes[peer]
+        pending.append((a['next'], b['next'], parent))
+        # lyd_find_sibling_first rewinds the right sibling set. Indexed
+        # callbacks take the target first, linear callbacks the candidate.
+        owner = nodes[b['parent'] or parent]
+        table = owner.get('table', {}) if b['parent'] else {}
+        indexed = table.get('present', False)
+        target_field, candidate_field = ('left', 'right') if indexed else ('right', 'left')
+        if call[target_field] == target:
+            assert a.get('nodetype') in (8, 16), 'invalid nested lookup target'
+            if indexed:
+                # Index each table once per equal, preserving collisions and
+                # repeated occurrences under their recorded full hashes.
+                identity = table['identity']
+                if identity not in indexes:
+                    visits += len(table['chains'])
+                    assert visits <= 4096, 'nested comparison traversal limit/cycle'
+                    runs = indexes[identity] = {}
+                    for entry in table['chains']:
+                        runs.setdefault(entry['hash'], []).append(entry['generation'])
+                candidates = iter(indexes[identity].get(a['hash'], ()))
+            else:
+                candidate = owner.get('first')
+            while call and call[target_field] == target:
+                if indexed: candidate = next(candidates, None)
+                assert candidate == call[candidate_field], 'wrong nested comparison candidate'
+                b = nodes[candidate]
+                assert not indexed or 'schema' in b, 'invalid indexed comparison candidate'
+                if not indexed: candidate = b['next']
+                call = next(calls, None)
+        pending.append((a.get('first'), b.get('first'), b['generation']))
+
+
 def validate(script, rows, refs=None, *, project=True, read_context=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
@@ -435,7 +483,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
     context_number, modules, copies = 1, None, {}
     instrumented = rows[0]['allocation_scope'] == 'every-allocation'
     verbose = any('nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
-    compared = set()
+    compared = {}
     previous, provenance, labels, retired, table_owners, serials = {}, {}, {}, set(), {}, {}
     previous_tables, bindings, keys, indexes, creations = {}, {}, {}, Counter(), {}
     normalized, last_nodes, completed_nodes, completed_bindings = {}, {}, {}, {}
@@ -565,15 +613,13 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 if fields[0] == 'equal' and operation not in compared:
                     args = tuple(completed_bindings[h]['generation'] if h else 0 for h in map(int, fields[1:3]))
                     assert (row['left'], row['right'], row['options']) == (*args, int(fields[3])), 'wrong native comparison order'
-                    compared.add(operation)
+                    compared[operation] = row_index
                 else:
                     assert all(g in keys and last_nodes[g]['alive'] for g in (row['left'], row['right'])), 'invalid comparison operands'
                     if fields[0] == 'equal':
-                        # lyd_compare_siblings_ calls lyd_find_sibling_first
-                        # for system-ordered instances inside recursive equal.
-                        # The lookup compares candidates in its own order.
-                        assert int(fields[3]) & 1 and row['options'] in (0, 1), 'unexpected nested comparison'
-                        assert 'schema' in last_nodes[row['right']] and last_nodes[row['right']]['parent'], 'not a sibling lookup'
+                        # Only keyed lists and config leaf-lists enter this
+                        # lookup. Neither takes the duplicate-instance branch.
+                        assert int(fields[3]) & 1 and row['options'] == 0, 'unexpected nested comparison'
             if event == 'read.null':
                 parent = row['queried_parent']
                 assert last_nodes[parent]['alive'] and last_nodes[parent]['first'] == 0, 'non-null supplied sibling'
@@ -613,6 +659,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 fields = req[operation - 1]
                 assert (operation in compared) == instrumented, 'missing native comparison entry'
                 assert fields[0] == 'equal' and row['options'] == int(fields[3]), 'wrong comparison request'
+                if instrumented and compared[operation] + 1 < row_index:
+                    start = compared[operation]
+                    calls = (rows[i] for i in range(start + 1, row_index) if rows[i]['event'] == 'read.compare')
+                    nested_comparisons(completed_nodes, rows[start]['left'], rows[start]['right'], calls)
                 operands = []
                 for field, handle in zip(('left_generation', 'right_generation'), map(int, fields[1:3]), strict=True):
                     g = row[field]

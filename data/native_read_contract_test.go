@@ -397,3 +397,65 @@ func TestNativeG2ObserverWithoutStatus(t *testing.T) {
 	}
 	nativeG2Unmodified(t, script, rows)
 }
+
+func TestNativeG2DetachedCandidate(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "read", "read-detached-candidate.calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(b)
+	for _, mode := range []string{"quiet", "events"} {
+		t.Run(mode, func(t *testing.T) {
+			observed := nativeDriverReplay(t, script, "", mode == "events")
+			plain := nativeDriverReplayPath(t, script, "", mode == "events", nativeComparisonDriver())
+			if err := nativeG2CompareEvidence(script, observed, plain); err != nil {
+				t.Fatal(err)
+			}
+			nodes := nativeCandidateNodes(observed[len(observed)-1])
+			if nodes[3]["parent"] != float64(0) || nodes[2]["first"] != nodes[21]["generation"] || nodes[21]["value"] == nodes[3]["value"] {
+				t.Fatal("expected a detached copy distinct from the physical child")
+			}
+			var results []nativeStatus
+			var pairs [][2]any
+			for _, row := range observed {
+				switch row.Event {
+				case "read.equal":
+					results = append(results, row.RC)
+				case "read.compare":
+					if row.raw["options"] == float64(0) {
+						pairs = append(pairs, [2]any{row.raw["left"], row.raw["right"]})
+					}
+				}
+			}
+			if !reflect.DeepEqual(results, []nativeStatus{nativeOK, nativeUnequal, nativeOK, nativeOK}) {
+				t.Fatalf("recursive equality results %v", results)
+			}
+			// Indexed lookup compares target first. Linear lookup restarts at
+			// the first candidate for each target, in both operand orders.
+			var want [][2]any
+			for _, p := range [][2]int{{11, 3}, {51, 41}, {51, 42}, {52, 42}, {41, 51}, {41, 52}, {42, 52}} {
+				want = append(want, [2]any{nodes[p[0]]["generation"], nodes[p[1]]["generation"]})
+			}
+			if !reflect.DeepEqual(pairs, want) {
+				t.Fatalf("nested comparisons %v, want %v", pairs, want)
+			}
+			for _, tc := range []struct {
+				field    string
+				from, to int
+			}{
+				{"right", 3, 21}, // same table, different hash
+				{"right", 3, 11}, // same hash, other table
+				{"left", 51, 3},  // detached, outside the linear sequence
+			} {
+				mutant := nativeG2CloneRows(t, observed, func(r map[string]any) {
+					if r["event"] == "read.compare" && r["options"] == float64(0) && r[tc.field] == nodes[tc.from]["generation"] {
+						r[tc.field] = nodes[tc.to]["generation"]
+					}
+				})
+				if _, err := nativeCompletedCommandEvidence(script, mutant); err == nil || !strings.Contains(err.Error(), "wrong nested comparison candidate") {
+					t.Fatalf("substitution %+v: %v", tc, err)
+				}
+			}
+		})
+	}
+}

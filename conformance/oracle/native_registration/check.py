@@ -1194,7 +1194,8 @@ def main():
         for name in PREFIX_RESULTS:
             rc, rows = run(name, '--events')
             control_equal(name, rc, rows)
-        for case in ('read-request-binding', 'read-success-payload', 'output-invalid-xml', 'read-empty-parser'):
+        for case in ('read-request-binding', 'read-success-payload', 'output-invalid-xml', 'read-empty-parser',
+                     'read-detached-candidate'):
             name = 'read/' + case
             rc, rows = run(name)
             control_equal(name, rc, rows)
