@@ -108,7 +108,7 @@ class LifetimeIdentity(unittest.TestCase):
                 for plain in (False, True):
                     with self.subTest(case=name, plain=plain, mode=mode):
                         rc, rows = check.run(name, mode, unmodified=plain)
-                        check.retained_refusal(name, rc, rows, mode, plain)
+                        self.assertEqual(rc, 4)
                         script = check.accepted_prefix(name)
                         states = validate(script, rows)
                         self.assertIn((check.STOPS[name][0], 'identity.state'), states)

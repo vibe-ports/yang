@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,65 +45,25 @@ func TestNativeDriverListArity(t *testing.T) {
 			if nested {
 				prefix += "root 1 p\n"
 			}
-			for build, path := range map[string]string{"instrumented": driver, "unmodified": nativeComparisonDriver()} {
-				for _, mode := range []string{"--quiet", "--events"} {
-					t.Run(fmt.Sprintf("keys%d/nested%t/%s/%s", keys, nested, build, mode), func(t *testing.T) {
-						execute := func(script string) ([]json.RawMessage, int) {
-							t.Helper()
-							ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-							defer cancel()
-							//nolint:gosec // Opt-in native driver, bounded repository requests.
-							cmd := exec.CommandContext(ctx, path, mode, "--read-schema")
-							cmd.Stdin = strings.NewReader(script)
-							out, err := nativeCommandOutput(cmd)
-							exit := 0
-							if err != nil {
-								var failure *exec.ExitError
-								ok := errors.As(err, &failure)
-								if !ok {
-									t.Fatal(err)
-								}
-								exit = failure.ExitCode()
-							}
-							rows, err := nativeTranscriptRows(out)
-							if err != nil {
-								t.Fatal(err)
-							}
-							return rows, exit
-						}
-						before, exit := execute(prefix)
-						if exit != 0 {
-							t.Fatalf("setup exit=%d", exit)
-						}
-						if err := nativeValidateEvidence(prefix, before); err != nil {
-							t.Fatal(err)
-						}
-						command := fmt.Sprintf("list 2 %d pair A", parent)
-						for _, suffix := range []string{"", " B", " B C"} {
-							script := prefix + command + suffix + "\n"
-							rows, exit := execute(script)
-							if keys > 1 || suffix != "" {
-								if exit != 4 || !reflect.DeepEqual(rows, before) {
-									t.Fatalf("unrepresentable request: exit=%d want=4, changed prefix=%t", exit, !reflect.DeepEqual(rows, before))
-								}
-							} else {
-								if exit != 0 {
-									t.Fatalf("representable request exit=%d", exit)
-								}
-								if err := nativeValidateEvidence(script, rows); err != nil {
-									t.Fatal(err)
-								}
-								var last struct {
-									RC int `json:"rc"`
-								}
-								if err := json.Unmarshal(rows[len(rows)-1], &last); err != nil || last.RC != 0 {
-									t.Fatalf("list constructor rc=%d: %v", last.RC, err)
-								}
+			t.Run(fmt.Sprintf("keys%d/nested%t", keys, nested), func(t *testing.T) {
+				command := fmt.Sprintf("list 2 %d pair A", parent)
+				for _, suffix := range []string{"", " B", " B C"} {
+					script := prefix + command + suffix + "\n"
+					if keys > 1 || suffix != "" {
+						nativePreconditionRequest(t, script)
+						continue
+					}
+					for _, verbose := range []bool{false, true} {
+						left := nativeDriverReplay(t, script, "", verbose)
+						right := nativeDriverReplayPath(t, script, "", verbose, nativeComparisonDriver())
+						for _, rows := range [][]nativeDriverResult{left, right} {
+							if rows[len(rows)-1].RC != nativeOK {
+								t.Fatalf("list constructor rc=%d", rows[len(rows)-1].RC)
 							}
 						}
-					})
+					}
 				}
-			}
+			})
 		}
 	}
 }

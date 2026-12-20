@@ -66,7 +66,12 @@ STABLE_STORAGE_BOUNDARIES = frozenset(('boundary.merge2-driver-safe-prefix',
 COMMAND_RESULTS = {'schema': 'read.schema', 'instance': 'read.instance',
     'opaq-find': 'read.opaque', 'null-reads': 'read.null',
     'read-cursor': 'read.cursor', 'rewind': 'read.first-sibling', 'print': 'public.result', 'equal': 'read.equal'}
-COMMAND_RESULTS |= {'read-' + k: 'read.selection.' + k for k in ('schema', 'run', 'instance', 'value', 'opaque')}
+SELECTIONS = frozenset(('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque'))
+COMMAND_RESULTS |= {cmd: 'read.selection.' + cmd[5:] for cmd in SELECTIONS}
+# These operations have no callbacks in either mode or build. Typed value
+# selection can construct and release a temporary native instance.
+CURSOR_READS = (SELECTIONS - {'read-value'}) | {'read-cursor'}
+PRE_ENTRY = frozenset(('boundary.tombstoned-handle', 'boundary.tombstoned-semantic-probe'))
 
 # One inventory for every live input handle. Output handles and historical
 # memory-reuse controls are checked separately; zero denotes a native NULL.
@@ -167,7 +172,7 @@ BOUNDARY_COMMANDS = {
     'boundary.merge2-successor-schema-precondition': {'attach'},
     'boundary.merge2-driver-safe-prefix': {'attach'},
     'boundary.tombstoned-handle': set(INPUTS) | {'insert', 'remove'},
-    'boundary.tombstoned-semantic-probe': set(COMMANDS) - {'new', 'dump', 'context', 'context-keyless', 'insert', 'remove'},
+    'boundary.tombstoned-semantic-probe': set(COMMANDS) - {'read-cursor', 'I', 'U', 'check-handle', 'new', 'dump', 'context', 'context-keyless', 'insert', 'remove'},
 }
 OBSERVATIONAL_BOUNDARY = 'boundary.remote-last-corrupting-primitive'
 
@@ -545,6 +550,28 @@ def cursor_selection(row, nodes, schemas):
     raise AssertionError('schema scan limit')
 
 
+def selection_inputs(fields, row, bindings, nodes, retained):
+    """Match the driver's ordered handle checks before inspecting storage."""
+    generations = []
+    for h in input_handles(fields):
+        g = bindings.get(h, {}).get('generation', 0)
+        assert not h or g, 'unbound selection input'
+        if g and not nodes[g]['alive']:
+            assert row['event'] == 'boundary.tombstoned-handle' and (row['handle'], row['generation']) == (h, g), 'retired selection input'
+            return None
+        generations.append(g)
+    start, target = generations[:2]
+    explicit = generations[2] if len(generations) > 2 else 0
+    parent = nodes[start]['parent'] if start else 0
+    assert not explicit or nodes[explicit].get('nodetype', 0) & INNER_NODE_TYPES, 'invalid selection observer'
+    if fields[0] in ('read-run', 'read-schema', 'read-value'):
+        assert 'schema' in nodes[target], 'missing selection schema'
+        assert not parent or nodes[parent].get('nodetype', 0) & INNER_NODE_TYPES, 'invalid schema start parent'
+    assert (row['event'] == 'boundary.tombstoned-semantic-probe') == retained, 'wrong selection stop'
+    assert row['event'] != 'boundary.tombstoned-handle', 'unexpected selection tombstone'
+    return start, target, explicit or parent
+
+
 def cursor_step(row, action, position, nodes):
     assert position, 'unseeded cursor'
     selection, current, saved, schema, safe = position
@@ -620,6 +647,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
     completed_row = {}
     schemas, schema_keys, schema_nodes = {}, {}, {}
     position = None
+    retained = False
     results, completed_operation, generic_present = {}, 0, False
     reuse_snapshot, reuse_nodes, reuse_tables = None, {}, {}
     for row_index, row in enumerate(rows):
@@ -636,6 +664,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 old = completed_bindings.get(int(fields[1]))
                 assert not old or not old['generation'] or not completed_nodes[old['generation']]['alive'], 'occupied output handle'
             result_kind = COMMAND_RESULTS.get(fields[0])
+            if event in PRE_ENTRY:
+                assert rows[row_index - 1]['operation'] < operation, 'native entry before refusal'
+            if fields[0] in CURSOR_READS:
+                assert command or event == result_kind or event in PRE_ENTRY, 'intermediate cursor event'
+            if fields[0] in SELECTIONS and (event == result_kind or event in PRE_ENTRY):
+                operands = selection_inputs(fields, row, completed_bindings, completed_nodes, retained)
             if event in COMMAND_RESULTS.values():
                 assert operation == completed_operation + 1 and event == result_kind, 'result at wrong request'
                 assert operation not in results, 'duplicate result'
@@ -654,18 +688,14 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         if event.startswith('read.selection.'):
             fields = req[operation - 1]
             assert event == 'read.selection.' + fields[0].removeprefix('read-'), 'wrong selection request'
-            start, target = (int(x) for x in fields[1:3])
-            parent = int(fields[3]) if len(fields) > 3 else 0
-            owner = completed_bindings[parent]['generation'] if parent else last_nodes[completed_bindings[start]['generation']]['parent'] if start else 0
-            for field, handle in (('start_generation', start), ('target_generation', target)):
-                g = completed_bindings[handle]['generation'] if handle else 0
-                assert row[field] == g and (not g or (g in keys and last_nodes[g]['alive'])), 'wrong selection operand binding'
+            start, target, owner = operands
+            assert (row['start_generation'], row['target_generation']) == (start, target), 'wrong selection operand binding'
             assert row['queried_parent'] == owner, 'wrong selection queried parent'
             if fields[0] == 'read-value':
                 assert row['value'] == (argument(fields[4]) if len(fields) > 4 else None), 'wrong selection value'
             if fields[0] == 'read-opaque':
                 assert row['name'] == argument(fields[4] if len(fields) > 4 else 'unknown'), 'wrong selection name'
-            expected = last_nodes[owner].get('table', {'present': False}) if owner else {'present': False}
+            expected = completed_nodes[owner].get('table', {'present': False}) if owner else {'present': False}
             assert row['before'] == row['after'] == expected, 'wrong selection storage/identity/continuity'
             for _, table in table_records(row):
                 if not table['present']: continue
@@ -686,10 +716,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     expected = 0
                 assert (winner, row['rc']) == (expected, 0 if expected else 5), 'wrong cursor selection'
             position = operation, winner, row['next_generation'], schema, safe
-            if fields[0] in ('read-schema', 'read-value') and 'schema' not in last_nodes[row['target_generation']]:
-                # lyd_find_sibling_val checks schema before the NULL-start branch.
-                assert (row['rc'], winner) == (3, 0), 'NULL schema must return EINVAL'
-            elif not start:
+            if not start:
                 assert (row['rc'], winner) == (5, 0), 'null sibling must return ENOTFOUND'
             assert row['rc'] != 0 or winner, 'successful selection without winner'
             assert not winner or row['rc'] == 0, 'failed selection with winner'
@@ -753,6 +780,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             if event == 'read.compare':
                 assert instrumented and fields[0] in ('instance', 'equal'), 'comparison at wrong operation'
                 assert operation not in results and operation == completed_operation + 1, 'late comparison entry'
+                assert all(not g or (g in keys and last_nodes[g]['alive']) for g in (row['left'], row['right'])), 'retired comparison operand'
                 if fields[0] == 'equal' and operation not in compared:
                     args = tuple(completed_bindings[h]['generation'] if h else 0 for h in map(int, fields[1:3]))
                     assert (row['left'], row['right'], row['options']) == (*args, int(fields[3])), 'wrong native comparison order'
@@ -795,8 +823,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 g = row['generation']
                 requested = input_handles(req[operation - 1])
                 assert row['handle'] in requested, 'unrequested tombstone handle'
-                dead_inputs = [h for h in requested if h in bindings and (bound := bindings[h]['generation']) and not last_nodes[bound]['alive']]
-                assert dead_inputs and row['handle'] == dead_inputs[0], 'wrong tombstone check order'
+                for h in requested:
+                    if not h: continue
+                    assert h in completed_bindings and completed_bindings[h]['generation'], 'unbound input before tombstone'
+                    if not completed_nodes[completed_bindings[h]['generation']]['alive']:
+                        assert row['handle'] == h, 'wrong tombstone check order'
+                        break
                 assert g in last_nodes and not last_nodes[g]['alive'] and bindings[row['handle']]['generation'] == g, 'invalid tombstone probe'
             if event == 'read.equal':
                 fields = req[operation - 1]
@@ -1022,12 +1054,15 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             # Destruction/allocation failure may retire storage, but cannot
             # allocate a replacement table. Unsafe links expose registry only.
             assert row['table_count'] <= completed_row['table_count'], 'terminal allocated replacement table identity'
+        for entry in registry.values():
+            assert ('storage' in entry) == (unsafe and entry['alive']), 'unexpected registry storage presence'
         if unsafe:
             for t, entry in registry.items():
                 if entry['alive']:
                     assert entry['storage']['present'] and entry['storage']['identity'] == t, 'missing retained table evidence'
         for t, old in previous_tables.items():
             assert t in registry and (old['alive'] or not registry[t]['alive']), 'revived/lost table'
+        if command: retained = False
         for owner, table in table_records(row):
             if not table['present']: continue
             t = table['identity']
@@ -1049,6 +1084,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 g, serial = x['generation'], x['occurrence']
                 assert type(g) is int and type(serial) is int and g > 0 and g in nodes and serial > 0, 'missing occurrence identity'
                 assert x['alive'] == nodes[g]['alive'] and x['node'] == nodes[g]['id'], 'occurrence target mismatch'
+                if command and not x['alive']: retained = True
                 assert 0 <= x['slot'] < table['size'], 'invalid occurrence slot'
                 assert serials.setdefault(serial, (t, g, x['hash'])) == (t, g, x['hash']), 'occurrence changed ownership'
         bs = {b['handle']: b for b in row['bindings']}
@@ -1137,9 +1173,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             if old_table.get('present') and event not in ('new', 'boundary.new-null'):
                 assert row.get('table', {}).get('identity') == old_table['identity'], 'mutation replaced generic table identity'
         if (command or boundary_snapshot) and (event in STABLE_STORAGE_BOUNDARIES or req[operation - 1][0] in STABLE_STORAGE_COMMANDS):
-            if event in ('read-cursor', 'read-run', 'read-schema', 'read-opaque'):
-                assert nodes == completed_nodes, 'read changed cursor storage'
-                assert not row['diagnostics'] and not row['logs'], 'unexpected cursor diagnostics'
+            if event in CURSOR_READS:
+                assert nodes == completed_nodes and all(row[k] == completed_row[k] for k in ('tables', 'schemas', 'bindings')), 'read changed cursor storage'
+                if event != 'read-instance':
+                    assert not row['diagnostics'] and not row['logs'], 'unexpected cursor diagnostics'
             # Bind result observations to the completed snapshot as well as the
             # preceding one. Fresh local IDs with identical layout are still a
             # storage replacement; they must not disappear in normalization.
@@ -1223,7 +1260,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 normalized[operation, 'envelope'] = (row['event'], row['rc'], row.get('modules'),
                     messages(row['diagnostics']), messages(row.get('logs', [])),
                     {f: ref(row[f]) for f in ('node_generation', 'source_generation', 'output_generation')},
-                    row['output_handle'], ref(row.get('working_rb_root', 0)), storage(row.get('table')),
+                    row['output_handle'], ref(row['working_rb_root']) if 'working_rb_root' in row else None, storage(row.get('table')),
                     sorted({schema_keys[n['schema_identity']] for n in nodes.values() if n['alive'] and 'schema_identity' in n}, key=repr))
                 if unsafe:
                     # Unsafe links are unavailable, never recovered by walking

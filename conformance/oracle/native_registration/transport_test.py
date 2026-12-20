@@ -6,15 +6,25 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from transport import TransportError, decode_rows, run
+from transport import TransportError, decode_rows, read_script, run, split_refusal
 
 
 class TransportControls(unittest.TestCase):
+    def test_refusal_framing(self):
+        prefix = b'parse 1 {} \r\n'
+        for suffix in (b'next\xc2\xa0', b'next\r', b'next  ', b'\xff'):
+            command = b'read-cursor ' + suffix
+            with patch.object(pathlib.Path, 'read_bytes', return_value=prefix + command + b'\n'):
+                before, last = split_refusal(read_script(pathlib.Path('fixture')))
+            self.assertEqual(before.encode(), prefix)
+            self.assertEqual(last.encode('utf-8', 'surrogateescape'), command)
+
     def test_strict_jsonl(self):
         record = json.dumps({'event': 'control'})
         self.assertEqual(decode_rows((record + '\n').encode()), [{'event': 'control'}])
         malformed = [b'{"event":"\xff"}\n', b'{"event":"\xfe"}\n', b'{}',
                      b'{}\r\n', b'{}\n\n', b'\xef\xbb\xbf{}\n']
+        malformed.extend(b'{"n":' + token + b'}\n' for token in (b'Infinity', b'-Infinity', b'NaN'))
         for encoding in ('utf-16', 'utf-16-le', 'utf-16-be', 'utf-32', 'utf-32-le', 'utf-32-be'):
             malformed.append(record.encode(encoding) + b'\n')
         for output in malformed:

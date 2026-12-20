@@ -47,7 +47,7 @@ static struct identity identities[LIMIT];
 /* Reuse the generation translations already made for each snapshot.
  * Every command ends in a complete snapshot before a cursor can step.
  * No per-step pointer search through the allocation history. */
-struct observed_links { unsigned prev, next, parent, first; };
+struct observed_links { unsigned prev, next, parent, first; uint16_t nodetype; };
 static struct observed_links links[LIMIT];
 static struct occurrence occurrences[LIMIT], resizing[LIMIT];
 static unsigned identity_count, occurrence_count, serial, op, ordinal, resize_count;
@@ -575,6 +575,7 @@ static cJSON *node_json(unsigned i)
     if(read_schema_enabled)number(j,"context_generation",context_identity(LYD_CTX(n)));
     number(j,"hash",n->hash); number(j,"flags",n->flags);
     struct observed_links *out=&links[i];
+    out->nodetype=n->schema?n->schema->nodetype:0;
     out->prev=identity(n->prev);
     out->next=identity(n->next);
     out->parent=identity(n->parent);
@@ -1616,10 +1617,11 @@ static int before_inputs(const struct lyd_node *sibling, const struct lyd_node *
     return 1;
 }
 
-static int schema_read_inputs(const struct lyd_node *start, const struct lysc_node *schema)
+static int schema_read_inputs(unsigned start, unsigned target)
 {
     /* lyd_find_sibling_schema's linear branch casts a non-NULL parent to inner. */
-    return schema && (!start || !start->parent || node_kind(lyd_parent(start),LYD_NODE_INNER));
+    unsigned parent=links[start].parent;
+    return links[target].nodetype && (!parent || (links[parent].nodetype&LYD_NODE_INNER));
 }
 
 static int next_inputs(const struct lyd_node *node, uint32_t hash)
@@ -1671,14 +1673,43 @@ struct read_position {
     int safe;
 };
 
+/* Admission reads only the preceding snapshot and the handle registry.
+ * Validate ranges first. Stop at the first retired input in dispatch
+ * order, so a later tombstone cannot mask an unbound earlier handle. */
+static int selection_inputs(const char *cmd, unsigned a, unsigned b, unsigned c, unsigned *retired)
+{
+    if(a>=4096 || !b || b>=4096 || c>=4096)return 0;
+    unsigned handles[]={a,b,c};
+    for(unsigned i=0;i<3;++i) {
+        unsigned h=handles[i];
+        if(!h || live_handle(h))continue;
+        unsigned g=handle_generations[h];
+        if(!g || identities[g].alive)return 0;
+        *retired=h;
+        return 1;
+    }
+    if(c && !(links[handle_generations[c]].nodetype&LYD_NODE_INNER))return 0;
+    if(!strcmp(cmd,"read-schema") || !strcmp(cmd,"read-run") || !strcmp(cmd,"read-value")) {
+        return schema_read_inputs(handle_generations[a],handle_generations[b]);
+    }
+    return 1;
+}
+
+static int cursor_inputs(const struct read_position *position, const char *action)
+{
+    int saved=!strcmp(action,"saved"), run=!strcmp(action,"run");
+    if(!position->selection || (run && !position->schema) ||
+            !(saved || run || !strcmp(action,"first") || !strcmp(action,"prev") ||
+            !strcmp(action,"next") || !strcmp(action,"stay")))return 0;
+    unsigned from=saved?position->saved:position->current;
+    return !from || identities[from].alive;
+}
+
 static int cursor_step(struct read_position *position, const char *action, LY_ERR *rc)
 {
     int saved=!strcmp(action,"saved"), run=!strcmp(action,"run");
     int first=!strcmp(action,"first"), previous=!strcmp(action,"prev");
     int next=!strcmp(action,"next");
-    if(!position->selection || (run && !position->schema) ||
-            !(saved || run || first || previous || next || !strcmp(action,"stay")))return 0;
-
     /* SAFE may resume after the body freed current. Never inspect the
      * other reference here, including when a saved successor was freed. */
     unsigned from=saved?position->saved:position->current, visits=0;
@@ -2102,6 +2133,11 @@ int main(int argc, char **argv)
         if((!strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context")) && !duplicate_options(d))return 4;
         unsigned fields=request.count;
         const char *name=request.name, *value=request.value;
+        int moving=!strcmp(cmd,"read-cursor");
+        int selecting=!moving && !strncmp(cmd,"read-",5);
+        unsigned retired=0;
+        if(moving && !cursor_inputs(&position,name))return 4;
+        if(selecting && !selection_inputs(cmd,a,b,c,&retired))return 4;
         int creating=0,refresh=0;
         cJSON_Delete(request_arguments);request_arguments=cJSON_CreateArray();
         for(unsigned i=0;i<=fields;++i) {
@@ -2110,10 +2146,12 @@ int main(int argc, char **argv)
             if(!item || !cJSON_AddItemToArray(request_arguments,item))exit(91);
         }
         const struct lyd_node *directed_reuse=NULL;
-        prepare_table_reuse();
+        if(!retired)prepare_table_reuse();
         ++op; ordinal=0;pending_script=0;output_handle=output_generation=0; for(unsigned i=1;i<=read_context_count;++i)ly_err_clean((struct ly_ctx*)read_contexts[i],NULL);cJSON_Delete(log_messages);log_messages=NULL;
         rc=LY_SUCCESS;
-        if(tombstoned_occurrence() && (!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || !strncmp(cmd,"read-",5) || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
+        if(retired && !require_handle(retired))return 4;
+        /* Movement uses live physical links, never retained table records. */
+        if(!moving && tombstoned_occurrence() && (!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
         if(!strcmp(cmd,"new")) {
             if(a>32768 || (a&(a-1)) || b>1)return 4;
             if(generic) {
@@ -2307,14 +2345,12 @@ int main(int argc, char **argv)
             observe_read=0;
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.equal");number(j,"operation",op);number(j,"rc",rc);number(j,"left_generation",identity(nodes[a]));number(j,"right_generation",identity(nodes[b]));number(j,"options",c);emit(j);
         }
-        else if(!strcmp(cmd,"read-cursor")) {
+        else if(moving) {
             if(!cursor_step(&position,name,&rc))return 4;
         }
-        else if(!strncmp(cmd,"read-",5)) {
+        else if(selecting) {
             int run=!strcmp(cmd,"read-run");
-            if(a>=4096||b>=4096||c>=4096||(a&&!require_handle(a))||!require_handle(b)||(c&&!require_kind(c,LYD_NODE_INNER)))return 4;
             if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
-            if((run || !strcmp(cmd,"read-schema") || !strcmp(cmd,"read-value")) && !schema_read_inputs(nodes[a],nodes[b]->schema))return 4;
             if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b],value))return 4;
             if(!strcmp(cmd,"read-opaque") && !opaque_read_inputs(nodes[a],fields==4?value:"unknown"))return 4;
             const struct lyd_node *parent=c?nodes[c]:(a?(const struct lyd_node*)nodes[a]->parent:NULL);

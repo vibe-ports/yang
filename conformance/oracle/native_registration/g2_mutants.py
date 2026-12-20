@@ -5,13 +5,13 @@ Every Go mutant uses a temporary compiler overlay, never a tracked edit.
 Native mutants change only observer context collection/cleanup. A compile
 error cannot satisfy a regression's sensitivity check.
 """
-from transport import decode_json
+from transport import decode_json, read_script, split_refusal
 import json
 import re
 import os
 import pathlib
 import shlex
-from sensitivity import go_result, selected_tests
+from sensitivity import go_result, selected_tests, subtests_after_check
 from transport import run as transport_run
 
 root = pathlib.Path(__file__).resolve().parents[3]
@@ -59,7 +59,7 @@ REJECTIONS = {
  'nullable-mandatory-input': 'accepted a coherent NULL mandatory input',
  'occupied-output-slot': 'accepted a coherent replacement of an occupied output slot',
  'unrequested-new-binding': 'accepted a coherent alias created by an unrelated request',
- 'unchecked-list-key-arity': 'unrepresentable request:',
+ 'unchecked-list-key-arity': 'unsafe native request must exit 4',
  'schema-name-layout': 'missing inner-node table evidence',
  'checker-schema-name-layout': 'missing child/table snapshot',
  'checker-schema-name-ancestor': 'wrong duplication allocation set',
@@ -67,7 +67,7 @@ REJECTIONS = {
  'foreign-schema-identities': 'wrong schema winner',
  'unobserved-context-table': 'native registration driver: exit status 124',
  'dropped-unrelated-allocation': 'native allocation callbacks=',
- 'raw-public-output': 'invalid UTF-8 in native evidence'}
+ 'raw-public-output': 'invalid UTF-8 in native transcript'}
 
 def run(args, **kwargs):
     result = transport_run(args, cwd=root, text=True, timeout=180, check=False, **kwargs)
@@ -79,17 +79,42 @@ def run(args, **kwargs):
 control_inventory = {}
 
 
+def run_control(selector, label, *flags):
+    result = run(['go', 'test', '-json', '-tags', 'oracle', *flags, './data', '-run', selector, '-count=1'])
+    (work / f'control-{label}.log').write_text(result.stdout)
+    return go_result(result, selector, passing=True)
+
+
 def control_tests(selector):
     if selector not in control_inventory:
-        result = run(['go', 'test', '-json', '-tags', 'oracle', './data', '-run', selector, '-count=1'])
-        (work / ('control-' + str(len(control_inventory)) + '.log')).write_text(result.stdout)
-        records = go_result(result, selector, passing=True)
+        records = run_control(selector, len(control_inventory))
         control_inventory[selector] = selected_tests(records, selector)
     return control_inventory[selector]
 
 
+def comparison_control(name, selector):
+    # Mark the point where t.Fatal can stop this command. Let Go report which
+    # build/mode subtests run before and after it, including names with slashes.
+    source = root / evidence
+    marker = 'G2 comparison reached'
+    check = (r'(?m)^([ \t]*)if err := nativeG2CompareEvidence\(.*\); err == nil \{\s+'
+             r't\.Fatal\("' + re.escape(REJECTIONS[name]))
+    marked, count = re.subn(check, rf'\1t.Log("{marker}")\n\g<0>', source.read_text())
+    assert count == 1, ('missing or ambiguous comparison', name)
+    replacement = work / f'control-{name}.go'
+    replacement.write_text(marked)
+    overlay = work / f'control-{name}.json'
+    overlay.write_text(json.dumps({"Replace": {str(source): str(replacement)}}))
+    records = run_control(selector, name, '-overlay', str(overlay))
+    return selected_tests(records, selector), subtests_after_check(records, marker)
+
+
 def go_mutant(name, file, before, after, test):
-    expected_tests = control_tests(test)
+    after_check = None
+    if name in ('nullable-mandatory-input', 'occupied-output-slot'):
+        expected_tests, after_check = comparison_control(name, test)
+    else:
+        expected_tests = control_tests(test)
     source = root / file
     text = source.read_text()
     assert before in text, name
@@ -108,7 +133,7 @@ def go_mutant(name, file, before, after, test):
         go_result(result, test, passing=True, expected_tests=expected_tests)
         print(json.dumps({'mutant':name, 'protected_by_shared_validation':True}), flush=True)
         return
-    go_result(result, test, diagnostic=REJECTIONS[name], expected_tests=expected_tests)
+    go_result(result, test, diagnostic=REJECTIONS[name], expected_tests=expected_tests, after_check=after_check)
     print(json.dumps({"mutant": name, "rejected": True}), flush=True)
 
 
@@ -207,18 +232,26 @@ go_result(result, '^TestNativeG2UnmodifiedReplayControls/(results-only|truncated
 print(json.dumps({'mutant':'unchecked-control','protected_by_shared_validation':True}),flush=True)
 
 
-def native_driver_mutant(name, before, after, test):
+def native_driver_mutant(name, before, after, test, *, paired=False):
     expected_tests = control_tests(test)
     text = driver_source.read_text()
     assert before in text, name
     source = work / (name + '.c')
     source.write_text(text.replace(before, after))
-    binary = work / name
-    result = run(['gcc', '-DNDEBUG', '-O3', '-std=c11', '-Wl,--wrap=free', *(['-Wl,--wrap=lyht_remove,--wrap=lyht_remove_with_resize_cb,--wrap=lyht_find_next,--wrap=lyht_find_next_with_collision_cb'] if '__wrap_lyht_remove_with_resize_cb' in source.read_text() else []), '-Dlys_find_child=nr_entry_find_child', *shlex.split(config['C_INCLUDES']),
-                  '-I'+str(aux), '-o', str(binary), str(source), str(aux / 'entry_contracts.c'), str(aux.parent / 'cjson/cJSON.c'),
-                  str(aux / '.build/static/libyang.a'), '-lpcre2-8', '-lm', '-lpthread', '-ldl'])
-    assert result.returncode == 0, result.stdout
-    env = dict(os.environ, YANG_NATIVE_REGISTRATION_DRIVER=str(binary))
+    # Refusal controls compare the two accepted prefixes. Exercise the
+    # violated precondition in each build so each failed leaf reports it.
+    builds = [('YANG_NATIVE_REGISTRATION_DRIVER', name, [], 'static/libyang.a')]
+    if paired:
+        builds.append(('YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER', name + '-unmodified',
+                       ['-DNR_UNMODIFIED'], 'libyang-unmodified.a'))
+    env = dict(os.environ)
+    for variable, output, defines, library in builds:
+        binary = work / output
+        result = run(['gcc', *defines, '-DNDEBUG', '-O3', '-std=c11', '-Wl,--wrap=free', *(['-Wl,--wrap=lyht_remove,--wrap=lyht_remove_with_resize_cb,--wrap=lyht_find_next,--wrap=lyht_find_next_with_collision_cb'] if '__wrap_lyht_remove_with_resize_cb' in text else []), '-Dlys_find_child=nr_entry_find_child', *shlex.split(config['C_INCLUDES']),
+                      '-I'+str(aux), '-o', str(binary), str(source), str(aux / 'entry_contracts.c'), str(aux.parent / 'cjson/cJSON.c'),
+                      str(aux / '.build' / library), '-lpcre2-8', '-lm', '-lpthread', '-ldl'])
+        assert result.returncode == 0, result.stdout
+        env[variable] = str(binary)
     result = run(['go', 'test', '-json', '-tags', 'oracle', './data', '-run', test, '-count=1'], env=env)
     (work / (name+'.log')).write_text(result.stdout)
     go_result(result, test, diagnostic=REJECTIONS[name], expected_tests=expected_tests)
@@ -331,11 +364,12 @@ go_mutant('observer-status-obligation', evidence,
 # Round-2 same-peer defects: keep the new wire format and positive native
 # controls, but remove the complete request-binding / outcome requirement.
 request_check = "        assert row['request'] == expected_requests[operation], 'wrong request arguments'\n"
-operand_begin = identity.index("            for field, handle in (('start_generation', start), ('target_generation', target)):")
-operand_end = identity.index("            expected = last_nodes[owner]", operand_begin)
-unbound = identity[:operand_begin] + identity[operand_end:]
-unbound = unbound.replace(request_check, '').replace(
-    "            elif not start:\n                assert (row['rc'], winner) == (5, 0), 'null sibling must return ENOTFOUND'\n", '')
+operand_check = "            assert (row['start_generation'], row['target_generation']) == (start, target), 'wrong selection operand binding'\n"
+null_start = "            if not start:\n                assert (row['rc'], winner) == (5, 0), 'null sibling must return ENOTFOUND'\n"
+unbound = identity
+for check in (request_check, operand_check, null_start):
+    assert unbound.count(check) == 1, check
+    unbound = unbound.replace(check, '')
 path = work / 'unbound-request.py'
 path.write_text(unbound)
 go_mutant('unbound-request', completion,
@@ -406,7 +440,7 @@ for name, directory in (('request-substitution-control', work / 'request-control
     # field inventory merely to establish that the generic control is reached.
     control = '''
 import evidence_test as e
-s = (e.ROOT / 'cases/read/read-success-payload.calls').read_text()
+s = e.read_script(e.ROOT / 'cases/read/read-success-payload.calls')
 left, right = e.replay(s), e.replay(s, plain=True)
 e.request_substitutions(s, left, right)
 e.sweep(s, left)
@@ -428,7 +462,7 @@ e.sweep(s, left)
 native_driver_mutant('unchecked-list-key-arity',
     '            if(keys && key->next && (key->next->flags&LYS_KEY))return 4;',
     '            /* mutant: enter native variadic constructor with too few keys */',
-    '^TestNativeDriverListArity/keys[23]/')
+    '^TestNativeDriverListArity/keys[23]/', paired=True)
 
 path = work / 'schema-name-layout.py'
 path.write_text(identity.replace("if n.get('nodetype', 0) & INNER_NODE_TYPES:",
@@ -459,9 +493,9 @@ for name, before, after, case in (
 
 # Schema-less targets must now be refused before the native value lookup.
 native_driver_mutant('NULL-start-before-schema',
-    'return schema && (!start || !start->parent || node_kind(lyd_parent(start),LYD_NODE_INNER));',
-    'return !start || !start->parent || node_kind(lyd_parent(start),LYD_NODE_INNER);',
-    '^TestNativeG2NullSchemaPreconditions$')
+    'return links[target].nodetype && (!parent || (links[parent].nodetype&LYD_NODE_INNER));',
+    'return !parent || (links[parent].nodetype&LYD_NODE_INNER);',
+    '^TestNativeG2NullSchemaPreconditions$', paired=True)
 
 # Removing foreign schema dispatch must fail the native linear/table regression.
 path = work / 'foreign-schema-identities.py'
@@ -517,7 +551,7 @@ for name in ('opaq-find-schema-suffix.calls', 'read-opaque-schema-suffix.calls')
     case = aux / 'cases/preconditions' / name
     original = run(['git', 'show', 'c6e8f97b9e1050dc86aed2492c8e63a26a803d63:' + str(case.relative_to(root))])
     assert original.returncode == 0, original.stdout
-    assert original.stdout.splitlines()[-1] == case.read_text().splitlines()[-1]
+    assert split_refusal(original.stdout)[1] == split_refusal(read_script(case))[1]
     historical.append('if filepath.Base(file) == %s { script = []byte(%s) }' %
                       (json.dumps(name), json.dumps(original.stdout)))
 assert read in test_text

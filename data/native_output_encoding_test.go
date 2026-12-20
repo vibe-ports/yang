@@ -5,7 +5,6 @@
 package data
 
 import (
-	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -81,36 +80,6 @@ func TestNativeOutputInvalidXML(t *testing.T) {
 	script, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Inspect the printer result first, so the pre-fix failure reaches the
-	// reported raw-byte output even if its bootstrap uses the older contract.
-	for _, driver := range []string{os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), nativeComparisonDriver()} {
-		if driver == "" {
-			t.Skip("set native drivers")
-		}
-		cmd := exec.Command(driver, "--quiet")
-		cmd.Stdin = bytes.NewReader(script)
-		output, err := nativeCommandOutput(cmd)
-		if err != nil {
-			t.Fatalf("native printer replay: %v\n%s", err, output)
-		}
-		found := false
-		for _, line := range bytes.Split(output, []byte{'\n'}) {
-			if !bytes.Contains(line, []byte(`"event":"public.result"`)) {
-				continue
-			}
-			found = true
-			var row nativeDriverResult
-			if err := json.Unmarshal(line, &row); err != nil {
-				t.Fatalf("printer transport: %v", err)
-			}
-			if row.RC != nativeOK || !strings.Contains(nativeByteText(t, row.raw["json"]), "\xff") {
-				t.Fatal("native printer byte missing")
-			}
-		}
-		if !found {
-			t.Fatal("missing native printer result")
-		}
 	}
 	left := nativeDriver(t, string(script))
 	right := nativeDriverReplayPath(t, string(script), "", false, nativeComparisonDriver())

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -235,7 +236,7 @@ func nativeCommandOutput(cmd *exec.Cmd) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-func nativeTranscriptRows(output []byte) ([]json.RawMessage, error) {
+func nativeJSONLines(output []byte) ([][]byte, error) {
 	if len(output) > nativeStdoutBudget {
 		return nil, fmt.Errorf("native stdout byte budget exceeded")
 	}
@@ -245,18 +246,25 @@ func nativeTranscriptRows(output []byte) ([]json.RawMessage, error) {
 	if len(output) == 0 || output[len(output)-1] != '\n' {
 		return nil, fmt.Errorf("missing native JSONL terminator")
 	}
-	if len(output) > nativeStdoutBudget {
-		return nil, fmt.Errorf("native stdout byte budget exceeded")
-	}
-	lines := bytes.Split(output[:len(output)-1], []byte{'\n'})
-	if len(lines) > nativeRecordsBudget {
+	if bytes.Count(output, []byte{'\n'}) > nativeRecordsBudget {
 		return nil, fmt.Errorf("native record count budget exceeded")
 	}
-	rows := make([]json.RawMessage, 0, len(lines))
+	lines := bytes.Split(output[:len(output)-1], []byte{'\n'})
 	for _, line := range lines {
 		if len(line) == 0 || len(line) > nativeRecordBudget || bytes.ContainsAny(line, "\r\x00") {
 			return nil, fmt.Errorf("invalid native JSONL record framing or size")
 		}
+	}
+	return lines, nil
+}
+
+func nativeTranscriptRows(output []byte) ([]json.RawMessage, error) {
+	lines, err := nativeJSONLines(output)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]json.RawMessage, 0, len(lines))
+	for _, line := range lines {
 		var row nativeDriverResult
 		if err := json.Unmarshal(line, &row); err != nil {
 			return nil, err
@@ -271,45 +279,49 @@ func nativeTranscriptRows(output []byte) ([]json.RawMessage, error) {
 
 // Admission controls validate the completed prefix against its own requests,
 // then compare every record including primitive events and reuse notices.
-func nativeDecodePrefix(script string, output []byte) ([]json.RawMessage, error) {
-	return nativeDecodePrefixContext(script, output, true)
-}
-
-func nativeDecodePrefixContext(script string, output []byte, readContext bool) ([]json.RawMessage, error) {
-	rows, err := nativeTranscriptRows(output)
+func nativeRefusalEvidence(script string, before, after []byte, readContext, instrumented bool, peer []any) ([]any, error) {
+	if !bytes.Equal(before, after) {
+		return nil, fmt.Errorf("rejected input changed setup evidence")
+	}
+	rows, err := nativeTranscriptRows(before)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := nativeIdentityEvidenceRunContext(script, rows, false, &readContext); err != nil {
+	var ready struct {
+		Scope string `json:"allocation_scope"`
+	}
+	if err := json.Unmarshal(rows[0], &ready); err != nil {
 		return nil, err
 	}
-	var completed []nativeDriverResult
-	for _, line := range rows {
-		var row nativeDriverResult
-		if err := json.Unmarshal(line, &row); err != nil {
-			return nil, err
-		}
-		if row.Event != "driver.ready.actual-children-callback" && row.Event != "allocation.address-reuse" {
-			completed = append(completed, row)
-		}
+	scope := "survivors-and-observed-frees"
+	if instrumented {
+		scope = "every-allocation"
 	}
-	commands := 0
-	for _, line := range strings.Split(script, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 0 && !strings.HasPrefix(fields[0], "#") {
-			commands++
-		}
+	if ready.Scope != scope {
+		return nil, fmt.Errorf("unexpected prefix allocation coverage")
 	}
-	if commands == 0 {
-		if len(completed) != 0 {
-			return nil, fmt.Errorf("unexpected evidence in empty native prefix")
-		}
-		return rows, nil
+	// The validator requires the full command/result schedule unless the
+	// request terminated at a boundary. A positive prefix cannot stop early.
+	var last struct {
+		Event string `json:"event"`
 	}
-	if err := nativeCompletedReplay(script, completed, ""); err != nil {
+	if err := json.Unmarshal(rows[len(rows)-1], &last); err != nil {
 		return nil, err
 	}
-	return rows, nil
+	if strings.HasPrefix(last.Event, "boundary.") {
+		return nil, fmt.Errorf("unexpected boundary in accepted prefix")
+	}
+	evidence, err := nativeIdentityEvidenceRunContext(script, rows, true, &readContext)
+	if err != nil {
+		return nil, err
+	}
+	if len(evidence.States) == 0 {
+		return nil, fmt.Errorf("empty prefix projection")
+	}
+	if !instrumented && !reflect.DeepEqual(peer, evidence.States) {
+		return nil, fmt.Errorf("refusal prefix differs across native builds")
+	}
+	return evidence.States, nil
 }
 
 func TestNativeTransportBudgets(t *testing.T) {
@@ -346,7 +358,7 @@ func TestNativeTranscriptStrictEncoding(t *testing.T) {
 		if _, err := nativeTranscriptRows(output); err == nil {
 			t.Fatalf("accepted %q", output)
 		}
-		if _, err := nativeDecodePrefix("", output); err == nil {
+		if _, err := nativeRefusalEvidence("", output, output, true, true, nil); err == nil {
 			t.Fatalf("prefix accepted %q", output)
 		}
 	}

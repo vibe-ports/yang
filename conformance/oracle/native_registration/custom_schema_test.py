@@ -8,7 +8,7 @@ import subprocess
 
 from check import compare_custom
 from drivers import comparison_driver, native_run, verify_pair
-from transport import decode_rows
+from transport import read_script, replay_rows, split_refusal
 from identity import INPUTS, requests, validate
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -20,17 +20,18 @@ KINDS = ('leaf', 'leaf-list', 'container', 'list0', 'list1', 'list2', 'list3', '
 
 def execute(driver, script, mode, *, instrumented):
     result = native_run(driver, instrumented=instrumented, options=[mode, '--read-schema'], input=script,
-                            text=True, capture_output=True, timeout=25, check=False,
-                            env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7'))
+                        timeout=25, env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7'))
     assert result.returncode in (0, 4), ('unexpected driver exit', result.returncode, result.stderr, script)
-    return result.returncode, decode_rows(result.stdout)
+    return result.returncode, result.stdout
 
 
 def paired(driver, plain, script, mode):
     verify_pair(driver, plain)
-    traces = []
+    traces, outputs = [], []
     for instrumented, binary in ((True, driver), (False, plain)):
-        rc, rows = execute(binary, script, mode, instrumented=instrumented)
+        rc, output = execute(binary, script, mode, instrumented=instrumented)
+        outputs.append(output)
+        rows = replay_rows(output, instrumented)
         assert rc == 0, ('valid custom replay rejected', script)
         # Pin successful completion independently of comparison/normalization.
         assert rows[-1]['operation'] == len(requests(script)), 'early custom stop'
@@ -41,7 +42,7 @@ def paired(driver, plain, script, mode):
     except (AssertionError, KeyError, IndexError, TypeError):
         print(script, flush=True)
         raise
-    return traces
+    return outputs
 
 
 def rejected(driver, plain, prefix, command, mode, traces):
@@ -172,13 +173,14 @@ def precondition_sweep(driver, plain):
                     runs += 2
                     assert results[0][0] == results[1][0] == (0 if expected(command, a, b, c) else 4), ('admission differs', script, [r[0] for r in results])
                     if results[0][0] == 4:
-                        assert [rows for _, rows in results] == command_setup, ('entered rejected native call', script)
+                        assert [output for _, output in results] == command_setup, ('entered rejected native call', script)
                         refused += 1
                     else:
-                        for _, rows in results:
+                        decoded = [replay_rows(output, not i) for i, (_, output) in enumerate(results)]
+                        for rows in decoded:
                             assert not any(r['event'].startswith('boundary.') for r in rows), script
                             assert rows[-1]['operation'] == len(requests(script)), script
-                        compare_custom(script, results[0][1], results[1][1])
+                        compare_custom(script, *decoded)
                         accepted += 1
         controls = (
             'root 1 c\nterm 2 1 p A\nroot 3 c\nnull-reads 3 2\n',
@@ -207,18 +209,17 @@ def precondition_sweep(driver, plain):
                     traces = [execute(binary, script, mode, instrumented=instrumented) for instrumented, binary in ((True, driver), (False, plain))]
                     assert all(rc == (0 if valid else 4) for rc, _ in traces), (command, a, b)
                     if valid:
-                        compare_custom(script, traces[0][1], traces[1][1]); accepted += 1
+                        compare_custom(script, *(replay_rows(output, not i) for i, (_, output) in enumerate(traces))); accepted += 1
                     else:
-                        assert [rows for _, rows in traces] == setup_reuse
+                        assert [output for _, output in traces] == setup_reuse
                         refused += 1
                     runs += 2
         # Every newly rejected precondition has an independent named live case.
         for file in sorted((ROOT / 'cases' / 'preconditions').glob('*.calls')):
-            script = 'context\n' + file.read_text()
-            lines = script.rstrip().split('\n')
-            before = '\n'.join(lines[:-1]) + '\n'
+            script = 'context\n' + read_script(file)
+            before, command = split_refusal(script)
             traces = paired(driver, plain, before, mode)
-            rejected(driver, plain, before, lines[-1], mode, traces)
+            rejected(driver, plain, before, command, mode, traces)
             refused += 1; runs += 4
     return {'contexts': 3, 'commands': len(templates) + 2, 'valid_pairs': accepted, 'rejected_pairs': refused,
             'driver_runs': runs, 'skips': 0}
@@ -342,9 +343,8 @@ def admission_sweep(driver, plain):
         check(setup, 'attach 1 2', True)
 
     for file in sorted((ROOT / 'cases' / 'admission').glob('*.calls')):
-        script = 'context\n' + file.read_text()
-        lines = script.rstrip().split('\n')
-        check('\n'.join(lines[:-1]) + '\n', lines[-1], False)
+        script = 'context\n' + read_script(file)
+        check(*split_refusal(script), False)
     return {'aliased_commands': len(aliases), 'output_alias_commands': len(outputs), 'historical_alias_commands': len(historical), 'source_kinds': len(KINDS), 'destination_kinds': len(KINDS) + 1,
             'ancestries': 3, 'valid_pairs': valid, 'rejected_pairs': refused, 'driver_runs': runs, 'skips': 0}
 
@@ -353,7 +353,7 @@ def sweep(driver, plain):
     valid = rejected_count = runs = 0
     for file in sorted((ROOT / 'cases' / 'custom').glob('*.calls')):
         for mode in ('--quiet', '--events'):
-            paired(driver, plain, file.read_text(), mode)
+            paired(driver, plain, read_script(file), mode)
             valid += 1; runs += 2
     for index, name in enumerate(NAMES):
         for variant, kind in enumerate(KINDS):
@@ -388,7 +388,7 @@ if __name__ == '__main__':
     plain = comparison_driver(driver, args.comparison_driver)
     verify_pair(driver, plain)
     if args.case:
-        script = (ROOT / 'cases' / 'custom' / (args.case + '.calls')).read_text()
+        script = read_script(ROOT / 'cases' / 'custom' / (args.case + '.calls'))
         for mode in ('--quiet', '--events'):
             paired(driver, plain, script, mode)
         print(json.dumps({'custom_schema_case': args.case, 'driver_runs': 4, 'skips': 0}), flush=True)

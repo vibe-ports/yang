@@ -13,7 +13,7 @@ from collections import Counter
 import check
 from protocol import text, encoded
 from drivers import comparison_driver, native_run, verify_pair
-from transport import decode_rows
+from transport import read_script, replay_rows
 from identity import validate, requests, completion
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -21,13 +21,13 @@ DRIVER = None
 COMPARISON_DRIVER = None
 
 
-def execute(script, plain=False, verbose=False, terminal=None, event_schema=True):
+def execute(script, plain=False, verbose=False, terminal=None, event_schema=True, raw=False):
     path = COMPARISON_DRIVER if plain else DRIVER
     result = native_run(path, instrumented=not plain, options=['--events' if verbose else '--quiet', *(['--event-schema'] if event_schema else [])],
-                            input=script, text=True, capture_output=True, timeout=25, check=False,
+                            input=script, capture_output=True, timeout=25, check=False,
                             env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7') if '# reuse-' in script else None)
     assert result.returncode == 0, (result.returncode, result.stderr, result.stdout[-1000:])
-    rows = decode_rows(result.stdout)
+    rows = replay_rows(result.stdout, not plain)
     completion(script, rows, (len(requests(script)), terminal) if terminal else None)
     validate(script, rows)
     expected = [(i, f[0]) for i, f in enumerate(requests(script), 1)]
@@ -39,7 +39,7 @@ def execute(script, plain=False, verbose=False, terminal=None, event_schema=True
     actual_reads = [(r['operation'], r['event']) for r in rows if r['event'] in reads.values()]
     assert actual_reads == expected_reads, ('incomplete read results', actual_reads, expected_reads)
     if terminal: assert rows[-1]['event'] == terminal
-    return rows
+    return (rows, result.stdout) if raw else rows
 
 
 def output(rows):
@@ -55,8 +55,10 @@ def ancestor_reuse_script():
 
 
 class IdentitySweep(unittest.TestCase):
-    def pair(self, script, verbose=False, terminal=None, event_schema=True):
-        left, right = execute(script, verbose=verbose, terminal=terminal, event_schema=event_schema), execute(script, plain=True, verbose=verbose, terminal=terminal, event_schema=event_schema)
+    def pair(self, script, verbose=False, terminal=None, event_schema=True, raw=False):
+        captures = [execute(script, plain=plain, verbose=verbose, terminal=terminal, event_schema=event_schema, raw=True)
+                    for plain in (False, True)]
+        (left, a), (right, b) = captures
         self.assertEqual(validate(script, left), validate(script, right))
         self.assertEqual(output(left), output(right))
         req = requests(script)
@@ -65,7 +67,7 @@ class IdentitySweep(unittest.TestCase):
                      [(d['code'], d.get('path'), d.get('apptag')) for d in r['diagnostics']])
                     for r in rows if 0 < r.get('operation', 0) <= len(req) and r['event'] == req[r['operation'] - 1][0]]
         self.assertEqual(results(left), results(right))
-        return left, right
+        return (a, b) if raw else (left, right)
 
     def rejects(self, script, rows, mutate):
         mutant = copy.deepcopy(rows)
@@ -91,7 +93,7 @@ class IdentitySweep(unittest.TestCase):
     def test_entry_request_binding_rejections(self):
         for name, event in (('entry-guard', 'read.instance'), ('entry-opaque', 'read.opaque')):
             with self.subTest(case=name):
-                script = (ROOT / 'cases' / (name + '.calls')).read_text()
+                script = read_script(ROOT / 'cases' / (name + '.calls'))
                 left, right = self.pair(script, verbose=True)
                 def skipped(trace):
                     for row in check.commands(trace, event):
@@ -105,7 +107,7 @@ class IdentitySweep(unittest.TestCase):
                     self.reject_consumers(name, script, left, right,
                                           lambda trace: check.commands(trace, event)[0].update(name='wrong-name'))
         for name, event in (('entry-guard', 'read.schema'), ('retained-null', 'read.null')):
-            script = (ROOT / 'cases' / (name + '.calls')).read_text()
+            script = read_script(ROOT / 'cases' / (name + '.calls'))
             left, right = self.pair(script, verbose=True, event_schema=name == 'entry-guard')
             for field in ('queried_parent', 'target'):
                 with self.subTest(case=name, field=field):
@@ -117,7 +119,7 @@ class IdentitySweep(unittest.TestCase):
         for name, mutation in (('entry-order', 'collapse'), ('entry-schema-lineage', 'split'),
                                ('entry-order', 'drift')):
             with self.subTest(case=name, mutation=mutation):
-                script = (ROOT / 'cases' / (name + '.calls')).read_text()
+                script = read_script(ROOT / 'cases' / (name + '.calls'))
                 left, right = self.pair(script, verbose=True)
                 def corrupt(trace):
                     for index, row in enumerate(trace):
@@ -130,7 +132,7 @@ class IdentitySweep(unittest.TestCase):
 
     def test_schema_registry_lineage_comparison(self):
         name = 'entry-schema-lineage'
-        script = (ROOT / 'cases' / (name + '.calls')).read_text()
+        script = read_script(ROOT / 'cases' / (name + '.calls'))
         for event_schema in (False, True):
             left, right = self.pair(script, verbose=True, event_schema=event_schema)
             mutant = copy.deepcopy(left)
@@ -167,7 +169,7 @@ class IdentitySweep(unittest.TestCase):
 
     def test_duplicate_operand_rejections(self):
         name = 'entry-duplicate'
-        script = (ROOT / 'cases' / (name + '.calls')).read_text()
+        script = read_script(ROOT / 'cases' / (name + '.calls'))
         left, right = self.pair(script, verbose=True)
         for mutation in ('reversed', 'wrong-option', 'wrong-operation'):
             mutant = copy.deepcopy(left)
@@ -183,7 +185,7 @@ class IdentitySweep(unittest.TestCase):
 
     def test_retained_null_and_opaque_entries(self):
         for name, expected in (('retained-null', (0, 5)), ('retained-opaque', (2, 0))):
-            script = (ROOT / 'cases' / (name + '.calls')).read_text()
+            script = read_script(ROOT / 'cases' / (name + '.calls'))
             for verbose in (False, True):
                 with self.subTest(case=name, verbose=verbose):
                     for rows in self.pair(script, verbose=verbose):
@@ -226,7 +228,7 @@ class IdentitySweep(unittest.TestCase):
             'entry-duplicate': [('read.instance', 5), ('read.instance', 11), ('read.instance', 0)],
         }
         for name, expected in controls.items():
-            script = (ROOT / 'cases' / (name + '.calls')).read_text()
+            script = read_script(ROOT / 'cases' / (name + '.calls'))
             for verbose in (False, True):
                 with self.subTest(case=name, verbose=verbose):
                     for side, rows in enumerate(self.pair(script, verbose=verbose)):
@@ -262,7 +264,7 @@ class IdentitySweep(unittest.TestCase):
                             self.rejects(script, rows, missing_inner_table)
 
     def test_schema_lineage_in_both_schema_modes(self):
-        script = (ROOT / 'cases' / 'entry-schema-lineage.calls').read_text()
+        script = read_script(ROOT / 'cases' / 'entry-schema-lineage.calls')
         for event_schema in (False, True):
             for rows in self.pair(script, event_schema=event_schema):
                 reads = check.commands(rows, 'read.schema')
@@ -346,12 +348,12 @@ class IdentitySweep(unittest.TestCase):
                 with self.subTest(flags=flags, detached=detached):
                     if detached and flags & 4:
                         for verbose in (False, True):
-                            for plain, before in enumerate(self.pair(prefix, verbose=verbose)):
+                            for plain, before in enumerate(self.pair(prefix, verbose=verbose, raw=True)):
                                 result = native_run(COMPARISON_DRIVER if plain else DRIVER, instrumented=not plain,
                                                     options=['--events' if verbose else '--quiet', '--event-schema'],
                                                     input=script, capture_output=True, timeout=25)
                                 self.assertEqual(result.returncode, 4)
-                                self.assertEqual(decode_rows(result.stdout), before)
+                                self.assertEqual(result.stdout, before)
                         counts[flags, detached] = 'refused'
                         continue
                     rows, plain = self.pair(script, verbose=True)
@@ -538,7 +540,7 @@ class IdentitySweep(unittest.TestCase):
                 mode = '--events' if verbose else '--quiet'
                 for plain in (False, True):
                     rc, rows = check.run(name, mode, unmodified=plain)
-                    check.retained_refusal(name, rc, rows, mode, plain)
+                    self.assertEqual(rc, 4)
                     validate(script, rows)
                     last = rows[-1]
                     handles = check.by_handle(last)

@@ -10,7 +10,7 @@ import unittest
 
 import check
 from drivers import comparison_driver, native_run, verify_pair
-from transport import decode_rows, run
+from transport import decode_rows, read_script, run
 from identity import validate
 from sweep_test import ancestor_reuse_script
 
@@ -25,7 +25,7 @@ FAILURE = 'native constructor did not reuse the prepared node chunk'
 
 
 def script_for(name):
-    return ancestor_reuse_script() if name == 'ancestor-reuse' else (ROOT / 'cases' / (name + '.calls')).read_text()
+    return ancestor_reuse_script() if name == 'ancestor-reuse' else read_script(ROOT / 'cases' / (name + '.calls'))
 
 
 def execute(driver, name, verbose, profile, *, instrumented):

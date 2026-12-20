@@ -8,9 +8,9 @@ import os
 import pathlib
 import subprocess
 
-from protocol import text, encoded
+from protocol import text, encoded, messages
 from drivers import comparison_driver, native_run, verify_pair
-from transport import decode_rows
+from transport import decode_rows, read_script, replay_rows, split_refusal
 from identity import requests, validate, completion
 from protocol import INNER_NODE_TYPES
 
@@ -21,7 +21,7 @@ ENTRY_CASES = ("retained-null", "retained-opaque", "entry-guard", "entry-order",
 
 
 def request_script(name):
-    return (root / "cases" / (name + ".calls")).read_bytes().decode("utf-8", "surrogateescape")
+    return read_script(root / "cases" / (name + ".calls"))
 
 
 def run(name, option="--quiet", unmodified=False):
@@ -39,9 +39,9 @@ def run(name, option="--quiet", unmodified=False):
     output = root / ".build" / (name + suffix + ".jsonl")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(result.stdout)
-    rows = decode_rows(result.stdout)
-    expected = 'survivors-and-observed-frees' if unmodified else 'every-allocation'
-    assert rows[0]['allocation_scope'] == expected, 'wrong driver coverage'
+    rows = replay_rows(result.stdout, not unmodified)
+    if name in REFUSALS:
+        retained_refusal(name, result.returncode, rows, result.stdout, option, unmodified)
     return result.returncode, rows
 
 
@@ -116,10 +116,12 @@ def cursor_controls():
                     winner = by_handle(snapshot)[handle]['generation'] if handle else 0
                     assert (result['winner'], result['rc']) == (winner, 0 if handle else 5), (case, result['operation'])
                     assert not snapshot['logs'] and not snapshot['diagnostics'], (case, 'cursor channels')
-    refusals = request_script('cursor/refuse').strip().split('\n\n')
-    assert len(refusals) == 15
+    refusals = request_script('cursor/refuse').removesuffix('\n').split('\n\n')
+    assert len(refusals) == 29
+    # Keep the fixture textual. Also send a literal invalid UTF-8 action.
+    refusals.append(split_refusal(refusals[-1])[0] + 'read-cursor \udcff')
     for script in refusals:
-        prefix = script.rsplit('\n', 1)[0] + '\n'
+        prefix, _ = split_refusal(script)
         for mode in ('--quiet', '--events'):
             projected = []
             for driver, role in ((binary, True), (plain, False)):
@@ -129,9 +131,9 @@ def cursor_controls():
                 before, refused = replay(prefix), replay(script + '\n')
                 assert (before.returncode, refused.returncode) == (0, 4), script
                 assert before.stdout == refused.stdout, 'changed cursor prefix'
-                rows = decode_rows(before.stdout)
+                rows = replay_rows(before.stdout, role)
                 completion(prefix, rows)
-                if ' 0 2\n' in prefix or ' 0 3\n' in prefix:
+                if any(f[0] == 'free' and len(f) == 3 for f in requests(prefix)):
                     assert commands(rows, 'allocation.address-reuse'), 'missing actual reuse'
                 projected.append(validate(prefix, rows, read_context=True))
             assert projected[0] == projected[1], 'cursor prefix changed across builds'
@@ -225,16 +227,17 @@ def accepted_prefix(name):
     return '\n'.join(lines) + '\n'
 
 
-def retained_refusal(name, rc, rows, option='--quiet', unmodified=False):
+def retained_refusal(name, rc, rows, output, option='--quiet', unmodified=False):
     """Require the entire known prefix, unchanged by the refused suffix."""
     assert name in REFUSALS and rc == 4, (name, 'request acceptance code', rc)
     script = accepted_prefix(name)
     result = native_run(plain if unmodified else binary, instrumented=not unmodified,
                         options=[option], input=script, capture_output=True, timeout=25)
     assert result.returncode == 0, (name, 'accepted prefix exit', result.returncode)
-    before = decode_rows(result.stdout)
+    before = replay_rows(result.stdout, not unmodified)
     completion(script, before)
-    assert rows == before, (name, 'refusal changed accepted prefix')
+    validate(script, before, project=False)
+    assert output == result.stdout, (name, 'refusal changed accepted prefix')
     handles = by_handle(rows[-1])
     owner, moved = handles[1], handles[16]
     assert moved['parent'] == handles[2]['generation']
@@ -275,7 +278,7 @@ def compared_results(name, rows, evidence=None):
     assert results, (name, "empty compared results")
     if evidence is None: evidence = normalized_reads(name, rows, project=False)
     return (final_public(rows),
-            [(r["operation"], r["rc"], r["diagnostics"]) for r in commands(rows, "validate")],
+            [(r["operation"], r["rc"], messages(r["diagnostics"])) for r in commands(rows, "validate")],
             lookup_results(rows, name, evidence),
             [value for (op, event), value in evidence.items() if event in ("read.first-sibling", "read.instance", "read.opaque", "read.null")])
 
@@ -1267,7 +1270,6 @@ def main():
             peers = []
             for unmodified in (False, True):
                 rc, rows = run(name, option, unmodified=unmodified)
-                retained_refusal(name, rc, rows, option, unmodified)
                 peers.append((rc, rows))
             compare_control(name, *peers[0], *peers[1])
             if option == '--events' and name != 'lifetime/retained-links':

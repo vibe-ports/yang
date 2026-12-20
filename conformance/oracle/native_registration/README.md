@@ -2695,3 +2695,28 @@ JSON output. `TestNativeCursorWork` measured 191, 767 and 3071 Go visits for
 64, 256 and 1024 descending positions with zero allocations. The corresponding
 opaque misses took 129, 513 and 2049 visits. `TestNativeCursorBucketWork`
 measured 78, 272 and 1042 visits through duplicate records in one bucket.
+
+### Cursor admission and comparison checks
+
+The driver checks the action, seed and consulted generation before reuse
+preparation. It can move a live cursor past an unrelated retained occurrence.
+For selections it checks the ranges, then the handles in START, TARGET,
+PARENT order. A retired handle stops at its own boundary. Only an admitted
+selection can reach the retained-occurrence guard. The driver caches the node
+kind with the snapshot links for these checks.
+
+| Contract | Checked sites | Positive control or exclusion | Regression |
+| --- | --- | --- | --- |
+| Cursor and selection admission | `cursor_inputs`, `selection_inputs`, `schema_read_inputs`, `boundary_policy`, Go completion | A saved successor can outlive current. A valid selection can still stop before table access. | `TestNativeCursorRefusals`, `TestNativeCursorRetained`, `test_terminal_order` |
+| Observation owner | All five selections in the driver, Python registry and Go `observer` | Zero derives the parent from START. An explicit inner parent can have no table. | `TestNativeCursorObserver`, `test_selection_owner` |
+| Read-only evidence | Python `validate` and Go `nativeCompletedReplay` in both builds and modes | Typed value construction can emit temporary-node callbacks. Physical cursor movement cannot. | `test_transient`, `test_xml_callback`, `TestNativeCursorIntermediate` |
+| Refusal bytes | Cursor, custom schema, candidate, retained and key-parent replays, Go refusal helpers | Split only at LF. Keep CR, spaces and non-UTF-8 bytes. Scanner-only requests have no replay prefix. | `test_refusal_framing`, `test_refusal_prefix` |
+| Cross-build comparison | Compare each validated prefix by mode. Compare raw bytes within each build. | Generation numbers are local. Module inventories and optional fields remain evidence. | `TestNativeCursorRefusalComparison`, `test_storage_presence` |
+| Work evidence | `measurements` and `nativeObserverReports` | Main has only the selection. Head also advances through every remaining sibling. | `test_work_evidence`, `TestNativeCursorReports`, `test_validation_work`, `TestNativeCursorObserverWork` |
+
+The refusal inventory has 29 paragraphs and one generated invalid UTF-8 action.
+The last paragraph ends in a nonbreaking space. Keep that byte sequence intact.
+The 15 added requests all reached a successful boundary on `1770dcc7`.
+The two roles and two modes give 60 such runs and 120 total refusal runs.
+The Go observer searches the sorted handle bindings. At 64, 256 and 1024
+aliased bindings the first handle costs 9, 11 and 13 charges with no allocations.

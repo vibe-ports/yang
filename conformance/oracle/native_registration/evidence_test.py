@@ -10,7 +10,7 @@ import sys
 import unittest
 
 from drivers import comparison_driver, native_run, verify_pair
-from transport import decode_rows
+from transport import decode_rows, read_script
 
 from identity import request_evidence, requests, validate, completion
 from protocol import RESULTS, shape, encoded
@@ -358,7 +358,7 @@ def validation_work(prefixes=False, *, comparisons_per_read=None):
     if nested:
         # Sixteen same-hash misses precede the detached winner. A table
         # rescan for every callback would repeatedly visit the same chain.
-        setup = (ROOT / 'cases/read/read-detached-candidate.calls').read_text().split('record-as', 1)[0]
+        setup = read_script(ROOT / 'cases/read/read-detached-candidate.calls').split('record-as', 1)[0]
         setup += 'record-as 2 21 11 0\n' * 16 + 'record-as 2 3 11 0\n'
         read = 'equal 1 2 1\n'
         label = 'nested_validation_work'
@@ -445,8 +445,8 @@ def main():
         ('opaque 1 0 u A\nopaque 2 0 u B\nequal 1 2 0\nfree 2\n', True),
         ('root 1 c\nterm 2 1 p A\n# reuse-free 2 self\nfree 2\n# reuse-next self\nterm 2 1 p B\nequal 2 2 0\n', True),
         ('root 1 c\nterm 2 1 p A\nequal 2 2 0\nfree 2\ncheck-handle 2\n', True),
-        ((ROOT / 'cases/read/read-retained-diagnostics.calls').read_text(), True),
-        ((ROOT / 'cases/lifetime/retained-reads.calls').read_text(), False),
+        (read_script(ROOT / 'cases/read/read-retained-diagnostics.calls'), True),
+        (read_script(ROOT / 'cases/lifetime/retained-reads.calls'), False),
         ('root 1 c\nterm 2 1 v 1\nschema 1 2\ninstance 2 2\nopaq-find 2 u\nrewind 2\nprint 1\nunlink 2\nnull-reads 1 2\n', False),
     ]
     for script, read in scripts:

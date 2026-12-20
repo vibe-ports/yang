@@ -9,6 +9,7 @@ import sys
 import unittest
 
 import check
+from transport import read_script
 from drivers import comparison_driver
 from protocol import encoded
 import identity
@@ -142,7 +143,7 @@ class TerminalEvidence(unittest.TestCase):
         # non-bootstrap generic table even in schedules about owned children.
         for name, (_, event) in CASES.items():
             script = (check.accepted_prefix(name) if name in check.REFUSALS else
-                      (check.root / 'cases' / (name + '.calls')).read_text())
+                      read_script(check.root / 'cases' / (name + '.calls')))
             if 'new 8 ' not in script:
                 script = 'new 8 0\ninsert 4000 7 0\n' + script
             for plain in (False, True):
@@ -160,7 +161,7 @@ class TerminalEvidence(unittest.TestCase):
         # Callback-only boundaries are unreachable after the shared admission
         # guard. Relabel its native snapshot, without claiming native execution.
         name = 'merge2-defined'
-        script = 'new 8 0\ninsert 4000 7 0\n' + (check.root / 'cases' / (name + '.calls')).read_text()
+        script = 'new 8 0\ninsert 4000 7 0\n' + read_script(check.root / 'cases' / (name + '.calls'))
         for plain in (False, True):
             source = replay(script, read=False, plain=plain)
             for event in ('boundary.merge2-before-uninitialized-continuation',

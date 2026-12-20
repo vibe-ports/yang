@@ -5,7 +5,6 @@
 package data
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -494,6 +493,9 @@ func nativeCompletedReplay(script string, results []nativeDriverResult, terminal
 	}
 	wantTerminal := expected[len(expected)-1]
 	if terminal != "" {
+		if wantTerminal.name == "read-cursor" {
+			return fmt.Errorf("unexpected cursor boundary")
+		}
 		wantTerminal.name = terminal
 		expected = expected[:len(expected)-1]
 	}
@@ -504,6 +506,19 @@ func nativeCompletedReplay(script string, results []nativeDriverResult, terminal
 	}
 	var actual, actualReads []event
 	for i, row := range results {
+		if row.Operation > 0 && row.Operation <= len(expected) {
+			cmd := expected[row.Operation-1].name
+			switch cmd {
+			case "read-cursor", "read-run", "read-schema", "read-opaque", "read-instance":
+				if row.Event != cmd && row.Event != reads[cmd] {
+					return fmt.Errorf("incomplete native replay: intermediate cursor event %s", row.Event)
+				}
+			}
+		}
+		if (terminal == "boundary.tombstoned-handle" || terminal == "boundary.tombstoned-semantic-probe") &&
+			row.Operation == wantTerminal.operation && row.Event != terminal {
+			return fmt.Errorf("native entry before refusal")
+		}
 		if strings.HasPrefix(row.Event, "boundary.") && (row.Event != terminal || i != len(results)-1) {
 			return fmt.Errorf("unexpected native boundary: %s", row.Event)
 		}
@@ -605,47 +620,9 @@ func TestNativeObserverEvidence(t *testing.T) {
 	}
 	// Require the third audit's deletion controls per applicable replay, rather
 	// than allowing one case to stand in for the entire retained evidence set.
-	controls := make(map[string]map[string]bool)
-	cursorReports, workReports := 0, 0
-	scan := bufio.NewScanner(bytes.NewReader(out))
-	for scan.Scan() {
-		var record struct {
-			Case        string `json:"case"`
-			Negative    string `json:"negative_evidence"`
-			Rejected    bool   `json:"rejected"`
-			CursorCases int    `json:"cursor_cases"`
-			Refusals    int    `json:"refusals"`
-			Modes       int    `json:"modes"`
-			Builds      int    `json:"builds"`
-			CursorWork  int    `json:"cursor_work"`
-		}
-		if err := nativeUniqueJSON(scan.Bytes()); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(scan.Bytes(), &record); err != nil {
-			t.Fatal(err)
-		}
-		if record.CursorCases != 0 {
-			if record.CursorCases != 6 || record.Refusals != 15 || record.Modes != 2 || record.Builds != 2 {
-				t.Fatalf("incomplete cursor sweep: %s", scan.Bytes())
-			}
-			cursorReports++
-		}
-		if record.CursorWork != 0 {
-			workReports++
-		}
-		if record.Negative != "" && record.Rejected {
-			if controls[record.Case] == nil {
-				controls[record.Case] = make(map[string]bool)
-			}
-			controls[record.Case][record.Negative] = true
-		}
-	}
-	if err := scan.Err(); err != nil {
+	controls, err := nativeObserverReports(out)
+	if err != nil {
 		t.Fatal(err)
-	}
-	if cursorReports != 1 || workReports != 8 {
-		t.Fatalf("cursor reports=%d, work reports=%d", cursorReports, workReports)
 	}
 	require := func(name string, labels ...string) {
 		t.Helper()

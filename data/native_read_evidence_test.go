@@ -7,7 +7,6 @@ package data
 import (
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -262,27 +261,12 @@ func TestNativeG2MandatoryInputs(t *testing.T) {
 					}
 				}
 			})
+			// Run both builds and modes even when the comparison accepts a mutant.
+			nativeRefusedPrefixRequest(t, substituted, setup, "--read-schema")
 			if err := nativeG2CompareEvidence(substituted, mutant, mutant); err == nil {
 				t.Fatal("accepted a coherent NULL mandatory input on both peers")
 			}
-			nativeG2InvalidRequest(t, substituted)
 		})
-	}
-}
-
-func nativeG2InvalidRequest(t *testing.T, script string) {
-	nativeVerifyConfiguredDriverRoles(t)
-	t.Helper()
-	for _, path := range []string{os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), nativeComparisonDriver()} {
-		//nolint:gosec // Explicit test driver and fixed bounded native request; driver has its process watchdog.
-		cmd := exec.Command(path, "--quiet", "--read-schema")
-		cmd.Stdin = strings.NewReader(script)
-		out, err := nativeCommandOutput(cmd)
-		var exit *exec.ExitError
-		ok := errors.As(err, &exit)
-		if !ok || exit.ExitCode() != 4 {
-			t.Fatalf("native request rejection: %v\n%s", err, out)
-		}
 	}
 }
 
@@ -375,10 +359,10 @@ func TestNativeG2OutputSlotBindings(t *testing.T) {
 			}
 		}
 	})
+	nativeRefusedPrefixRequest(t, substituted, "root 1 c\n", "--read-schema")
 	if err := nativeG2CompareEvidence(substituted, mutant, mutant); err == nil {
 		t.Fatal("accepted a coherent replacement of an occupied output slot")
 	}
-	nativeG2InvalidRequest(t, substituted)
 }
 
 // Shared with validation-only traces: G2 adds its nonempty read-result contract below.

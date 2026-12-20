@@ -6,12 +6,10 @@ package data
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -56,23 +54,27 @@ func TestNativeDriverAdmission(t *testing.T) {
 }
 
 func nativePreconditionRequest(t *testing.T, script string) {
-	nativeVerifyConfiguredDriverRoles(t)
 	t.Helper()
-	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
-	if driver == "" {
-		t.Skip("set native drivers")
-	}
-	lines := strings.Split(strings.TrimSpace(script), "\n")
-	prefix := strings.Join(lines[:len(lines)-1], "\n") + "\n"
-	nativeRefusedPrefixRequest(t, script, prefix, "--read-schema")
+	nativeRefusedPrefixRequest(t, script, nativeRefusalPrefix(script), "--read-schema")
+}
+
+func nativeRefusalPrefix(script string) string {
+	return script[:strings.LastIndex(strings.TrimSuffix(script, "\n"), "\n")+1]
 }
 
 // Refusals emit the exact accepted prefix, including for multi-request suffixes.
 func nativeRefusedPrefixRequest(t *testing.T, script, prefix string, schemaOptions ...string) {
 	t.Helper()
+	nativeRefusalRuns(t, script, prefix, 0, schemaOptions...)
+}
+
+func nativeRefusalRuns(t *testing.T, script, prefix string, prefixExit int, schemaOptions ...string) {
+	t.Helper()
 	nativeVerifyConfiguredDriverRoles(t)
 	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
-	for build, path := range map[string]string{"instrumented": driver, "unmodified": nativeComparisonDriver()} {
+	projections := make(map[string][]any)
+	for i, path := range []string{driver, nativeComparisonDriver()} {
+		build := []string{"instrumented", "unmodified"}[i]
 		for _, mode := range []string{"--quiet", "--events"} {
 			t.Run(build+"/"+mode, func(t *testing.T) {
 				execute := func(input string) ([]byte, error) {
@@ -95,8 +97,8 @@ func nativeRefusedPrefixRequest(t *testing.T, script, prefix string, schemaOptio
 					}
 					gotExit = exit.ExitCode()
 				}
-				if gotExit != 0 {
-					t.Fatalf("setup exit %d, want %d: %v", gotExit, 0, err)
+				if gotExit != prefixExit {
+					t.Fatalf("setup exit %d, want %d: %v", gotExit, prefixExit, err)
 				}
 				after, err := execute(script)
 				var exit *exec.ExitError
@@ -104,19 +106,12 @@ func nativeRefusedPrefixRequest(t *testing.T, script, prefix string, schemaOptio
 				if !ok || exit.ExitCode() != 4 {
 					t.Fatalf("unsafe native request must exit 4: %v\n%s", err, after)
 				}
-				// Allocation addresses and build-path diagnostics never enter stdout.
-				// Comparing decoded streams also proves the input never reached a
-				// mutation hook, a read result, or a completed command snapshot.
-				decode := func(output []byte) []json.RawMessage {
-					t.Helper()
-					rows, err := nativeDecodePrefixContext(prefix, output, len(schemaOptions) != 0)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return rows
+				states, err := nativeRefusalEvidence(prefix, before, after, len(schemaOptions) != 0, i == 0, projections[mode])
+				if err != nil {
+					t.Fatal(err)
 				}
-				if !reflect.DeepEqual(decode(before), decode(after)) {
-					t.Fatal("rejected input changed setup evidence")
+				if i == 0 {
+					projections[mode] = states
 				}
 			})
 		}

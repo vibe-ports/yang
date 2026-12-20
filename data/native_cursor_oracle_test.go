@@ -10,13 +10,87 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
+// The driver emits bindings in ascending handle order. An explicit
+// observation parent must resolve independently of the lookup start.
+func (v nativeCursorView) observer(before, row nativeCursorRow) error {
+	request := row["request"].([]any)
+	handle := 0
+	if len(request) > 3 {
+		wire := request[3].(string)
+		var token [1023]byte
+		if len(wire) > len(token)*2 {
+			return fmt.Errorf("oversized observer handle")
+		}
+		if err := v.h.pay(uint64(len(wire) / 2)); err != nil {
+			return err
+		}
+		n, err := hex.Decode(token[:], []byte(wire))
+		if err != nil {
+			return err
+		}
+		handle, err = strconv.Atoi(string(token[:n]))
+		if err != nil || handle < 0 || handle >= 4096 {
+			return fmt.Errorf("invalid observer handle")
+		}
+	}
+	owner := cursorNumber(row, "queried_parent")
+	if handle == 0 {
+		parent := 0
+		if start := cursorNumber(row, "start_generation"); start != 0 {
+			node, err := v.node(start)
+			if err != nil {
+				return err
+			}
+			parent = cursorNumber(node, "parent")
+		}
+		if owner != parent {
+			return fmt.Errorf("incorrect implicit observer")
+		}
+		return nil
+	}
+	bindings := before["bindings"].([]any)
+	lo, hi := 0, len(bindings)
+	for lo < hi {
+		if err := v.h.pay(1); err != nil {
+			return err
+		}
+		mid := lo + (hi-lo)/2
+		binding := bindings[mid].(nativeCursorRow)
+		switch h := cursorNumber(binding, "handle"); {
+		case h < handle:
+			lo = mid + 1
+		case h > handle:
+			hi = mid
+		default:
+			if cursorNumber(binding, "generation") != owner {
+				return fmt.Errorf("wrong observer generation")
+			}
+			node, err := v.node(owner)
+			if err != nil {
+				return err
+			}
+			if cursorNumber(node, "nodetype")&0x0711 == 0 { // LYD_NODE_INNER
+				return fmt.Errorf("non-inner selection observer")
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("unbound selection observer")
+}
+
 func (c nativeCursor) observe(h *nativeHarness, before nativeCursorRow, row nativeDriverResult) (nativeCursor, error) {
 	v := nativeCursorView{h, nativeEvidenceArray(before["nodes"]), nativeEvidenceArray(before["schemas"])}
 	raw := row.raw
+	if row.Event != "read.cursor" {
+		if err := v.observer(before, raw); err != nil {
+			return c, err
+		}
+	}
 	winner := cursorNumber(raw, "winner")
 	var result nativeCursor
 	var err error
@@ -126,10 +200,11 @@ func TestNativeCursorLive(t *testing.T) {
 }
 
 func TestNativeCursorRefusals(t *testing.T) {
-	cases := strings.Split(strings.TrimSpace(nativeCursorRequest(t, "refuse")), "\n\n")
-	if len(cases) != 15 {
+	cases := strings.Split(strings.TrimSuffix(nativeCursorRequest(t, "refuse"), "\n"), "\n\n")
+	if len(cases) != 29 {
 		t.Fatalf("cursor refusal inventory: %d", len(cases))
 	}
+	cases = append(cases, nativeRefusalPrefix(cases[len(cases)-1])+"read-cursor \xff")
 	for i, script := range cases {
 		t.Run(fmt.Sprint(i+1), func(t *testing.T) { nativePreconditionRequest(t, script+"\n") })
 	}

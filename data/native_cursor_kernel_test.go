@@ -89,6 +89,11 @@ func (c nativeCursor) step(v nativeCursorView, action string) (nativeCursor, int
 	if c.selection == 0 || action == "run" && c.schema == 0 {
 		return c, 0, 0, fmt.Errorf("invalid cursor seed")
 	}
+	switch action {
+	case "stay", "saved", "next", "prev", "first", "run":
+	default:
+		return c, 0, 0, fmt.Errorf("unknown cursor action %q", action)
+	}
 	var visits, result int
 	if from != 0 {
 		n, err := v.node(from)
@@ -114,8 +119,6 @@ func (c nativeCursor) step(v nativeCursorView, action string) (nativeCursor, int
 			if err != nil {
 				return c, 0, 0, err
 			}
-		default:
-			return c, 0, 0, fmt.Errorf("unknown cursor action %q", action)
 		}
 	}
 	saved := 0

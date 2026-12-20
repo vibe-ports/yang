@@ -29,8 +29,23 @@ def unique_object(pairs):
     return result
 
 
+def read_script(path):
+    return path.read_bytes().decode('utf-8', 'surrogateescape')
+
+
+def split_refusal(script):
+    """Separate the last physical request. Only LF is framing."""
+    prefix, lf, command = script.removesuffix('\n').rpartition('\n')
+    assert command, 'empty refusal request'
+    return prefix + lf, command
+
+
+def invalid_constant(value):
+    raise TransportError('invalid JSON constant ' + value)
+
+
 def decode_json(text):
-    return json.loads(text, object_pairs_hook=unique_object)
+    return json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
 
 
 def decode_rows(output):
@@ -56,6 +71,13 @@ def decode_rows(output):
             raise TransportError('JSONL record must be an object')
         result.append(row)
     return result
+
+
+def replay_rows(output, instrumented):
+    rows = decode_rows(output)
+    scope = 'every-allocation' if instrumented else 'survivors-and-observed-frees'
+    assert rows[0].get('allocation_scope') == scope, 'wrong driver coverage'
+    return rows
 
 
 def run(args, *, input=None, timeout=25, env=None, text=False, check=False,

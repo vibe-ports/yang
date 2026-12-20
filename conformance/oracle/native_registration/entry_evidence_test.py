@@ -17,15 +17,15 @@ import check
 import evidence_test
 from drivers import comparison_driver, verify_pair
 from identity import completion, validate
-from sensitivity import go_result
-from transport import run
+from sensitivity import go_result, selected_tests, subtests_after_check
+from transport import read_script, run
 
 ROOT = pathlib.Path(__file__).resolve().parent
 
 
 class EntryEvidence(unittest.TestCase):
     def test_terminal_boundary(self):
-        script = (ROOT / 'cases/read/read-success-payload.calls').read_text()
+        script = read_script(ROOT / 'cases/read/read-success-payload.calls')
         left, right = evidence_test.replay(script), evidence_test.replay(script, plain=True)
         for rows in (left, right):
             completion(script, rows)
@@ -241,6 +241,48 @@ class EntryEvidence(unittest.TestCase):
                 self.assertEqual(actual.returncode, status, actual.stderr)
                 with self.assertRaisesRegex(AssertionError, message):
                     go_result(actual, selector, passing=status == 0, diagnostic='intended rejection')
+            self.check_early_rejection(directory)
+
+    def check_early_rejection(self, directory):
+        # A fatal comparison ends one command before the build/mode runs.
+        # A check before the comparison and the next command must still run.
+        selector = '^TestControl$'
+        source = '''package control
+import "testing"
+func TestControl(t *testing.T) {
+    for _, command := range []string{"read", "read-more"} {
+        t.Run(command, func(t *testing.T) {
+            t.Run("before", func(t *testing.T) {})
+            CHECK
+            t.Run("driver/quiet", func(t *testing.T) {})
+            t.Run("driver/events", func(t *testing.T) {})
+        })
+    }
+}
+'''
+        def replay(check):
+            (directory / 'control_test.go').write_text(source.replace('CHECK', check))
+            return run(['go', 'test', '-json', '.', '-run', selector, '-count=1'],
+                       cwd=directory, text=True, timeout=60)
+
+        control = go_result(replay('t.Log("comparison reached")'), selector, passing=True)
+        mutant = replay('if command == "read" { t.Fatal("intended rejection") }')
+        expected = selected_tests(control, selector)
+        options = dict(diagnostic='intended rejection', expected_tests=expected,
+                       after_check=subtests_after_check(control, 'comparison reached'))
+        records = go_result(mutant, selector, **options)
+        with self.assertRaisesRegex(AssertionError, 'changed intended test inventory'):
+            go_result(mutant, selector, diagnostic='intended rejection', expected_tests=expected)
+        for missing in ('read/before', 'read-more', 'read-more/driver/events'):
+            name = 'TestControl/' + missing
+            changed = [r for r in records if r.get('Test') != name and not r.get('Test', '').startswith(name + '/')]
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, 'changed intended test inventory'):
+                go_result(subprocess.CompletedProcess([], 1, '\n'.join(map(json.dumps, changed))), selector, **options)
+        for before, after in (('read-more/driver/quiet', 'read-more/driver/other'),
+                              ('TestControl/read"', 'TestControl/renamed"'),
+                              ('intended rejection', 'unrelated failure')):
+            with self.subTest(change=before), self.assertRaises(AssertionError):
+                go_result(subprocess.CompletedProcess([], 1, mutant.stdout.replace(before, after)), selector, **options)
 
 
 

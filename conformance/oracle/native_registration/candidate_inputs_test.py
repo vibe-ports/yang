@@ -6,7 +6,7 @@ import pathlib
 
 from drivers import native_run
 from identity import completion, validate
-from transport import decode_rows
+from transport import read_script, replay_rows, split_refusal
 
 ROOT = pathlib.Path(__file__).resolve().parent
 DEFAULT_SCHEMA_CANDIDATES = {'change-remote-last.calls', 'change-two-instances.calls'}
@@ -80,18 +80,18 @@ def verify(driver, plain):
             def run(script, schema_options=('--read-schema',)):
                 result = native_run(binary, instrumented=instrumented, options=[mode, *schema_options],
                                     input=script, timeout=30)
-                return result.returncode, decode_rows(result.stdout)
+                return result.returncode, replay_rows(result.stdout, instrumented), result.stdout
             for file in files:
-                script = file.read_text()
-                prefix = script[:script.rstrip().rindex('\n') + 1]
+                script = read_script(file)
+                prefix, _ = split_refusal(script)
                 schema_options = () if file.name in DEFAULT_SCHEMA_CANDIDATES else ('--read-schema',)
-                rc, before = run(prefix, schema_options)
+                rc, before, accepted = run(prefix, schema_options)
                 assert rc == 0, (file.name, 'setup', rc)
                 completion(prefix, before)
                 validate(prefix, before)
                 if file.name in SECOND_LEADERS or file.name in LINEAR_MISSES or file.name == 'change-two-instances.calls':
                     check_selection(file.name, before)
-                rc, after = run(script, schema_options)
+                rc, after, refused = run(script, schema_options)
                 if file.name in SINGLETON_CHANGES:
                     assert rc == 0, (file.name, mode, instrumented, rc)
                     completion(script, after)
@@ -99,22 +99,22 @@ def verify(driver, plain):
                     check_singleton(file.name, before, after, instrumented and mode == '--events')
                     counts['singleton_changes'] += 1
                     continue
-                assert rc == 4 and after == before, (file.name, mode, instrumented, rc)
+                assert rc == 4 and refused == accepted, (file.name, mode, instrumented, rc)
                 counts['rejections'] += 1
             # Retained schema results and physical printing remain supported.
-            script = (ROOT / 'cases/lifetime/retained-reads.calls').read_text()
+            script = read_script(ROOT / 'cases/lifetime/retained-reads.calls')
             result = native_run(binary, instrumented=instrumented, options=[mode],
                                 input=script, capture_output=True, timeout=30)
             assert result.returncode == 0
-            rows = decode_rows(result.stdout)
+            rows = replay_rows(result.stdout, instrumented)
             completion(script, rows)
             validate(script, rows)
             lookup = next(row for row in rows if row['event'] == 'read.schema')
             bindings = {b['handle']: b['generation'] for b in rows[-1]['bindings']}
             assert (lookup['winner'], lookup['current_parent']) == (bindings[16], bindings[2])
             counts['positive_reads'] += 4
-            script = (ROOT / 'cases/read/read-empty-parser.calls').read_text()
-            rc, rows = run(script)
+            script = read_script(ROOT / 'cases/read/read-empty-parser.calls')
+            rc, rows, _ = run(script)
             assert rc == 0
             completion(script, rows)
             validate(script, rows)
@@ -125,16 +125,18 @@ def verify(driver, plain):
                             'dup 2 1 0 1', 'dup-to-context 2 1 0 1', 'free 1',
                             'free-root 1', 'instance 0 1', 'read-instance 0 1', 'equal 1 0 1'):
                 prefix = 'parse-xml 1 <!--empty-->\n'
-                rc, before = run(prefix)
+                rc, before, accepted = run(prefix)
                 assert rc == 0
-                rc, after = run(prefix + request + '\n')
-                assert rc == 4 and after == before, (request, mode, instrumented, rc)
+                completion(prefix, before)
+                validate(prefix, before, read_context=True)
+                rc, _, refused = run(prefix + request + '\n')
+                assert rc == 4 and refused == accepted, (request, mode, instrumented, rc)
                 counts['rejections'] += 1
             for command in ('root 1 c', 'term 1 2 p A', 'list 1 2 i A', 'opaque 1 0 u A',
                             'opaque-invalid-xml 1 0', 'dup 1 2 0 1', 'dup-to-context 1 2 0 1',
                             'child 1 2 0', 'rewind 2'):
                 script = 'context\nroot 2 c\nterm 3 2 p A\n' + command + '\n'
-                rc, rows = run(script)
+                rc, rows, _ = run(script)
                 assert rc == 0
                 validate(script, rows)
                 # Mutate just the completed output, so verbose observation
@@ -163,18 +165,18 @@ def verify(driver, plain):
                 counts['zero_outputs'] += 1
             # These paths do not compare payloads. Printing uses physical
             # children with JSON/SHRINK, and schema reads use schema callbacks.
-            script = (ROOT / 'cases/candidates/equal-retained-any.calls').read_text()
+            script = read_script(ROOT / 'cases/candidates/equal-retained-any.calls')
             script = script[:script.rindex('equal 1 2')] + 'schema 2 31\nread-schema 31 31 2\nprint 2\nprint 3\nequal 0 2 1\n'
-            rc, rows = run(script)
+            rc, rows, _ = run(script)
             assert rc == 0
             completion(script, rows)
             validate(script, rows)
             counts['positive_reads'] += 5
             # Non-key leaf change and user-ordered leaf-list change do not
             # re-choose a sorting leader or destination anchor from children_ht.
-            script = (ROOT / 'cases/candidates/change-remote-last.calls').read_text()
+            script = read_script(ROOT / 'cases/candidates/change-remote-last.calls')
             script = script[:script.rindex('change 14 4')] + 'change 11 Z\n'
-            rc, rows = run(script, ())
+            rc, rows, _ = run(script, ())
             assert rc == 0
             completion(script, rows)
             validate(script, rows)
@@ -187,7 +189,7 @@ def verify(driver, plain):
                 'root 10 c\nterm 11 10 ll C\nU 4\nU 5\nrecord-as 1 11 4 0\n'
                 'change 4 Z\n'
             )
-            rc, rows = run(script)
+            rc, rows, _ = run(script)
             assert rc == 0
             completion(script, rows)
             validate(script, rows)
@@ -204,10 +206,10 @@ def verify_retained_substitutions(driver, plain):
     check.binary, check.plain = pathlib.Path(driver), pathlib.Path(plain)
     controls = 0
     for name in sorted(check.REFUSALS):
-        script = (ROOT / 'cases' / (name + '.calls')).read_text()
+        script = read_script(ROOT / 'cases' / (name + '.calls'))
         for unmodified in (False, True):
             rc, rows = check.run(name, unmodified=unmodified)
-            check.retained_refusal(name, rc, rows, unmodified=unmodified)
+            assert rc == 4
             prefix = check.accepted_prefix(name)
             assert request_substitutions(prefix, rows, rows) > 0
             try:

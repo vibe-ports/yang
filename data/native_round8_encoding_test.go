@@ -5,10 +5,8 @@
 package data
 
 import (
-	"bytes"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -205,8 +203,19 @@ func TestNativeMerge2SafePrefix(t *testing.T) {
 					if err != nil {
 						t.Fatalf("safe-prefix replay %s %s: %v\n%s", filepath.Base(driver), mode, err, output)
 					}
-					lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-					if !strings.Contains(lines[len(lines)-1], `"event":"boundary.merge2-driver-safe-prefix"`) {
+					rows, err := nativeTranscriptRows(output)
+					if err != nil {
+						t.Fatal(err)
+					}
+					stop := map[string]int{"runtime-minimized": 10, "merge2-before": 11, "merge2-defined": 12, "merge2-successor": 13, "merge2-unsorted": 12}[name]
+					if err := nativeValidateEvidence(nativeTerminalPrefix(script, stop), rows); err != nil {
+						t.Fatal(err)
+					}
+					var last nativeDriverResult
+					if err := json.Unmarshal(rows[len(rows)-1], &last); err != nil {
+						t.Fatal(err)
+					}
+					if last.Event != "boundary.merge2-driver-safe-prefix" || last.Operation != stop {
 						t.Fatalf("continued past safe prefix %s %s", filepath.Base(driver), mode)
 					}
 				}
@@ -230,33 +239,7 @@ func TestNativeInputPhysicalFraming(t *testing.T) {
 	}
 	for name, invalid := range cases {
 		t.Run(name, func(t *testing.T) {
-			for _, driver := range []string{os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), nativeComparisonDriver()} {
-				if driver == "" {
-					t.Skip("set native drivers")
-				}
-				for _, mode := range []string{"--quiet", "--events"} {
-					capture := func(script string) ([]byte, error) {
-						cmd := exec.Command(driver, mode)
-						cmd.Stdin = strings.NewReader(script)
-						return nativeCommandOutput(cmd)
-					}
-					before, err := capture(prefix)
-					if err != nil {
-						t.Fatal(err)
-					}
-					after, err := capture(prefix + invalid)
-					if err == nil {
-						t.Fatal("unsupported request executed native code")
-					}
-					var exit *exec.ExitError
-					if !errors.As(err, &exit) || exit.ExitCode() != 4 {
-						t.Fatalf("wrong input admission error: %v", err)
-					}
-					if !bytes.Equal(before, after) {
-						t.Fatal("rejected physical request changed completed evidence")
-					}
-				}
-			}
+			nativeRefusedPrefixRequest(t, prefix+invalid, prefix)
 		})
 	}
 }
