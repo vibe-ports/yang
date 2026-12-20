@@ -2849,3 +2849,124 @@ unless a different test is named.
 | Measurement input | Both Python probes check LF framing, unsigned counts, driver scope, command order, operands and winners. | Each baseline uses the matching historical validator. | `TestNativeIncrementalMeasurements` accepted noncanonical frames in both builds. |
 | Measurement reports | Go requires the six-case summary and eight distinct bounded work reports alongside the cursor matrix. | Unrelated checker summaries have separate consumers. | `TestNativeIncrementalReports` accepted absent and null work evidence. |
 | Prefix history | Live copy replays use the requested mode. Python binds the destination context and first complete capture. | Offline evidence without launch metadata can only infer event mode. | `TestNativeIncrementalCaptures` accepted a temporary context change, a changed URI and removal of all copy transitions. |
+
+## G3 cost measurement for the Go test harness
+
+Run these commands from the repository root with Docker and Python 3.10 or later.
+The launcher builds the current amd64 dev target once and runs its immutable
+image ID with the checkout mounted read-only. The baseline uses that same
+toolchain, even though its historical Dockerfile selected an earlier Go version.
+
+```sh
+TZ=UTC python3 conformance/oracle/native_registration/cost.py measure
+TZ=UTC python3 conformance/oracle/native_registration/cost_test.py
+TZ=UTC python3 conformance/oracle/native_registration/cost.py gate
+```
+
+`measure` reports ordinary public Go calls and writes raw `.build/g3/candidate.json`
+and per-cell `.build/g3/cells.json` beside this README. Its exit status covers
+measurement and evidence validation. Inspect the cells for overages.
+`gate` runs the same comparison and **always exits nonzero at this stage**.
+The public calls still use legacy indexes. The private lifecycle A model has
+no public adapters. No B storage, independent domains, paired frames, completion
+tickets or paid trie exist yet. A green measurement cannot authorize G4.
+The cost test uses the dedicated `costgate` build tag and requires the launcher
+overlays. This change adds no ordinary CI target.
+
+### Freeze and review
+
+Run the following command only for a complete baseline replay. It replaces
+`data/testdata/native_registration_cost_ecb6fd1.json` after validation.
+
+```sh
+TZ=UTC python3 conformance/oracle/native_registration/cost.py freeze
+```
+
+The launcher creates a disposable local clone with a detached worktree.
+It checks the commit and tree, requires a clean checkout, then copies only
+`data/native_registration_cost_test.go`. It checks tracked, untracked and
+ignored paths before and after the run. The temporary compiler overlay
+observes successful debits, draws, refunds, visits and journal phases.
+The overlay file list, command, image ID, environment, toolchain, design
+revision and SHA-256 digests are in the generated report. The candidate
+also records HEAD, tree and a digest of the binary diff plus untracked
+filenames and content hashes. No oracle golden is generated.
+
+Review the full manifest and raw measurements after any change to the driver,
+observer, scenarios, design or environment. Update the manifest pin in
+`cost.py` for a reviewed scenario change. Replay the entire baseline before
+comparing the candidate. Replace the digest line below with the launcher's
+output after checking the new report. Never edit individual measurements.
+
+Baseline SHA-256 `a182dd5a8b60516258edc77168ae4db00b0c32bba2bcbe6dae81f54d8ce4a96c`
+
+This digest identifies the replay submitted for review. Approval of the
+scenario boundaries and survivor counts remains pending.
+
+### Measurement boundaries
+
+The 92 scenarios in `costMatrix` cover the 21 G3 families in design 18 §7.
+The manifest records setup, input digest, public sequence, expected result,
+nondefault hash limit, accelerator and survivor reason. Unspecified options
+use their zero values. Compile the schema once. Warm shared schema caches
+with one independent operation per case. Prepare fresh inputs and readers
+before each batch. Run three batches of three operations each on one Go
+processor. Finish pending GC work before disabling automatic GC. Keep
+results alive through both memory samples. Check semantics after measurement.
+
+* C covers empty, present-empty, small and top-level trees, detached nodes,
+  pending adoption and moves. Weak pointers check source collection while
+  the moved subtree stays reachable. Detached results use construction
+  followed by public Unlink. The API has no standalone detached constructor.
+* P-build and P-sort include 64 and 256 elements, descending duplicate groups,
+  alternating binary values with stored hash `0x9741a396`, cold NoSort/NoMeta
+  copies, retained RB roots, growth and removal. Threshold cases use the
+  native one-run occurrence counts. The legacy map exposes no native capacity.
+* J records whole Merge and narrow NewPath, with separate open and end
+  subintervals inside each public call. Hash limits force populated rollback.
+  Whole-forest Insert enrolls a second counter and opens a savepoint with
+  7, 8 or 9 captured nodes across the first eight-entry boundary.
+* V and R cover changes with and without relocation, removal, retained
+  unlink, the D-0117 record and bulk TrimXPath. D-copy covers recursive,
+  nonrecursive, leading-key and present-empty copies, both new and existing
+  destinations. XML cases include nil, non-nil empty and ten bindings.
+  P-prefix compares cold snapshots through Equal. The trie-request row
+  records the same unaccelerated baseline and explicitly marks the missing
+  adapter. B must exercise and pay for a real projection in that row.
+* F uses Find for hits and misses, null start and a failing stored
+  instance-identifier key. M-narrow uses only same-context, user-ordered
+  top-level misses at 1, 64 and 256. The two observed work counters stay
+  constant. Only B can prove zero domain allocations for additions.
+* X covers failed XML Parse, late NewPath cleanup, rejected recursive Dup
+  into existing and discarded trees, empty ValidateDiff and a retained
+  partial diff with a missing mandatory leaf. Future producers need their
+  own rows before acceptance.
+
+Each raw batch records TotalAlloc, Mallocs and executed visits. Visits
+include workCounter.Add, the journal entries traversed on recovery or
+purge, XML token pairs and resolver probes. ExtraVisits identifies those
+additional observations. HashUsed sums the post-refund balances across
+public calls and counters, including temporary probes. Each work counter
+has one ledger per operation, stored once after equality checks across
+all repetitions. Input counters appear in destination/source order when
+present, followed by counters in first-use order. Journal, Consumed
+(prepaid draws), ReadCredit (nonrefundable read bounds), ProbeHash,
+LookupUsed, XPath and Trim are independent ceilings. Several are subsets
+of HashUsed. Never add those rows to HashUsed. Prepaid and Refund retain
+the gross reservation and unused write credit for audit.
+
+Compare the largest raw total on each side independently. Visits and
+charges must repeat exactly. A batch receives at most `N * S * 32` bytes
+and `N * S` allocations for ownership. All other allowances are zero.
+One excess unit fails that cell. Savings cannot pay for other cells.
+The comparison rejects unknown digests, missing or skipped cases, missing
+counters, changed inputs and unknown tolerances.
+
+### Five parameters awaiting maintainer review
+
+1. Use zero tolerance for every cell. No scaling or race adjustment transfers.
+2. Gate every named charge separately, including overlapping ledgers.
+3. Count one independent detached result and zero pending or adopted additions.
+   Require explicit review for any call with multiple independent survivors.
+4. Use the supported-path inventory above. Expand it with each prototype route.
+5. Require a full same-harness baseline replay for every image or toolchain change.
