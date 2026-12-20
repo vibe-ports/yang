@@ -402,13 +402,50 @@ def prefix_command(row, fields, nodes, old, bindings, context, case):
 
 # Incremental comparison evidence from libyang v5.8.6 src/tree_data.c:
 # 1508-1883,3181-3309 and tree_data_hash.c:91-117 (BSD-3-Clause, © CESNET).
-class PrefixComparison(Exception):
-    """The XML value or opaque schema requires the separate prefix controls."""
+# libyang v5.8.6 src/ly_common.c:ly_getutf8, ly_value_prefix_next,
+# src/xml.h and src/xml.c:lyxml_value_compare (BSD-3-Clause, © CESNET).
+def qname_char(c, continuation):
+    if continuation and (c in (45, 46, 183) or 48 <= c <= 57 or 768 <= c <= 879 or 0x203f <= c <= 0x2040):
+        return True
+    return (65 <= c <= 90 or c == 95 or 97 <= c <= 122 or
+            192 <= c <= 0x2ff and c not in (215, 247) or
+            0x370 <= c <= 0x1fff and c != 0x37e or c in (0x200c, 0x200d) or
+            0x2070 <= c <= 0x218f or 0x2c00 <= c <= 0x2fef or
+            0x3001 <= c <= 0xd7ff or 0xf900 <= c <= 0xfdcf or
+            0xfdf0 <= c <= 0xfffd or 0x10000 <= c <= 0xeffff)
+
+
+def xml_token(data, begin, visit):
+    at, start = begin, None
+    while at < len(data):
+        visit()
+        pos, c = at, data[at]
+        at += 1
+        if c < 128:
+            if c < 32 and c not in (9, 10, 13): return None
+        else:
+            width = 2 if 192 <= c <= 223 else 3 if 224 <= c <= 239 else 4 if 240 <= c <= 247 else 0
+            if not width or pos + width > len(data): return None
+            c &= 127 >> width
+            for _ in range(width - 1):
+                visit()
+                byte = data[at]
+                if byte & 192 != 128: return None
+                c = c << 6 | (byte & 63)
+                at += 1
+            if (width == 2 and c < 128 or width == 3 and (c < 2048 or 0xd800 <= c <= 0xdfff or c > 0xfffd)
+                    or width == 4 and not 0x1000 <= c <= 0x10ffff): return None
+        if start is not None and c == 58:
+            if start == begin: return data[begin:pos], True, at if at < len(data) else None
+            return data[begin:start], False, start
+        if not qname_char(c, start is not None): start = None
+        elif start is None: start = pos
+    return data[begin:], False, None
 
 
 class Comparison:
     def __init__(self):
-        self.memo, self.stamps = {}, {}
+        self.memo, self.stamps, self.modules = {}, {}, {}
         self.visits = self.hits = self.remote = self.epoch = 0
 
     def visit(self, n=1):
@@ -434,7 +471,7 @@ class Comparison:
 
     def start(self, nodes, schemas, calls=None):
         self.nodes, self.schemas = nodes, schemas
-        self.calls, self.used, self.scratch = calls, 0, {}
+        self.calls, self.used, self.scratch, self.errors = calls, 0, {}, []
 
     def node(self, g):
         self.visit()
@@ -473,6 +510,52 @@ class Comparison:
         dup = (kind == 16 and flags & 512) or (kind == 8 and not flags & 1)
         return bool(dup), bool(kind in (8, 16) and not dup and flags & 128)
 
+    def resolve(self, node, prefix):
+        key = prefix.hex()
+        for binding in reversed(node.get('prefixes', ())):
+            self.visit()
+            if binding['prefix'] is None or not self.same(binding['prefix'], key): continue
+            for field in ('implemented', 'latest'):
+                for module in self.modules[node['context_generation']]:
+                    self.visit()
+                    if module[field] & 1 and self.same(module['namespace'], binding['uri']):
+                        return module
+            break
+        return None
+
+    def opaque(self, a, b):
+        if 3 not in (a['prefix_format'], b['prefix_format']):
+            return self.same(a['opaque_value'], b['opaque_value'])
+        self.visit((len(a['opaque_value']) + len(b['opaque_value'])) // 2)
+        left, right = bytes.fromhex(a['opaque_value']), bytes.fromhex(b['opaque_value'])
+        if a['prefix_format'] != b['prefix_format']:
+            if b['prefix_format'] == 3: a, left, right = b, right, left
+            pos = left.find(b':')
+            if pos == 0:
+                self.errors.append(a['context_generation'])
+                return False
+            if pos < 0: return left == right
+            module = self.resolve(a, left[:pos])
+            return bool(module and bytes.fromhex(module['name']) + left[pos:] == right)
+        x = y = 0
+        while x is not None and y is not None:
+            first = xml_token(left, x, self.visit)
+            if first is None: return False
+            second = xml_token(right, y, self.visit)
+            if second is None or first[1] != second[1]: return False
+            if first[1]:
+                lm, rm = self.resolve(a, first[0]), self.resolve(b, second[0])
+                if not lm or not rm or not self.same(lm['name'], rm['name']): return False
+                if not self.same(lm.get('revision', ''), rm.get('revision', '')): return False
+            elif first[0] != second[0]: return False
+            x, y = first[2], second[2]
+        return x == y
+
+    def diagnostics(self, row):
+        msg = argument('Invalid argument prefix_len (ly_resolve_prefix()).')
+        assert row['diagnostics'] == [dict(code=3, context_generation=c, msg=msg) for c in sorted(self.errors)], 'missing prefix diagnostic'
+        assert row['logs'] == [dict(code=3, level=0, line=0, msg=msg) for _ in self.errors], 'missing prefix log'
+
     def callback(self, left, right, options):
         if self.calls is None: return
         self.visit()
@@ -483,7 +566,9 @@ class Comparison:
         self.visit()
         if not left or not right: return left == right
         a, b = self.node(left), self.node(right)
-        if options & 4 and ('schema' not in a or 'schema' not in b): raise PrefixComparison
+        if options & 4 and ('schema' not in a or 'schema' not in b):
+            if ('schema' in a) != ('schema' in b) and not self.same(a.get('schema') or a['opaque_name'], b.get('schema') or b['opaque_name']): return False
+            raise AssertionError('unsupported opaque schema resolution')
         if not self.schema(a.get('schema_identity'), b.get('schema_identity'), True): return False
         # Each frame saves the two physical positions independently of
         # the winner. Only a completed frame can supply retained evidence.
@@ -504,8 +589,7 @@ class Comparison:
                 kind = a.get('nodetype')
                 equal = options & 4 or a['hash'] == b['hash']
                 if equal and not kind:
-                    if 3 in (a['prefix_format'], b['prefix_format']): raise PrefixComparison
-                    equal = self.same(a['opaque_value'], b['opaque_value'])
+                    equal = self.opaque(a, b)
                 if equal and kind in (4, 8):
                     if options & 2 and (a['flags'] ^ b['flags']) & 1: equal = False
                     else: equal = self.same(a['value'], b['value'])
@@ -523,14 +607,14 @@ class Comparison:
                 frame = stack[-1]
                 key, version, remote, begin, x, y = frame
                 options = key[2]
-                if not options & 1 and (not x or not self.node(x)['key']): x = y = 0
+                if not options & 1 and (not x or not self.node(x).get('key')): x = y = 0
                 if not x or not y:
                     if bool(x) != bool(y): return False
                     stack.pop()
                     self.save(key, version, True, begin, self.remote != remote)
                     continue
                 a, b = self.node(x), self.node(y)
-                if options & 4 and ('schema' not in a or 'schema' not in b): raise PrefixComparison
+                assert not options & 4 or ('schema' in a and 'schema' in b), 'unsupported nested opaque schema'
                 if not self.schema(a.get('schema_identity'), b.get('schema_identity'), False): return False
                 frame[4], frame[5] = a['next'], b['next']
                 if options & 1 and self.kind(a)[1]:
@@ -541,7 +625,7 @@ class Comparison:
             else: return True
 
     def save(self, key, version, equal, begin, external=False):
-        if key[0] < 0 or key[1] < 0: return
+        if key[0] < 0 or key[1] < 0 or self.errors: return
         self.visit()
         if len(self.memo) >= 4096: self.memo.popitem()
         # A range into the immutable callback sequence avoids copying a
@@ -572,6 +656,7 @@ class Comparison:
                 while g:
                     candidate = self.node(g)
                     if not self.schema(candidate.get('schema_identity'), b, False): break
+                    self.callback(target, g, 1)
                     if self.single(target, g, 1): return g
                     g = candidate['next']
                 return 0
@@ -636,52 +721,47 @@ class Comparison:
         return g, 0 if g else 5
 
 
-def nested_comparisons(nodes, left, right, calls):
-    """Bind recursive equal callbacks to the preceding snapshot's lookup runs."""
-    call = next(calls, None)
-    if not call: return
-    assert left and right, 'nested comparison with NULL operand'
-    # lyd_compare_siblings_ advances the physical pair even when the lookup
-    # selects a retained instance. Only descent follows the selected node.
-    pending = [(nodes[left].get('first'), nodes[right].get('first'), right)]
-    indexes, visits = {}, 0
-    while call:
-        assert pending, 'unexpected nested comparison target'
-        target, peer, parent = pending.pop()
-        if not target or not peer: continue
-        visits += 1
-        assert visits <= 4096, 'nested comparison traversal limit/cycle'
-        a, b = nodes[target], nodes[peer]
-        pending.append((a['next'], b['next'], parent))
-        # lyd_find_sibling_first rewinds the right sibling set. Indexed
-        # callbacks take the target first, linear callbacks the candidate.
-        owner = nodes[b['parent'] or parent]
-        table = owner.get('table', {}) if b['parent'] else {}
-        indexed = table.get('present', False)
-        target_field, candidate_field = ('left', 'right') if indexed else ('right', 'left')
-        if call[target_field] == target:
-            assert a.get('nodetype') in (8, 16), 'invalid nested lookup target'
-            if indexed:
-                # Index each table once per equal, preserving collisions and
-                # repeated occurrences under their recorded full hashes.
-                identity = table['identity']
-                if identity not in indexes:
-                    visits += len(table['chains'])
-                    assert visits <= 4096, 'nested comparison traversal limit/cycle'
-                    runs = indexes[identity] = {}
-                    for entry in table['chains']:
-                        runs.setdefault(entry['hash'], []).append(entry['generation'])
-                candidates = iter(indexes[identity].get(a['hash'], ()))
-            else:
-                candidate = owner.get('first')
-            while call and call[target_field] == target:
-                if indexed: candidate = next(candidates, None)
-                assert candidate == call[candidate_field], 'wrong nested comparison candidate'
-                b = nodes[candidate]
-                assert not indexed or 'schema' in b, 'invalid indexed comparison candidate'
-                if not indexed: candidate = b['next']
-                call = next(calls, None)
-        pending.append((a.get('first'), b.get('first'), b['generation']))
+def public_operand(row, old, history, instrumented):
+    """Match the public call to its scratch observation and live temporary."""
+    typed = row.get('typed')
+    public = instrumented and typed is not None
+    assert ('comparisons' in row) == (public or instrumented and row['event'] == 'read.selection.instance')
+    assert ('observed' in row) == ('temporary' in row) == public
+    if not public: return
+    assert row['observed'] == typed, 'public constructor disagrees with scratch'
+    g = row['temporary']
+    assert bool(g) == (typed['rc'] == 0), 'wrong public construction boundary'
+    if not g:
+        assert not row['comparisons'], 'comparison after failed constructor'
+        return
+    assert g not in old and g > 0, 'non-temporary public target'
+    schema = old[row['target_generation']]
+    values = typed['values']
+    expected, key = {}, schema.get('first')
+    if schema['nodetype'] == 16:
+        for i, value in enumerate(values):
+            expected[old[key]['schema_identity']] = i, value
+            key = old[key]['next']
+    for event, nodes in history:
+        n = nodes.get(g)
+        if not n or not n['alive']: continue
+        assert n['schema_identity'] == schema['schema_identity'], 'wrong public target schema'
+        if n['nodetype'] == 8:
+            assert [n['value']] == values and n['hash'] == typed['hash'], 'wrong public leaf-list'
+            continue
+        if event.startswith('lyd_unlink'):
+            assert n['hash'] == typed['hash'], 'wrong initialized public hash'
+        assert n['hash'] in (0, typed['hash']), 'wrong public list hash'
+        # Predicates may arrive out of order. Intermediate children
+        # form an ordered subsequence until the list hash is initialized.
+        child, last, count = n['first'], -1, 0
+        while child:
+            c = nodes[child]
+            i, value = expected[c['schema_identity']]
+            assert i > last and c.get('key') and c['parent'] == g, 'wrong public key order'
+            assert c['value'] == value, 'wrong public key'
+            last, child, count = i, c['next'], count + 1
+        assert not n['hash'] or count == len(values), 'incomplete initialized list'
 
 
 # Cursor evidence from libyang v5.8.6 src/tree_data_common.c:1086-1155,
@@ -846,7 +926,7 @@ def cursor_step(row, action, position, nodes):
     return selection, result, row['next_generation'], schema, safe
 
 
-def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None):
+def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None, events=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
     for fields in req: request_contract(fields)
@@ -888,8 +968,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         assert {i for i, f in enumerate(req, 1) if f[0] == 'parse-xml'} <= PREFIX_CASES[case].keys(), 'wrong prefix schedule'
     context_number, modules, copies = 1, None, {}
     instrumented = rows[0]['allocation_scope'] == 'every-allocation'
-    verbose = any('nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
-    compared = {}
+    # Legacy offline traces may have no launch metadata. Live callers
+    # supply the requested mode even if every copy hook disappeared.
+    verbose = events if events is not None else any(
+        'nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
+    compared, history, captures = {}, [], {}
     replay = comparison or Comparison()
     checking = any(f[0] in ('equal', 'read-instance', 'read-value') for f in req)
     previous, provenance, labels, retired, table_owners, serials = {}, {}, {}, set(), {}, {}
@@ -967,11 +1050,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     expected = 0
                 assert (winner, row['rc']) == (expected, 0 if expected else 5), 'wrong cursor selection'
             else:
-                replay.start(completed_nodes, schemas)
-                try:
-                    assert (winner, row['rc']) == replay.selection(row), 'wrong instance selection'
-                except PrefixComparison:
-                    pass  # G2b compares opaque XML and mixed values separately.
+                calls = [tuple(c) for c in row['comparisons']] if 'comparisons' in row else None
+                replay.start(completed_nodes, schemas, calls)
+                assert (winner, row['rc']) == replay.selection(row), 'wrong instance selection'
+                assert replay.used == len(calls or ()), 'extra selection comparison'
+                public_operand(row, completed_nodes, history, instrumented)
+                history.clear()
             position = operation, winner, row['next_generation'], schema, safe
             if not start:
                 assert (row['rc'], winner) == (5, 0), 'null sibling must return ENOTFOUND'
@@ -999,7 +1083,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                         for k, v in t.items() if k not in ('identity', 'continuity')}
             references = {'from_generation', 'prev_generation', 'generation', 'start_generation', 'target_generation', 'left_generation', 'right_generation', 'winner', 'current_parent', 'next_generation', 'queried_parent', 'target', 'supplied', 'schema_winner', 'instance_winner', 'value_winner'}
             if project and event not in ('read.compare', 'allocation.address-reuse', 'table.address-reuse'):
-                normalized[operation, event + '.complete'] = {k: read_ref(v) if k in references else read_table(v) if k in ('before', 'after') else v for k, v in row.items()}
+                normalized[operation, event + '.complete'] = {k: read_ref(v) if k in references else read_table(v) if k in ('before', 'after') else v for k, v in row.items() if k not in ('comparisons', 'temporary', 'observed')}
             if event in ('read.null', 'read.schema'):
                 fields = req[operation - 1]
                 assert fields[0] == ('schema' if event == 'read.schema' else 'null-reads'), 'read at wrong operation'
@@ -1102,14 +1186,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     calls = [(r['left'], r['right'], r['options']) for r in rows[compared[operation]+1:row_index]
                              if r['event'] == 'read.compare']
                 replay.start(completed_nodes, schemas, calls)
-                try:
-                    equal = replay.single(row['left_generation'], row['right_generation'], row['options'])
-                    assert replay.used == len(calls or ()), 'extra nested comparison'
-                    assert row['rc'] == (0 if equal else 11), 'wrong incremental equality'
-                except PrefixComparison:
-                    if calls:
-                        nested_comparisons(completed_nodes, row['left_generation'], row['right_generation'],
-                                           (dict(left=a, right=b) for a, b, _ in calls))
+                equal = replay.single(row['left_generation'], row['right_generation'], row['options'])
+                assert replay.used == len(calls or ()), 'extra nested comparison'
+                assert row['rc'] == (0 if equal else 11), 'wrong incremental equality'
                 normalized[operation, event] = (operation, row['rc'], *operands, row['options'])
             if event in ('read.schema', 'read.first-sibling'):
 
@@ -1214,11 +1293,14 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         if 'modules' in row:
             if modules is None:
                 assert operation == 0 or command, 'intermediate context inventory'
-                modules = row['modules']
+                modules = replay.modules[context_number] = row['modules']
                 if case: prefix_modules(modules, case, context_number)
             else:
                 assert row['modules'] == modules, 'module inventory drift'
         nodes = {n['generation']: n for n in row['nodes']}
+        if operation and fields[0] == 'read-value' and not command:
+            assert instrumented and operation not in results, 'unexpected value construction snapshot'
+            history.append((event, nodes))
         registry_schemas = {s['identity']: s for s in row['schemas']}
         assert len(registry_schemas) == len(row['schemas']), 'collapsed schema registry'
         assert set(registry_schemas) == set(range(1, len(registry_schemas) + 1)), 'invalid schema registry'
@@ -1231,10 +1313,6 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             assert record['module'] and record['name'] and record['nodetype'] > 0, 'incomplete schema descriptor'
             parent = record['parent']
             assert type(parent) is int and 0 <= parent < s, 'invalid compiled schema ancestry'
-            if 'dispatch' in record:
-                assert read_context_evidence and record['nodetype'] in (8, 16) and not record['dispatch'] & ~0x281, 'invalid dispatch'
-            elif checking:
-                assert record['nodetype'] not in (8, 16), 'missing comparison dispatch'
             key = (record['context'], record['module'], record['name'], record['nodetype'], current_schema_keys.get(parent))
             assert key not in unique_schemas, 'split compiled schema identity'
             unique_schemas.add(key)
@@ -1290,6 +1368,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 else:
                     assert {'first', 'tail', 'prefix_format', 'prefix_bound'} <= n.keys(), 'missing opaque state'
                     assert n.get('context_generation', 1) <= context_number and n['context'] == int(n.get('context_generation', 1) == context_number), 'wrong current prefix context'
+                if g in captures:
+                    assert_capture(n, captures[g])
+                    assert n.get('context_generation') == captures[g].get('context_generation'), 'capture context drift'
+                elif 'prefix_format' in n and (n['prefix_bound'] or n['prefix_format'] == 4) and copies.get(g, 0) == 0:
+                    captures[g] = n
                 if g in completed_nodes and 'prefix_format' in completed_nodes[g]:
                     assert_capture(n, completed_nodes[g])
                     assert n.get('context_generation') == completed_nodes[g].get('context_generation'), 'opaque context changed'
@@ -1414,7 +1497,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
             else:
                 assert row['output_handle'] == row['output_generation'] == 0, 'unrequested output binding'
+        assert not event.startswith('prefix.replace.'), 'unrequested merge hook'
         if event.startswith('prefix.copy.'):
+            assert verbose, 'copy hook outside events mode'
+            target = context_number if fields[0] == 'dup-to-context' else completed_nodes[row['source_generation']].get('context_generation', 1)
+            assert nodes[row['node_generation']].get('context_generation', 1) == target, 'wrong copy context'
             copy_observation(row, fields, nodes, completed_nodes, copies)
         if command:
             if event in PREPARED_OUTPUTS - {'child'} and row['output_generation'] and not row['rc']:
@@ -1427,6 +1514,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     copy_contract(row, fields, nodes, completed_nodes, completed_bindings, context_number, copies, verbose)
                 copies.clear()
             prefix_command(row, fields, nodes, completed_nodes, completed_bindings, context_number, case)
+            if event in ('equal', 'read-instance'): replay.diagnostics(row)
+            if event == 'read-value' and results[operation].get('temporary'):
+                g = results[operation]['temporary']
+                assert not nodes[g]['alive'] and nodes[g]['creation_operation'] == operation, 'unretired public target'
             if event in ('child', 'rewind', 'equal', 'read-value'):
                 assert all(nodes[g] == n for g, n in completed_nodes.items()), 'read changed operand state'
                 assert all(g in completed_nodes or not n['alive'] for g, n in nodes.items()), 'read added live operand'
@@ -1562,7 +1653,9 @@ if __name__ == '__main__':
     refs = {} if payload.get('project') else None
     script = bytes.fromhex(payload['script_hex']).decode('utf-8', 'surrogateescape')
     dirty = {}
-    result = validate(script, payload['rows'], refs, project=bool(payload.get('project')), read_context=payload.get('read_context'), dirty=dirty)
+    modes = {(): None, ('--events',): True, ('--quiet',): False}
+    result = validate(script, payload['rows'], refs, project=bool(payload.get('project')),
+                      read_context=payload.get('read_context'), dirty=dirty, events=modes[tuple(sys.argv[1:])])
     if refs is not None:
         def canonical(value):
             if isinstance(value, dict):

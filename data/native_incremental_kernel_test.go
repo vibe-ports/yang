@@ -4,7 +4,6 @@
 package data
 
 import (
-	"errors"
 	"fmt"
 	"unsafe"
 )
@@ -15,7 +14,7 @@ const (
 	compareOpaque   = 4
 )
 
-var errPrefixEvidence = errors.New("opaque schema or XML prefix evidence")
+type nativeXMLCompare func(*nativeHarness, nativeCursorRow, nativeCursorRow) (nativePrefixResult, error)
 
 // Only scalar identities survive a read. A direct-mapped collision costs a
 // miss, never an approximate match. Both page roots use the G1 undo boundary.
@@ -35,10 +34,14 @@ type nativeMemo struct {
 
 type nativeComparison struct {
 	nativeCursorView
-	memo      nativeMemo
-	remote    int
-	typedHash any
-	values    []any
+	memo       nativeMemo
+	remote     int
+	xml        nativeXMLCompare
+	calls      []any
+	used       int
+	diagnostic bool
+	typedHash  any
+	values     []any
 }
 
 // Start with a private copy of the roots. Publish only after the final
@@ -113,7 +116,9 @@ func (c *nativeComparison) probe(left, right, options int) (nativePair, bool, bo
 	if err != nil {
 		return p, false, false, err
 	}
-	if proof.pair == p {
+	// A recursive proof does not retain the ordered candidate callbacks.
+	// Revisit its children when a selection must check those callbacks.
+	if proof.pair == p && (c.calls == nil || options&compareFull == 0) {
 		c.memo.hits++
 		return p, true, proof.equal, nil
 	}
@@ -123,7 +128,7 @@ func (c *nativeComparison) probe(left, right, options int) (nativePair, bool, bo
 func (c *nativeComparison) save(p nativePair, equal bool, remote int) error {
 	// A nonlocal candidate, even one rejected in a collision chain, can
 	// change without changing this parent. Reprobe that path on each call.
-	if p.left < 0 || p.right < 0 || c.remote != remote {
+	if p.left < 0 || p.right < 0 || c.remote != remote || c.diagnostic {
 		return nil
 	}
 	dst, err := c.memo.proofs.touch(c.h, p.slot())
@@ -159,7 +164,11 @@ func (c *nativeComparison) operand(g, index int) (compareOperand, error) {
 		if err != nil {
 			return o, err
 		}
-		o.dispatch = cursorNumber(s, "dispatch")
+		flags, ok := s["dispatch"].(float64)
+		if !ok || (flags != 0 && flags != 1 && flags != 128 && flags != 129 && !(o.kind == 16 && flags == 512)) {
+			return o, fmt.Errorf("invalid schema dispatch for %d", o.schema)
+		}
+		o.dispatch = int(flags)
 	}
 	if g < 0 {
 		if err := c.h.pay(1); err != nil {
@@ -248,7 +257,12 @@ func (c *nativeComparison) shallow(a, b compareOperand, options int) (bool, erro
 	switch a.kind {
 	case 0:
 		if a.row["prefix_format"] == float64(3) || b.row["prefix_format"] == float64(3) {
-			return false, errPrefixEvidence
+			if c.xml == nil {
+				return false, fmt.Errorf("missing XML comparison context")
+			}
+			result, err := c.xml(c.h, a.row, b.row)
+			c.diagnostic = c.diagnostic || result.code != nativeOK
+			return result.rc == nativeOK, err
 		}
 		return c.same(a.row["opaque_value"].(string), b.row["opaque_value"].(string))
 	case 4, 8:
@@ -297,7 +311,17 @@ func (c *nativeComparison) single(left, right, options int) (bool, error) {
 			return false, err
 		}
 		if options&compareOpaque != 0 && (a.schema == 0 || b.schema == 0) {
-			return false, errPrefixEvidence
+			if (a.schema == 0) != (b.schema == 0) {
+				x, y := a, b
+				if x.schema != 0 {
+					x, y = y, x
+				}
+				same, err := c.same(x.row["opaque_name"].(string), y.row["schema"].(string))
+				if err != nil || !same {
+					return false, err
+				}
+			}
+			return false, fmt.Errorf("unsupported opaque schema resolution")
 		}
 		same, err := c.schemaMatch(a.schema, b.schema, stack == nil)
 		if err != nil || !same {
@@ -450,7 +474,7 @@ func (c *nativeComparison) find(start, target int) (int, error) {
 			}
 			left, right = target, g
 		}
-		match, err := c.single(left, right, options)
+		match, err := c.callback(left, right, options)
 		if err != nil {
 			return 0, err
 		}
@@ -492,7 +516,7 @@ func (c *nativeComparison) bucket(table nativeCursorRow, owner int, t compareOpe
 		}
 		var ok bool
 		if t.kind == 16 || t.kind == 8 {
-			ok, err = c.single(t.generation, g, 0)
+			ok, err = c.callback(t.generation, g, 0)
 		} else {
 			ok, err = c.schemaMatch(t.schema, cursorNumber(n, "schema_identity"), true)
 		}
@@ -504,6 +528,65 @@ func (c *nativeComparison) bucket(table nativeCursorRow, owner int, t compareOpe
 		}
 	}
 	return 0, nil
+}
+
+// A typed target has no persistent generation. -1 identifies either
+// operand of a public comparison that uses this temporary.
+func (c *nativeComparison) callback(left, right, options int) (bool, error) {
+	if c.calls != nil {
+		if err := c.h.pay(1); err != nil {
+			return false, err
+		}
+		if c.used >= len(c.calls) {
+			return false, fmt.Errorf("missing selection callback")
+		}
+		call, ok := c.calls[c.used].([]any)
+		if !ok || len(call) != 3 || call[0] != float64(max(-1, left)) || call[1] != float64(max(-1, right)) || call[2] != float64(options) {
+			return false, fmt.Errorf("wrong selection callback %d", c.used)
+		}
+		c.used++
+	}
+	return c.single(left, right, options)
+}
+
+func (c *nativeComparison) constructor(row, typed nativeCursorRow) (nativeStatus, error) {
+	rc, ok := typed["rc"].(float64)
+	code := int(rc) &^ 128
+	if !ok || rc != float64(int(rc)) || rc != 0 && (code <= 0 || code > 12 || code == 1 || code == 6) {
+		return 0, fmt.Errorf("invalid constructor status %v", rc)
+	}
+	if c.calls != nil {
+		actual, ok := row["observed"].(nativeCursorRow)
+		temporary, valid := row["temporary"].(float64)
+		if !ok || !valid || actual["rc"] != rc || (temporary == 0) != (rc != 0) || temporary < 0 || temporary >= 65536 || actual["hash"] != typed["hash"] {
+			return 0, fmt.Errorf("inconsistent public constructor")
+		}
+		if rc == 0 {
+			values, ok := actual["values"].([]any)
+			scratch, valid := typed["values"].([]any)
+			if !ok || !valid || len(values) != len(scratch) {
+				return 0, fmt.Errorf("invalid public arity")
+			}
+			for i, item := range values {
+				if err := c.h.pay(1); err != nil {
+					return 0, err
+				}
+				a, ok := item.(string)
+				b, valid := scratch[i].(string)
+				if !ok || !valid {
+					return 0, fmt.Errorf("invalid public bytes")
+				}
+				same, err := c.same(a, b)
+				if err != nil {
+					return 0, err
+				}
+				if !same {
+					return 0, fmt.Errorf("wrong public key %d", i)
+				}
+			}
+		}
+	}
+	return nativeStatus(rc), nil
 }
 
 func (c *nativeComparison) selection(row nativeCursorRow) (int, nativeStatus, error) {
@@ -530,11 +613,9 @@ func (c *nativeComparison) selection(row nativeCursorRow) (int, nativeStatus, er
 		if !ok {
 			return 0, nativeOK, fmt.Errorf("missing typed target")
 		}
-		if status := cursorNumber(typed, "rc"); status != 0 {
-			if status < 0 || status >= 16 {
-				return 0, nativeOK, fmt.Errorf("invalid constructor status %d", status)
-			}
-			return 0, nativeStatus(status), nil
+		status, err := c.constructor(row, typed)
+		if err != nil || status != nativeOK {
+			return 0, status, err
 		}
 		c.values = typed["values"].([]any)
 		c.typedHash = typed["hash"]

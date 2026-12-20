@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func nativePrefixRequest(t *testing.T, name string) string {
@@ -90,10 +91,10 @@ func TestNativePrefixRequiredEvidence(t *testing.T) {
 // generation. Aliases, copies and reused handles all use the generation
 // bound by read.equal, never the node's original script label.
 type nativePrefixEvidence struct {
-	current int
-	modules map[int][]nativePrefixModule
-	work    workCounter
-	calls   int
+	current           int
+	modules           map[int][]nativePrefixModule
+	diagnostics, logs []any
+	calls             int
 }
 
 func (e *nativePrefixEvidence) observe(row nativeDriverResult) error {
@@ -162,60 +163,31 @@ func (e *nativePrefixEvidence) operand(n map[string]any) (nativePrefixValue, err
 	return v, nil
 }
 
-func (e *nativePrefixEvidence) equal(raw, snapshot map[string]any, nodes map[float64]map[string]any) error {
-	x, y := raw["left_generation"].(float64), raw["right_generation"].(float64)
-	options := int(raw["options"].(float64))
-	// Native NULL, compiled schema and LYD_COMPARE_OPAQ schema resolution
-	// have separate contracts. Neither a child link nor a missing value
-	// determines whether a pair reaches the opaque XML branch.
-	if x == 0 || y == 0 || options&4 != 0 {
-		return nil
+// Resolve at the native value comparison, including nested lookups. The
+// outer traversal decides whether to advance, descend, or stop.
+func (e *nativePrefixEvidence) compare(h *nativeHarness, a, b nativeCursorRow) (nativePrefixResult, error) {
+	if e == nil {
+		return nativePrefixResult{}, fmt.Errorf("missing prefix inventory")
 	}
-	a, b := nodes[x], nodes[y]
-	if a["schema"] != nil || b["schema"] != nil {
-		return nil
-	}
-	if a["prefix_format"] != float64(3) && b["prefix_format"] != float64(3) {
-		return nil
-	}
-	walk := nativePrefixWalk{remaining: 4096}
-	result, err := e.compareNodes(a, b, nodes, options&1 != 0, &walk)
-	if err != nil {
-		return err
-	}
-	if walk.compiled {
-		// All preceding opaque values matched. The remaining compiled
-		// subtree verdict and its diagnostics stay in the peer projection.
-		return nil
-	}
-	diagnostics, logs := []any{}, []any{}
-	if result.code != nativeOK {
-		msg := hex.EncodeToString([]byte(result.message))
-		diagnostics = append(diagnostics, map[string]any{"msg": msg, "code": float64(result.code), "context_generation": float64(result.context)})
-		logs = append(logs, map[string]any{"msg": msg, "code": float64(result.code), "level": float64(0), "line": float64(0)})
-	}
-	if raw["rc"] != float64(result.rc) || !reflect.DeepEqual(snapshot["diagnostics"], diagnostics) || !reflect.DeepEqual(snapshot["logs"], logs) {
-		return fmt.Errorf("prefix comparison %v: Go %+v, native rc=%v diagnostics=%v logs=%v", raw["operation"], result, raw["rc"], snapshot["diagnostics"], snapshot["logs"])
-	}
-	return nil
-}
-
-type nativePrefixWalk struct {
-	remaining int
-	compiled  bool
-}
-
-// Compare opaque descendants in sibling order after the parent value.
-// Each link consumes the shared allowance, including empty child values.
-func (e *nativePrefixEvidence) compareNodes(a, b map[string]any, nodes map[float64]map[string]any, recursive bool, walk *nativePrefixWalk) (nativePrefixResult, error) {
-	if walk.remaining == 0 {
-		return nativePrefixResult{}, newNativeHarness(&e.work).refuse("comparison traversal limit")
-	}
-	walk.remaining--
-	pay := nativePrefixPay(newNativeHarness(&e.work).pay)
-	unequal := nativePrefixResult{rc: nativeUnequal}
-	if a["hash"] != b["hash"] {
-		return unequal, nil
+	for _, n := range [...]nativeCursorRow{a, b} {
+		charge := len(n["opaque_value"].(string))
+		entries := nativeEvidenceArray(n["prefixes"])
+		if count := uint64(len(entries)); count != 0 {
+			if err := h.alloc(count*uint64(unsafe.Sizeof(nativePrefixNamespace{})), count); err != nil {
+				return nativePrefixResult{}, err
+			}
+		}
+		for _, entry := range entries {
+			if err := h.pay(1); err != nil {
+				return nativePrefixResult{}, err
+			}
+			ns := entry.(nativeCursorRow)
+			prefix, _ := ns["prefix"].(string)
+			charge += len(prefix) + len(ns["uri"].(string))
+		}
+		if err := h.pay(uint64(charge)); err != nil {
+			return nativePrefixResult{}, err
+		}
 	}
 	left, err := e.operand(a)
 	if err != nil {
@@ -225,34 +197,32 @@ func (e *nativePrefixEvidence) compareNodes(a, b map[string]any, nodes map[float
 	if err != nil {
 		return nativePrefixResult{}, err
 	}
+	return e.values(nativePrefixPay(h.pay), left, right)
+}
+
+func (e *nativePrefixEvidence) values(pay nativePrefixPay, left, right nativePrefixValue) (nativePrefixResult, error) {
 	e.calls++
 	result, err := pay.compare(&left, &right)
-	if err != nil || result.rc != nativeOK || !recursive {
-		return result, err
+	if err != nil {
+		return nativePrefixResult{}, err
 	}
-	x, y := a["first"].(float64), b["first"].(float64)
-	for x != 0 && y != 0 {
-		if err := pay(1); err != nil {
-			return nativePrefixResult{}, err
-		}
-		a, b = nodes[x], nodes[y]
-		if a["schema"] != nil || b["schema"] != nil {
-			if a["schema"] == nil || b["schema"] == nil {
-				return unequal, nil
-			}
-			walk.compiled = true
-			return result, nil
-		}
-		result, err = e.compareNodes(a, b, nodes, true, walk)
-		if err != nil || result.rc != nativeOK || walk.compiled {
-			return result, err
-		}
-		x, y = a["next"].(float64), b["next"].(float64)
-	}
-	if x != y {
-		return unequal, nil
+	if result.code != nativeOK {
+		msg := hex.EncodeToString([]byte(result.message))
+		e.diagnostics = append(e.diagnostics, map[string]any{"msg": msg, "code": float64(result.code), "context_generation": float64(result.context)})
+		e.logs = append(e.logs, map[string]any{"msg": msg, "code": float64(result.code), "level": float64(0), "line": float64(0)})
 	}
 	return result, nil
+}
+
+func (e *nativePrefixEvidence) check(op int, snapshot nativeCursorRow) error {
+	if e == nil {
+		return nil
+	}
+	if !reflect.DeepEqual(snapshot["diagnostics"], append([]any{}, e.diagnostics...)) || !reflect.DeepEqual(snapshot["logs"], append([]any{}, e.logs...)) {
+		return fmt.Errorf("prefix comparison %d: unexpected diagnostics or logs", op)
+	}
+	e.diagnostics, e.logs = nil, nil
+	return nil
 }
 
 func TestNativePrefixLive(t *testing.T) {

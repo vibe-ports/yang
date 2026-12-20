@@ -25,6 +25,7 @@ import (
 type nativeDriverResult struct {
 	Evidence  json.RawMessage `json:"-"`
 	bootstrap json.RawMessage
+	mode      string // Launch option, independent of the returned event inventory.
 	raw       map[string]any
 
 	Modules []struct {
@@ -357,7 +358,7 @@ func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose 
 		t.Fatal(err)
 	}
 	ready := 0
-	if err := nativeValidateEvidence(script, raw); err != nil {
+	if _, err := nativeIdentityEvidenceRunMode(script, raw, false, nil, options[0]); err != nil {
 		t.Fatal(err)
 	}
 	var results []nativeDriverResult
@@ -367,6 +368,7 @@ func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose 
 			t.Fatal(err)
 		}
 		r.bootstrap = raw[0]
+		r.mode = options[0]
 		if r.Event == "driver.ready.actual-children-callback" {
 			ready++
 			if ready != 1 || r.Operation != 0 || len(results) != 0 {
@@ -424,6 +426,10 @@ func nativeIdentityEvidenceRun(script string, rows []json.RawMessage, project bo
 }
 
 func nativeIdentityEvidenceRunContext(script string, rows []json.RawMessage, project bool, readContext *bool) (nativeIdentityEvidence, error) {
+	return nativeIdentityEvidenceRunMode(script, rows, project, readContext, "")
+}
+
+func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, project bool, readContext *bool, mode string) (nativeIdentityEvidence, error) {
 	var result nativeIdentityEvidence
 	payload, err := nativeEvidencePayload(script, rows, project, readContext, nativeStdoutBudget)
 	if err != nil {
@@ -433,6 +439,9 @@ func nativeIdentityEvidenceRunContext(script string, rows []json.RawMessage, pro
 	defer cancel()
 	//nolint:gosec // Fixed repository validator receives local test evidence.
 	cmd := exec.CommandContext(ctx, "python3", filepath.Join("..", "conformance", "oracle", "native_registration", "identity.py"))
+	if mode != "" {
+		cmd.Args = append(cmd.Args, mode)
+	}
 	cmd.Stdin = bytes.NewReader(payload)
 	out, err := nativeCommandOutput(cmd)
 	if err != nil {
@@ -441,16 +450,33 @@ func nativeIdentityEvidenceRunContext(script string, rows []json.RawMessage, pro
 	if !project {
 		return result, nil
 	}
+	return nativeDecodeProjection(script, out, rows)
+}
+
+func nativeDecodeProjection(script string, out []byte, rows []json.RawMessage) (nativeIdentityEvidence, error) {
+	var result nativeIdentityEvidence
 	if !utf8.Valid(out) {
 		return result, fmt.Errorf("invalid UTF-8 in native identity projection")
 	}
 	if err := nativeUniqueJSON(out); err != nil {
 		return result, err
 	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(out, &fields); err != nil {
+		return result, err
+	}
+	if len(fields) != 3 || fields["states"] == nil {
+		return result, fmt.Errorf("invalid projection fields")
+	}
+	for _, k := range []string{"dirty", "refs"} {
+		if err := projectionKeys(fields[k], k == "refs"); err != nil {
+			return result, err
+		}
+	}
 	if err := json.Unmarshal(out, &result); err != nil {
 		return result, err
 	}
-	return result, nil
+	return result, result.check(script, rows)
 }
 
 func TestNativeIdentitySweep(t *testing.T) {

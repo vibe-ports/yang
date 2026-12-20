@@ -307,17 +307,15 @@ func TestNativePrefixScannerNumbers(t *testing.T) {
 // evidence call site with one byte left on its hash allowance.
 func TestNativePrefixOperandOrder(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
-		model := nativePrefixEvidence{modules: map[int][]nativePrefixModule{1: {}}, work: workCounter{hashLimit: 1}}
-		a, b := "ff", strings.Repeat("61", 255)
+		model := nativePrefixEvidence{}
+		work := workCounter{hashLimit: 1}
+		a, b := nativePrefixValue{xml: true, text: "\xff"}, nativePrefixValue{xml: true, text: strings.Repeat("a", 255)}
 		if reverse {
 			a, b = b, a
 		}
-		node := func(value string) map[string]any {
-			return map[string]any{"opaque_value": value, "context_generation": float64(1), "prefix_format": float64(3), "first": float64(0)}
-		}
-		err := model.equal(map[string]any{"left_generation": float64(1), "right_generation": float64(2), "options": float64(0), "rc": float64(11)}, map[string]any{"diagnostics": []any{}, "logs": []any{}}, map[float64]map[string]any{1: node(a), 2: node(b)})
-		if (reverse && !errors.Is(err, yang.ErrBudget)) || (!reverse && err != nil) || model.work.hashUsed != 1 || model.calls != 1 {
-			t.Fatalf("wrong prefix scan order reverse=%v work=%d calls=%d err=%v", reverse, model.work.hashUsed, model.calls, err)
+		_, err := model.values(nativePrefixPay(newNativeHarness(&work).pay), a, b)
+		if (reverse && !errors.Is(err, yang.ErrBudget)) || (!reverse && err != nil) || work.hashUsed != 1 || model.calls != 1 {
+			t.Fatalf("wrong prefix scan order reverse=%v work=%d calls=%d err=%v", reverse, work.hashUsed, model.calls, err)
 		}
 	}
 }

@@ -200,7 +200,7 @@ def prefix_scanner():
     print(json.dumps({'native_value_prefix': True, 'builds': 2}))
 
 
-def normalized_reads(name, rows, *, project=True):
+def normalized_reads(name, rows, *, project=True, events=None):
     script = request_script(name)
     if name in REFUSALS: script = accepted_prefix(name)
     if name in ('invalid-capacity', 'invalid-mode'):
@@ -208,7 +208,7 @@ def normalized_reads(name, rows, *, project=True):
     if name in PREFIX_RESULTS:
         assert '# prefix-case ' + name.split('/')[1] in script.split('\n')[:2], 'missing case descriptor'
         prefix_outcomes(name, rows)
-    return validate(script, rows, project=project)
+    return validate(script, rows, project=project, events=events)
 
 
 def lookup_results(rows, name, evidence=None):
@@ -322,21 +322,21 @@ def compared_results(name, rows, evidence=None):
             [value for (op, event), value in evidence.items() if event in ("read.first-sibling", "read.instance", "read.opaque", "read.null")])
 
 
-def compare_control(name, rc, rows, plain_rc, plain_rows, stopped=True):
+def compare_control(name, rc, rows, plain_rc, plain_rows, stopped=True, *, events=None):
     expected_rc = 4 if name in REFUSALS | {"invalid-capacity", "invalid-mode"} else 0
     assert rc == plain_rc == expected_rc, (name, "control exit status")
     # Reject incomplete schedules before walking their retained history. Reuse
     # the two complete projections within this call; never cache mutable traces.
     assert completed_replay(name, rows, stopped) == completed_replay(name, plain_rows, stopped), (name, "completed command results changed")
-    left, right = normalized_reads(name, rows), normalized_reads(name, plain_rows)
+    left, right = normalized_reads(name, rows, events=events), normalized_reads(name, plain_rows)
     assert left == right, (name, "control identity evidence changed")
     entry_comparisons(name, rows)
     assert compared_results(name, rows, left) == compared_results(name, plain_rows, right), (name, "control results changed")
 
 
-def control_equal(name, rc, rows, stopped=True):
+def control_equal(name, rc, rows, stopped=True, *, events=None):
     plain_rc, plain_rows = run(name, unmodified=True)
-    compare_control(name, rc, rows, plain_rc, plain_rows, stopped)
+    compare_control(name, rc, rows, plain_rc, plain_rows, stopped, events=events)
     from evidence_test import request_substitutions
     script = accepted_prefix(name) if name in REFUSALS else request_script(name)
     if name in ("invalid-capacity", "invalid-mode"): script = ''
@@ -346,7 +346,7 @@ def control_equal(name, rc, rows, stopped=True):
     # equal empty sets were the original false-positive class.
     def rejected(label, left, right):
         try:
-            compare_control(name, rc, left, plain_rc, right, stopped)
+            compare_control(name, rc, left, plain_rc, right, stopped, events=events)
         except (AssertionError, KeyError, IndexError):
             print(json.dumps({"negative_evidence": label, "case": name, "rejected": True}))
         else:
@@ -510,7 +510,7 @@ def compare_custom(script, rows, plain_rows):
     completion(script, rows)
     completion(script, plain_rows)
     """Custom schemas use the same full validator, without fixed-case counts."""
-    assert validate(script, rows) == validate(script, plain_rows), 'custom schema evidence differs'
+    assert validate(script, rows, read_context=True) == validate(script, plain_rows, read_context=True), 'custom schema evidence differs'
     fields = requests(script)
     for row in rows:
         for node in row.get('nodes', []):
@@ -1289,7 +1289,7 @@ def main():
         prefix_scanner()
         for name in PREFIX_RESULTS:
             rc, rows = run(name, '--events')
-            control_equal(name, rc, rows)
+            control_equal(name, rc, rows, events=True)
         for case in ('read-request-binding', 'read-success-payload', 'output-invalid-xml', 'read-empty-parser',
                      'read-detached-candidate'):
             name = 'read/' + case

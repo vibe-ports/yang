@@ -134,6 +134,7 @@ def excluded(row, path, script):
         return 'instrumented intermediate snapshot'
     if event in ('read.compare', 'allocation.address-reuse', 'table.address-reuse'):
         return 'instrumented callback/reuse notice'
+    if path[0] in ('comparisons', 'observed', 'temporary'): return 'instrumented public call, checked by replay'
     if path == ('allocation_scope',): return 'coverage claim differs by build'
     if path[0] in ('node_count', 'table_count', 'tables'): return 'observer lifetime registry'
     if path[0] == 'nodes' and len(path) > 1:
@@ -402,7 +403,7 @@ BYTE_REQUESTS = (
     ('find-name', 'opaque 1 0 u A\nopaq-find 1 @\n', 0),
     ('schema-value', 'root 1 c\nterm 2 1 p A\nread-schema 2 2 1 @\n', 4),
     ('instance-value', 'root 1 c\nterm 2 1 p A\nread-instance 2 2 1 @\n', 4),
-    ('read-value', 'root 1 c\nterm 2 1 p A\nread-value 2 2 1 @\n', 0),
+    ('read-value', 'root 1 c\nterm 2 1 ll A\nread-value 2 2 1 @\n', 0),
     ('read-name', 'opaque 1 0 u A\nread-opaque 1 1 0 @\n', 0),
     ('json-value', 'parse 1 {"m:c":{"p":"@"}}\n', 0),
     ('json-name', 'parse 1 {"m:@":{}}\n', 0),
@@ -429,6 +430,9 @@ def byte_arguments():
                         input=script.encode('utf-8', 'surrogateescape'), capture_output=True, timeout=30, check=False)
                     assert result.returncode == status, (label, plain, result.returncode, result.stderr)
                     rows = decode_rows(result.stdout)
+                    if label == 'read-value':
+                        target = next(r['typed'] for r in rows if r['event'] == 'read.selection.value')
+                        assert target['rc'] or target['values'] == [value.hex()]
                     prefix = script if not status else '\n'.join(script.split('\n')[:-2]) + '\n'
                     peers.append(validate(prefix, rows, read_context=read))
             assert all(peer == peers[0] for peer in peers[1:]), ('non-UTF-8 peers differ', label, value)

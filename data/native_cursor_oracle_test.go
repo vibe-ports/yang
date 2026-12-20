@@ -7,7 +7,6 @@ package data
 
 import (
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,10 +84,10 @@ func (v nativeCursorView) observer(before, row nativeCursorRow) error {
 }
 
 func (c nativeCursor) observe(h *nativeHarness, before nativeCursorRow, row nativeDriverResult) (nativeCursor, error) {
-	return c.observeWith(h, before, row, &nativeMemo{})
+	return c.observeWith(h, before, row, &nativeMemo{}, nil)
 }
 
-func (c nativeCursor) observeWith(h *nativeHarness, before nativeCursorRow, row nativeDriverResult, memo *nativeMemo) (nativeCursor, error) {
+func (c nativeCursor) observeWith(h *nativeHarness, before nativeCursorRow, row nativeDriverResult, memo *nativeMemo, prefixes *nativePrefixEvidence) (nativeCursor, error) {
 	v := nativeCursorView{h, nativeEvidenceArray(before["nodes"]), nativeEvidenceArray(before["schemas"])}
 	raw := row.raw
 	if row.Event != "read.cursor" {
@@ -141,20 +140,25 @@ func (c nativeCursor) observeWith(h *nativeHarness, before nativeCursorRow, row 
 		}
 	case "read.selection.instance", "read.selection.value":
 		err = memo.touch(v, func(probe *nativeComparison) error {
+			probe.xml = prefixes.compare
+			probe.calls, _ = raw["comparisons"].([]any)
+			wantCalls := before["allocation_scope"] == "every-allocation" && (row.Event == "read.selection.instance" || raw["typed"] != nil)
+			if wantCalls != (probe.calls != nil) {
+				return fmt.Errorf("wrong public comparison lane")
+			}
 			var e error
 			result.current, rc, e = probe.selection(raw)
 			if e != nil {
 				return e
+			}
+			if probe.used != len(probe.calls) {
+				return fmt.Errorf("extra selection callback")
 			}
 			if rc != row.RC || result.current != winner {
 				return fmt.Errorf("wrong instance selection %d, want %d", winner, result.current)
 			}
 			return nil
 		})
-		if errors.Is(err, errPrefixEvidence) {
-			// The G2b XML value lane owns this representation.
-			return nativeCursor{selection: row.Operation, current: winner, saved: cursorNumber(raw, "next_generation")}, nil
-		}
 		if err != nil {
 			return c, err
 		}
@@ -256,9 +260,10 @@ func TestNativeCursorEvidence(t *testing.T) {
 	}
 }
 
-func (m *nativeMemo) equality(h *nativeHarness, before, row nativeCursorRow) error {
+func (m *nativeMemo) equality(h *nativeHarness, before, row nativeCursorRow, prefixes *nativePrefixEvidence) error {
 	v := nativeCursorView{h, nativeEvidenceArray(before["nodes"]), nativeEvidenceArray(before["schemas"])}
-	err := m.touch(v, func(c *nativeComparison) error {
+	return m.touch(v, func(c *nativeComparison) error {
+		c.xml = prefixes.compare
 		equal, err := c.single(cursorNumber(row, "left_generation"), cursorNumber(row, "right_generation"), cursorNumber(row, "options"))
 		if err != nil {
 			return err
@@ -272,8 +277,4 @@ func (m *nativeMemo) equality(h *nativeHarness, before, row nativeCursorRow) err
 		}
 		return nil
 	})
-	if errors.Is(err, errPrefixEvidence) {
-		return nil
-	}
-	return err
 }

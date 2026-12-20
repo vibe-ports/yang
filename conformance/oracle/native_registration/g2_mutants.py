@@ -32,7 +32,8 @@ REJECTIONS = {
  'reversed-prefix-kernel': 'wrong prefix scan order',
  'reversed-native-equality': 'wrong native comparison order',
  'dropped-terminal-table-continuity': 'accepted terminal table replacement',
- 'dropped-terminal-snapshot': 'accepted changed terminal snapshot',
+ 'dropped-terminal-snapshot': 'missing projection [0-9]+ identity.state',
+ 'dropped-terminal-value': 'accepted changed terminal snapshot',
  'missing-read-completion': 'incomplete native replay',
  'empty-equality-registry': 'accepted incomplete equality identities',
  'ignored-current-hash': 'accepted changed current operand hash',
@@ -276,17 +277,27 @@ native_driver_mutant('current-context-cleanup',
 # unmodified positive controls must still run and the named regression must fail.
 identity = (aux / 'identity.py').read_text()
 shape_line = "        shape(row, command or event == 'driver.ready.actual-children-callback', read_context_evidence)"
-selection_begin = identity.index("        if event.startswith('read.selection.'):")
-selection_end = identity.index("        if 'nodes' not in row:", selection_begin)
+# Remove only the selection table checks. Keep the public lookup,
+# ordered callback replay and per-command diagnostic setup intact.
+selection_begin = identity.index("            expected = completed_nodes[owner].get('table'", identity.index("        if event.startswith('read.selection.'):"))
+selection_end = identity.index("            winner = row['winner']", selection_begin)
+assert 'wrong selection storage/identity/continuity' in identity[selection_begin:selection_end]
 selection_unchecked = identity[:selection_begin] + identity[selection_end:]
 selection_unchecked = selection_unchecked.replace(shape_line, "        if not event.startswith('read.selection.'):\n    " + shape_line)
+# In the payload-dispatch mutant a fake snapshot bypasses replay.start.
+# Initialize its empty diagnostic list so only contract rejection counts.
+payload_dispatch = identity.replace(shape_line, "        if event != 'read.equal':\n    " + shape_line)
+payload_dispatch = payload_dispatch.replace('    replay = comparison or Comparison()',
+                                           '    replay = comparison or Comparison()\n    replay.errors = []')
 mutants = (
     ('dropped-terminal-table-continuity', identity.replace('if command or boundary_snapshot:', 'if command:')
         .replace("if boundary_snapshot and event in STABLE_STORAGE_BOUNDARIES | {'boundary.retained-dangling-links', 'boundary.new-null'}:", 'if False:')
         .replace("if (command or boundary_snapshot) and (event in STABLE_STORAGE_BOUNDARIES or req[operation - 1][0] in STABLE_STORAGE_COMMANDS):", 'if command and event in STABLE_STORAGE_COMMANDS:'), '^TestNativeTerminalTableContinuity$'),
-    ('dropped-terminal-snapshot', identity.replace('if command or operation == 0 or terminal_snapshot:', 'if command or operation == 0:'), '^TestNativeTerminalSnapshotEvidence/.*/.*/value$'),
+    ('dropped-terminal-snapshot', identity.replace('if command or operation == 0 or terminal_snapshot:', 'if command or operation == 0:'), '^TestNativeTerminalSnapshotEvidence/.*/coverage$'),
+    ('dropped-terminal-value', identity.replace("n.get('schema'), n.get('value'), n.get('flags'),",
+        "n.get('schema'), None if terminal_snapshot else n.get('value'), n.get('flags'),"), '^TestNativeTerminalSnapshotEvidence/.*/.*/value$'),
     ('unchecked-selection-identities', selection_unchecked, '^TestNativeG2SelectionContract/(identity|occurrence)/delete$'),
-    ('payload-dispatched-equality', identity.replace(shape_line, "        if event != 'read.equal':\n    " + shape_line), '^TestNativeG2EqualityResultContract/add-nodes$'),
+    ('payload-dispatched-equality', payload_dispatch, '^TestNativeG2EqualityResultContract/add-nodes$'),
     ('dropped-opaque-state', identity.replace('def assert_capture(node, expected):', 'def assert_capture(node, expected):\n    return').replace("n.get('opaque_name'), n.get('opaque_module'), n.get('opaque_prefix'), n.get('opaque_value')", 'None, None, None, None'), '^TestNativeG2OpaqueOperandContract$'),
     ('dropped-context-metadata', identity.replace("row.get('modules')", 'None').replace("n['metadata'],", '[],') , '^TestNativeG2ContextMetadataContract/.*/.*/mutate$'),
     ('dropped-bootstrap-channels', identity.replace("(row['event'], row['rc'], row.get('modules'),", "(row['event'], row['rc'] if operation else 0, row.get('modules'),").replace("messages(row['diagnostics']), messages(row.get('logs', [])),", "messages(row['diagnostics']) if operation else [], messages(row.get('logs', [])) if operation else [],"), '^TestNativeG2BootstrapChannelsContract/.*/mutate$'),

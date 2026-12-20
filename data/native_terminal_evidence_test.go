@@ -50,9 +50,11 @@ func TestNativeTerminalSnapshotEvidence(t *testing.T) {
 				}
 				return reflect.DeepEqual(x.projection, y.projection)
 			}
-			if !compare(t, left, right) {
-				t.Fatal("accepted control differs")
-			}
+			t.Run("coverage", func(t *testing.T) {
+				if !compare(t, left, right) {
+					t.Fatal("accepted control differs")
+				}
+			})
 			for _, side := range []string{"instrumented", "unmodified"} {
 				for _, field := range []string{"rc", "diagnostic", "value"} {
 					t.Run(side+"/"+field, func(t *testing.T) {

@@ -197,12 +197,25 @@ BOUNDARIES = frozenset('boundary.' + x for x in ('tombstoned-handle', 'tombstone
 
 
 def typed_target(value):
-    assert isinstance(value, dict) and type(value.get('rc')) is int and 0 <= value['rc'] < 16
+    assert type(value) is dict and type(value.get('rc')) is int
+    # LY_EPLUGIN qualifies a real error. Scratch refuses LY_EMEM/LY_EINT.
+    code = value['rc'] & ~128
+    assert not value['rc'] or (0 < code <= 12 and code not in (1, 6)), 'invalid constructor status'
     if value['rc']:
         record(value, {'rc': int})
     else:
         record(value, {'rc': int, 'hash': int, 'values': array(native_bytes)})
         assert 0 <= value['hash'] <= 0xffffffff and len(value['values']) <= 4096
+
+
+def schema(value, read):
+    fields = dict.fromkeys(('identity', 'context', 'parent', 'nodetype'), int) | {'module': native_bytes, 'name': native_bytes}
+    if read and type(value) is dict and value.get('nodetype') in (8, 16):
+        fields['dispatch'] = int
+    record(value, fields)
+    if 'dispatch' in fields:
+        flags = value['dispatch']
+        assert flags in (0, 1, 128, 129) or (value['nodetype'] == 16 and flags == 512), 'invalid dispatch'
 
 
 def shape(row, snapshot, read_context):
@@ -220,7 +233,10 @@ def shape(row, snapshot, read_context):
         if event == 'public.result' and row.get('rc') == 0:
             fields = fields | {'json': native_bytes}
         optional = {'json': native_bytes} if event == 'public.result' and row.get('rc') != 0 else {}
-        if event == 'read.selection.value': optional = {'typed': typed_target}
+        if event in ('read.selection.instance', 'read.selection.value'):
+            optional['comparisons'] = array(array(int))
+        if event == 'read.selection.value':
+            optional.update(typed=typed_target, observed=typed_target, temporary=int)
         record(row, fields, optional)
     else:
         assert event in SNAPSHOTS, 'unknown snapshot kind'
@@ -229,7 +245,7 @@ def shape(row, snapshot, read_context):
         required = common | dict.fromkeys(('rc', 'node_generation', 'source_generation', 'output_handle', 'output_generation', 'node_count', 'table_count'), int)
         required |= {'allocation_scope': str, 'nodes': array(lambda n: node(n, read_context, module_evidence)),
                      'bindings': array(lambda b: record(b, dict.fromkeys(('handle', 'generation', 'revision', 'operation'), int))),
-                     'schemas': array(lambda s: record(s, dict.fromkeys(('identity', 'context', 'parent', 'nodetype'), int) | {'module': native_bytes, 'name': native_bytes}, {'dispatch': int})),
+                     'schemas': array(lambda s: schema(s, read_context)),
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}

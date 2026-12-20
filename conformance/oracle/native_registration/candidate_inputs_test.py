@@ -88,14 +88,14 @@ def verify(driver, plain):
                 rc, before, accepted = run(prefix, schema_options)
                 assert rc == 0, (file.name, 'setup', rc)
                 completion(prefix, before)
-                validate(prefix, before)
+                validate(prefix, before, read_context=bool(schema_options))
                 if file.name in SECOND_LEADERS or file.name in LINEAR_MISSES or file.name == 'change-two-instances.calls':
                     check_selection(file.name, before)
                 rc, after, refused = run(script, schema_options)
                 if file.name in SINGLETON_CHANGES:
                     assert rc == 0, (file.name, mode, instrumented, rc)
                     completion(script, after)
-                    validate(script, after)
+                    validate(script, after, read_context=bool(schema_options))
                     check_singleton(file.name, before, after, instrumented and mode == '--events')
                     counts['singleton_changes'] += 1
                     continue

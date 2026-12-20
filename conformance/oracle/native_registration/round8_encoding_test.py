@@ -21,9 +21,22 @@ def main():
     spec = importlib.util.spec_from_file_location('probe_protocol', args.protocol)
     protocol = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(protocol)
+    for channel, layout in (('diagnostics', dict(context_generation=1)), ('logs', dict(level=0, line=0))):
+        for byte in (b'\xff', b'\xfe'):
+            for code, template, expected in (
+                (7, b'Internal error (first%s.c:10).', b'Internal error (first%s.c:10).'),
+                (6, b'Internal error (first%s.c:10).', b'Internal error.'),
+                (3, b'Invalid argument node%s (lyd_insert_hash_nr_impl()).',
+                    b'Invalid argument node%s (lyd_insert_hash()).')):
+                wire = (template % byte).hex()
+                item = dict(layout, code=code, msg=wire)
+                getattr(protocol, 'log' if channel == 'logs' else 'diagnostic')(item)
+                assert protocol.encoded(protocol.text(wire)) == wire
+                want = expected.replace(b'%s', byte)
+                assert protocol.messages([item]) == [dict(item, msg=want.hex())], (channel, byte, code)
     samples = ('Internal error (first.c:10).', 'Invalid argument node (lyd_insert_hash_nr_impl()).',
-               'Internal error (first\xff.c:10).', 'Internal error (first.c:10).\n',
-               'Invalid argument node\xff (lyd_insert_hash_nr_impl()).',
+               'Internal error (first\udcff.c:10).', 'Internal error (first.c:10).\n',
+               'Invalid argument node\udcff (lyd_insert_hash_nr_impl()).',
                'Invalid argument node (lyd_insert_hash_nr_impl()).\n')
     for channel in ('diagnostics', 'logs'):
         for value in samples:

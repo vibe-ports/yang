@@ -393,7 +393,11 @@ func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, termi
 		}
 		full = append(full, b)
 	}
-	identity, err := nativeIdentityProjection(script, full)
+	var mode string
+	if len(rows) > 0 {
+		mode = rows[0].mode
+	}
+	identity, err := nativeIdentityEvidenceRunMode(script, full, true, nil, mode)
 	if err != nil {
 		return nativeCommandEvidence{}, err
 	}
@@ -510,17 +514,25 @@ func nativeG2Evidence(script string, rows []nativeDriverResult, wantCalls ...int
 		}
 		if row.Event == "read.equal" {
 			before := snapshots[row.Operation-1]
-			if err := memo.equality(work, before, raw); err != nil {
+			if err := memo.equality(work, before, raw, prefixes); err != nil {
 				return nil, fmt.Errorf("paid comparison %d: %w", row.Operation, err)
 			}
-			if err := unmetered.equality(public, before, raw); err != nil {
+			var observer *nativePrefixEvidence
+			if prefixes != nil {
+				independent := nativePrefixEvidence{current: prefixes.current, modules: prefixes.modules}
+				observer = &independent
+			}
+			if err := unmetered.equality(public, before, raw, observer); err != nil {
 				return nil, fmt.Errorf("Equal comparison %d: %w", row.Operation, err)
+			}
+			if err := observer.check(row.Operation, snapshots[row.Operation]); err != nil {
+				return nil, err
 			}
 		}
 		if row.Event == "read.cursor" || strings.HasPrefix(row.Event, "read.selection.") {
 			// The shared projection includes all normalized cursor fields.
 			// Independently replay the step on the preceding completed tree.
-			cursor, err = cursor.observeWith(work, snapshots[row.Operation-1], row, &memo)
+			cursor, err = cursor.observeWith(work, snapshots[row.Operation-1], row, &memo, prefixes)
 			if err != nil {
 				return nil, fmt.Errorf("cursor operation %d: %w", row.Operation, err)
 			}
@@ -533,17 +545,18 @@ func nativeG2Evidence(script string, rows []nativeDriverResult, wantCalls ...int
 			return nil, fmt.Errorf("missing result snapshot at %d", row.Operation)
 		}
 		result := map[string]any{"operation": row.Operation, "event": row.Event, "rc": row.RC}
-		if row.Event == "read.equal" && prefixes == nil {
+		if row.Event == "read.equal" || row.Event == "read.selection.instance" {
+			if err := prefixes.check(row.Operation, snapshot); err != nil {
+				return nil, err
+			}
+		}
+		if row.Event == "read.equal" {
 			// The paid and unmetered replays already resolved the pair by
 			// generation. Avoid reconstructing a registry for every read.
 			out = append(out, result)
 			continue
 		}
-		// Resolve equality operands in the state that entered the call.
 		state := snapshot
-		if row.Event == "read.equal" && row.Operation > 1 {
-			state = snapshots[row.Operation-1]
-		}
 		nodes, ok := state["nodes"].([]any)
 		if !ok {
 			return nil, fmt.Errorf("missing identity registry")
@@ -573,11 +586,6 @@ func nativeG2Evidence(script string, rows []nativeDriverResult, wantCalls ...int
 				return nil, fmt.Errorf("unbound/retired generation %v", g)
 			}
 			return id, nil
-		}
-		if row.Event == "read.equal" && prefixes != nil {
-			if err := prefixes.equal(raw, snapshot, registry); err != nil {
-				return nil, err
-			}
 		}
 		if row.Event != "read.equal" {
 			for field, scriptField := range map[string]string{"winner": "winner_script", "current_parent": "parent_script", "next_generation": "next_script"} {
@@ -697,6 +705,7 @@ func nativeG2CloneRows(t *testing.T, rows []nativeDriverResult, mutate func(map[
 		if err := json.Unmarshal(b, &result[i]); err != nil {
 			t.Fatal(err)
 		}
+		result[i].mode = row.mode
 		if len(row.bootstrap) > 0 {
 			var bootstrap map[string]any
 			if err := json.Unmarshal(row.bootstrap, &bootstrap); err != nil {

@@ -42,8 +42,9 @@ def main():
     path = args.source or pathlib.Path(os.environ.get('YANG_NATIVE_BYTE_SOURCE', ROOT / 'driver.c'))
     source = path.read_text()
     fields = HISTORICAL_FIELDS if args.source and path.resolve() != (ROOT / 'driver.c').resolve() else FIELDS
+    current = fields is FIELDS
     inventory = (ROOT / 'README.md').read_text()
-    assert f'all {len(FIELDS) + 2} replay byte emitters' in inventory
+    assert f'all {len(FIELDS) + 3} replay byte emitters' in inventory
     assert f'{len(HISTORICAL_FIELDS) + 2} historical replay byte emitters' in inventory
     inventory_source = '\n'.join(line for line in source.splitlines() if not line.startswith('#define'))
     # Each real call is copied verbatim except its byte argument. This isolates
@@ -65,6 +66,29 @@ def main():
     calls.append('{cJSON *j=cJSON_CreateObject();if(!j)exit(91);cJSON *metas=cJSON_AddArrayToObject(j,"metadata");if(!metas)exit(91);if(!' + metadata[0].replace('m->name', 'probe') + ')exit(91);emit(j);}')
     assert 'bytes_value(arg)' in source, 'missing request emitter'
     calls.append('{cJSON *j=cJSON_CreateObject();if(!j)exit(91);cJSON *item=bytes_value(probe);if(!item||!cJSON_AddItemToObject(j,"argument",item))exit(91);emit(j);}')
+    typed_call = ''
+    if current:
+        arrays = re.findall(r'cJSON_AddItemToArray\((\w+),((?:raw_)?bytes_value|cJSON_CreateString)\(([^)]+)\)\)', inventory_source)
+        assert arrays == [('metas', 'raw_bytes_value', 'm->name'), ('values', 'raw_bytes_value', 'canonical')], 'byte array drift'
+        # Also count standalone calls. A new array emitter cannot evade
+        # discovery by moving its conversion to an intermediate variable.
+        conversions = re.findall(r'\b(?:raw_)?bytes_value\(([^)]+)\)', inventory_source)
+        assert sorted(conversions) == sorted(['const char *value'] * 2 + ['value'] * 2 +
+            ['m->name', 'canonical', 'arg'] + ['value'] * inventory_source.count('return bytes_value(value);')), conversions
+        typed_call = 'cJSON_AddItemToArray(values,raw_bytes_value(canonical))'
+        assert inventory_source.count(typed_call) == 1
+        calls.append(r"""{
+            cJSON *j=cJSON_CreateObject(), *values=cJSON_AddArrayToObject(j,"values");
+            const char *canonical=probe;
+            if(!TYPED_CALL)exit(91);
+            for(unsigned k=0;k<6;++k) {
+                unsigned size=(unsigned[]){0,1,16,64,255,256}[k];
+                char text[257];for(unsigned n=0;n<size;n++)text[n]=(char)(n%2?0xa9:0xc3);
+                text[size]=0;canonical=text;
+                if(!TYPED_CALL)exit(91);
+            }
+            emit(j);
+        }""".replace('TYPED_CALL', typed_call))
     # Include the real helpers and all emitters in the translation unit. main
     # only invokes extracted calls, so no native objects are modified.
     with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
@@ -76,18 +100,28 @@ def main():
         counter = """#define _POSIX_C_SOURCE 200809L
 #include <stdlib.h>
 #include <stdio.h>
-static size_t allocation_calls, allocation_bytes;
+static size_t allocation_calls, allocation_bytes, fail;
 static void *probe_malloc(size_t size) {
-    ++allocation_calls; allocation_bytes+=size; return malloc(size);
+    if(++allocation_calls==fail)return NULL; allocation_bytes+=size; return malloc(size);
 }
 #define malloc probe_malloc
 #define main nr_replay_main
 #include "driver.c"
 #undef main
 #undef malloc
-int main(void){char probe[257];const unsigned char pattern[]={1,10,13,9,34,92,255,254,192,128};for(size_t k=0;k<256;++k)probe[k]=(char)pattern[k%10];probe[256]=0;
+int main(int argc,char **argv){char probe[257];const unsigned char pattern[]={1,10,13,9,34,92,255,254,192,128};for(size_t k=0;k<256;++k)probe[k]=(char)pattern[k%10];probe[256]=0;
 """
-        measured = r'''cJSON_Hooks hooks={probe_malloc,free};cJSON_InitHooks(&hooks);
+        if current:
+            counter += r"""
+if(argc>1){
+    cJSON *values=cJSON_CreateArray();const char *canonical=probe;
+    cJSON_Hooks hooks={probe_malloc,free};cJSON_InitHooks(&hooks);
+    allocation_calls=0;fail=strtoul(argv[1],NULL,10);
+    if(!TYPED_CALL)exit(91);
+    return 92;
+}
+""".replace('TYPED_CALL', typed_call)
+        measured = r''' cJSON_Hooks hooks={probe_malloc,free};cJSON_InitHooks(&hooks);
 const size_t lengths[]={0,1,16,64,256};char input[257];
 if(printf("{\"encoding_work\":[")<0)return 91;
 for(unsigned i=0;i<5;++i){
@@ -103,6 +137,11 @@ for(unsigned i=0;i<5;++i){
 if(puts("]}")==EOF || fflush(stdout))return 91;
 cJSON_InitHooks(NULL);return 0;}'''
         encoder = 'raw_bytes_value' if 'static cJSON *raw_bytes_value' in source else 'bytes_value'
+        if current:
+            # Exclude the enclosing array itself from both measurements.
+            measured = measured.replace('cJSON *hex=ENCODER(input);',
+                'cJSON *hex=cJSON_CreateArray(), *values=hex;const char *canonical=input;'
+                'allocation_calls=allocation_bytes=0;if(!' + typed_call + ')return 91;')
         body = counter + '\n'.join(calls) + '\n' + measured.replace('ENCODER', encoder) + '\n'
         (work / 'probe.c').write_text(body)
         failed_builds = 0
@@ -125,9 +164,16 @@ cJSON_InitHooks(NULL);return 0;}'''
             # Strict transport, then exact byte round-trip, independently of the
             # production evidence validator's knowledge of the field names.
             rows = decode_rows(output)
-            assert len(rows) == len(fields) + 3
+            assert len(rows) == len(fields) + 3 + current
             expected = bytes((1, 10, 13, 9, 34, 92, 255, 254, 192, 128)[i % 10] for i in range(256)).hex()
             failures = []
+            if current:
+                samples = rows.pop(-2)['values']
+                if samples != [expected] + [(b'\xc3\xa9' * 128)[:n].hex() for n in (0, 1, 16, 64, 255, 256)]:
+                    failures.append(('typed', 'values'))
+                for at in ('1', '2'):
+                    failed = run([binary, at])
+                    assert failed.returncode == 91 and not failed.stdout, 'unchecked canonical allocation'
             for row, (obj, key, expression) in zip(rows[:-3], fields, strict=True):
                 if row[key] != expected:
                     failures.append((obj, key, expression))
@@ -137,7 +183,7 @@ cJSON_InitHooks(NULL);return 0;}'''
             assert [row[0] for row in measured] == [0, 1, 16, 64, 256]
             allocation_failure = any(raw_calls != 2 or hex_calls != raw_calls or hex_bytes != raw_bytes
                                      for size, raw_calls, raw_bytes, hex_calls, hex_bytes in measured)
-            print(json.dumps({'byte_emitters': len(fields) + 2, 'unmodified': plain, 'unencoded': failures,
+            print(json.dumps({'byte_emitters': len(fields) + 2 + current, 'unmodified': plain, 'unencoded': failures,
                               'encoding_work': measured, 'allocation_failure': allocation_failure}), flush=True)
             if allocation_failure: failed_builds += 1
             if failures: failed_builds += 1

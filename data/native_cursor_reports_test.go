@@ -12,14 +12,19 @@ import (
 )
 
 type nativeWorkCase struct {
-	size           int
+	size           uint64
 	reverse, plain bool
 }
 
-func nativeWorkMeasurement(row map[string]json.RawMessage) (nativeWorkCase, error) {
+func nativeWorkMeasurement(row map[string]json.RawMessage, field string) (nativeWorkCase, error) {
 	var key nativeWorkCase
-	if len(row) != 6 || json.Unmarshal(row["cursor_work"], &key.size) != nil || (key.size != 16 && key.size != 64) {
-		return key, fmt.Errorf("invalid cursor work size or fields")
+	incremental := field == "incremental_work"
+	fields := 6
+	if incremental {
+		fields++
+	}
+	if len(row) != fields || json.Unmarshal(row[field], &key.size) != nil || (key.size != 16 && key.size != 64) {
+		return key, fmt.Errorf("invalid work size or fields")
 	}
 	for name, flag := range map[string]*bool{"reverse": &key.reverse, "plain": &key.plain} {
 		switch string(row[name]) {
@@ -27,14 +32,17 @@ func nativeWorkMeasurement(row map[string]json.RawMessage) (nativeWorkCase, erro
 			*flag = true
 		case "false":
 		default:
-			return key, fmt.Errorf("invalid cursor work %s", name)
+			return key, fmt.Errorf("invalid work %s", name)
 		}
+	}
+	if incremental {
+		return key, key.incremental(row)
 	}
 	var counts [3][2]uint64
 	for i, field := range [...]string{"main", "head", "step_max"} {
 		var pair []*uint64
 		if err := json.Unmarshal(row[field], &pair); err != nil || len(pair) != 2 || pair[0] == nil || pair[1] == nil {
-			return key, fmt.Errorf("invalid cursor work %s", field)
+			return key, fmt.Errorf("invalid work %s", field)
 		}
 		counts[i] = [2]uint64{*pair[0], *pair[1]}
 	}
@@ -45,6 +53,44 @@ func nativeWorkMeasurement(row map[string]json.RawMessage) (nativeWorkCase, erro
 	return key, nil
 }
 
+func (key nativeWorkCase) incremental(row map[string]json.RawMessage) error {
+	var visits uint64
+	var lines []uint64
+	if err := json.Unmarshal(row["visits"], &visits); err != nil || visits == 0 || visits >= 32*key.size {
+		return fmt.Errorf("invalid incremental visits")
+	}
+	if err := json.Unmarshal(row["lines"], &lines); err != nil || len(lines) != 2 || lines[0] == 0 || lines[0] > 1<<26 || lines[1] == 0 || lines[1] > 2*lines[0] {
+		return fmt.Errorf("invalid incremental line counts")
+	}
+	var counts [2][4][2]uint64
+	for i, name := range [...]string{"main", "head"} {
+		var pairs [][]uint64
+		if err := json.Unmarshal(row[name], &pairs); err != nil || len(pairs) != 4 {
+			return fmt.Errorf("invalid incremental %s shape", name)
+		}
+		for j, pair := range pairs {
+			if len(pair) != 2 || pair[0] == 0 || pair[1] == 0 || max(pair[0], pair[1]) > 1<<26 {
+				return fmt.Errorf("invalid incremental %s counts", name)
+			}
+			counts[i][j] = [2]uint64(pair)
+		}
+	}
+	main, head := counts[0], counts[1]
+	if main[0] != main[1] || head[0] != main[0] || head[1] != main[1] {
+		return fmt.Errorf("inconsistent equality work")
+	}
+	for i := 2; i <= 3; i++ {
+		minProbes, maxProbes, allocs := uint64(i), uint64(8), [2]uint64{6, 28}[i-2]
+		if key.plain {
+			minProbes, maxProbes, allocs = 0, 0, [2]uint64{0, 10}[i-2]
+		}
+		if head[i][0] < main[i][0]+minProbes || head[i][0] > main[i][0]+maxProbes || head[i][1] != main[i][1]+allocs {
+			return fmt.Errorf("invalid incremental lookup work")
+		}
+	}
+	return nil
+}
+
 func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 	lines, err := nativeJSONLines(out)
 	if err != nil {
@@ -52,7 +98,8 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 	}
 	controls := make(map[string]map[string]bool)
 	work := make(map[nativeWorkCase]bool)
-	sweep := false
+	inc := make(map[nativeWorkCase]bool)
+	sweep, summary := false, false
 	for _, line := range lines {
 		if err := nativeUniqueJSON(line); err != nil {
 			return nil, err
@@ -61,15 +108,26 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 		if err := json.Unmarshal(line, &row); err != nil || row == nil {
 			return nil, fmt.Errorf("expected observer report object")
 		}
-		if _, ok := row["cursor_work"]; ok {
-			key, err := nativeWorkMeasurement(row)
+		if _, ok := row["incremental_cases"]; ok {
+			if summary || len(row) != 3 || string(row["incremental_cases"]) != "6" || string(row["modes"]) != "2" || string(row["builds"]) != "2" {
+				return nil, fmt.Errorf("invalid incremental summary")
+			}
+			summary = true
+			continue
+		}
+		if row["cursor_work"] != nil || row["incremental_work"] != nil {
+			matrix, field := work, "cursor_work"
+			if row["incremental_work"] != nil {
+				matrix, field = inc, "incremental_work"
+			}
+			key, err := nativeWorkMeasurement(row, field)
 			if err != nil {
 				return nil, err
 			}
-			if work[key] {
-				return nil, fmt.Errorf("duplicate cursor work report %+v", key)
+			if matrix[key] {
+				return nil, fmt.Errorf("duplicate work report %+v", key)
 			}
-			work[key] = true
+			matrix[key] = true
 			continue
 		}
 		if _, ok := row["cursor_cases"]; ok {
@@ -96,6 +154,9 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 		}
 	}
 	// The only allowed keys are two sizes × two directions × two builds.
+	if !summary || len(inc) != 8 {
+		return nil, fmt.Errorf("incremental sweep=%t, distinct work reports=%d", summary, len(inc))
+	}
 	if !sweep || len(work) != 8 {
 		return nil, fmt.Errorf("cursor sweep=%t, distinct work reports=%d", sweep, len(work))
 	}
@@ -112,20 +173,37 @@ func TestNativeCursorReports(t *testing.T) {
 			}
 		}
 	}
-	good := bytes.Join([][]byte{summary, matrix.Bytes()}, nil)
+	var extra bytes.Buffer
+	extra.WriteString(`{"incremental_cases":6,"modes":2,"builds":2}` + "\n")
+	for _, size := range []int{16, 64} {
+		for _, plain := range []bool{false, true} {
+			for _, reverse := range []bool{false, true} {
+				head := "[ [7,9],[7,9],[13,26],[14,48] ]"
+				if plain {
+					head = "[ [7,9],[7,9],[11,20],[11,30] ]"
+				}
+				fmt.Fprintf(&extra, `{"incremental_work":%d,"plain":%t,"reverse":%t,"main":[[7,9],[7,9],[11,20],[11,20]],"head":%s,"lines":[10,20],"visits":9}`+"\n", size, plain, reverse, head)
+			}
+		}
+	}
+	good := bytes.Join([][]byte{summary, matrix.Bytes(), extra.Bytes()}, nil)
 	if _, err := nativeObserverReports(good); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
 		{"16", "-1"}, {"16", "64"}, {"false", "null"}, {"true", "1"}, {"[3,4]", "[2]"},
 		{"[3,4]", "[1,4]"}, {"[2,4]", "[2,5]"}, {"[2,4]", "[2.0,4]"}, {"[0,1]", "[null,1]"},
-		{"[0,1]", "[0,65]"}, {"[0,1]", "[0,1,1]"}, {"step_max", "bogus"}, {"\n", "\r\n"},
+		{"[0,1]", "[0,65]"}, {"[0,1]", "[0,1,1]"}, {"step_max", "bogus"},
+		{`"incremental_cases":6`, `"incremental_cases":5`}, {`"incremental_work":16`, `"incremental_work":64`},
+		{"[13,26]", "[13,null]"}, {"[13,26]", "[12,26]"}, {"[14,48]", "[14,47]"},
+		{"[10,20]", "[10,21]"}, {"[10,20]", "[10]"}, {"[11,20]", "[11,20,0]"},
+		{"[7,9]", "[7,0]"}, {"[7,9]", "[7,9.0]"}, {`"visits":9`, `"visits":512`}, {"\n", "\r\n"},
 	} {
 		if _, err := nativeObserverReports(bytes.Replace(good, []byte(change[0]), []byte(change[1]), 1)); err == nil {
 			t.Errorf("accepted report substitution %q", change)
 		}
 	}
-	for _, bad := range [][]byte{good[:len(good)-1], append(summary, bytes.Repeat([]byte("{\"cursor_work\":-1}\n"), 8)...), matrix.Bytes()} {
+	for _, bad := range [][]byte{good[:len(good)-1], append(summary, bytes.Repeat([]byte("{\"cursor_work\":-1}\n"), 8)...), matrix.Bytes(), bytes.Join([][]byte{good, extra.Bytes()}, nil), good[:bytes.LastIndexByte(good[:len(good)-1], '\n')+1]} {
 		if _, err := nativeObserverReports(bad); err == nil {
 			t.Error("credited incomplete report matrix")
 		}

@@ -116,7 +116,7 @@ The complete byte-carrying output inventory is:
 | Snapshot `schemas[]` | `module`, `name` |
 | Snapshot `modules[]` | `name`, `namespace`, `revision` |
 | `read.opaque`, `read.selection.opaque` | `name` |
-| `read.selection.value` | nullable `value` |
+| `read.selection.value` | nullable `value`, canonical `typed.values[]` and `observed.values[]` from the same emitter |
 
 No other native byte pointer is serialized: opaque format/binding indicators,
 metadata ownership/RB topology, identities, flags, hashes and return codes are
@@ -131,7 +131,7 @@ consumer relaxes transport UTF-8 checks or parses/replaces native printer bytes.
 `cases/read/output-invalid-xml.calls` is the reviewer's live printer replay.
 `TestNativeOutputInvalidXML` requires successful printing and the exact `ff`
 byte in both builds. `TestNativeOutputByteEmitters` compiles output-statement
-probes for all 26 replay byte emitters against both native libraries; only the copied
+probes for all 27 replay byte emitters against both native libraries; only the copied
 argument is replaced with a 256-byte pattern containing control bytes, quotes,
 backslashes and malformed UTF-8 (`01 0a 0d 09 22 5c ff fe c0 80`). This covers fields whose native
 syntax forbids malformed UTF-8, without changing native storage or claiming
@@ -2434,7 +2434,7 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
-| G2d `lyd_compare_single`, `lyd_compare_single_schema`, `lyd_compare_schema_equal`, `lyd_compare_schema_parents_equal`, `LYD_CTX`, `lyd_node_schema` | Check NULL first. Compare pointers in one context. Foreign schemas require kind, module, name and parent presence. Check the full compiled ancestry at entry (`tree_data.c:1508-1574,1664-1693,1867-1883`). | Keep the option mask, live operand order and foreign opaque exclusion. Retain ordered generation pairs separately for each option mask. Native opaque schema resolution stays with libyang. | `incremental/foreign`, `incremental/options`, G06, existing foreign opaque refusals |
+| G2d `lyd_compare_single`, `lyd_compare_single_schema`, `lyd_compare_schema_equal`, `lyd_compare_schema_parents_equal`, `LYD_CTX`, `lyd_node_schema` | Check NULL first. Compare pointers in one context. Foreign schemas require kind, module, name and parent presence. Check the full compiled ancestry at entry (`tree_data.c:1508-1574,1664-1693,1867-1883`). | Keep the option mask, live operand order and foreign opaque exclusion. Retain ordered generation pairs separately for each option mask. Refuse OPAQ comparisons that need omitted native schema resolution. | `incremental/foreign`, `incremental/options`, G06, existing foreign opaque refusals |
 | `lyd_compare_single_data`, `lyd_compare_single_value`, `lyd_get_value`, `lyxml_value_compare`, `lyd_child`, `lysc_node_child`, `lysc_is_key` | Check stored hash unless OPAQ. Compare terminal default bits only with DEFAULTS. Compare canonical values and the first operand's leading key positions. Empty any payloads compare equal (`tree_data.c:1585-1650,1706-1816`). | Keep `candidate_tree`, `key_prefix` and the G2b prefix controls. Never reuse evidence for a temporary target, an unresolved representation or a failed operation. | `incremental/changed`, `incremental/options`, `incremental/foreign`, existing any and key-prefix refusals |
 | `lyd_compare_siblings_`, `lyd_find_sibling_first`, `lysc_is_dup_inst_list`, `lysc_data_parent`, `lysc_data_node`, `lyd_first_sibling`, `lyd_parent` | Compare physical schemas before nested system-order lookup. Descend through the winner. Advance both physical positions. Compare supplied data parents before rewind. Duplicate search follows the actual winner's run (`tree_data.c:1829-1865,3181-3264`). | Keep comparison and instance candidate admission. Invalidate ancestors on changes to links, values, flags, hashes or table history. Recheck nonlocal dependencies. | `incremental/nested`, `incremental/remote`, `cursor/remote`, `candidates/equal-candidate-cycle` |
 | `lyht_find`, `lyht_find_rec`, `lyd_hash_table_val_equal`, `lyd_find_sibling_schema`, `lyht_find_with_val_cb`, `lyd_hash_table_schema_val_equal`, `lyht_hash_multi` | Filter full hashes in FIFO order. Compare target first for indexed instances and candidate first for linear instances. Other indexed kinds compare only schema lineage (`tree_data_hash.c:91-117`, `hash_table.c:281-333`). | Use the actual parent's entry table. Retain the G2c schema path for duplicates. A handled miss ends the search. | `incremental/nested`, `incremental/foreign`, `read/read-detached-candidate` |
@@ -2740,7 +2740,7 @@ G2e can connect the private comparison model to the later tree adapters.
 Production `Node.Equal`, mutation comparators, validation, consumed sets,
 ownership and journal integration remain at their design-18 stages.
 The unmetered entry here exercises Equal semantics in a test driver.
-It does not establish a production cutover. G2b owns XML resolution.
+It does not establish a production cutover. The comparison uses the G2b XML resolver at each opaque value.
 The existing foreign opaque and nonempty any exclusions still apply.
 
 The schema registry carries the CONFIG_W, ORDBY_SYSTEM and KEYLESS bits
@@ -2749,7 +2749,19 @@ the data-parent entry check from the full compiled ancestor comparison.
 A typed read exposes constructor status, stored hash and canonical values
 in physical key order. The scratch record has no persistent generation.
 A failed constructor supplies only its status. The public call retains
-its own diagnostic and log channels.
+its own diagnostic and log channels. A plugin flag can qualify an admitted
+error. The driver stops on memory and internal errors.
+
+The instrumented build records the public target immediately before
+`lyd_find_sibling_first`, even in quiet mode. The `observed` record must
+match `typed`. The selection uses `temporary` to identify a live allocation
+that must retire by command completion. A failed constructor has no target.
+The `comparisons` array records ordered left, right and options triples.
+The temporary operand uses `-1` in either position. A successful construction
+can still produce a lookup miss. A generation index searches the newest
+allocation first and limits probes per selection. The index borrows no
+additional pointers. Only the instrumented build can supply this observation.
+Both builds check the scratch record, completed state and public outcome.
 
 The snapshot validator detects changes during its existing node pass.
 It marks both ancestor paths of a move, including a parent whose table
@@ -2769,7 +2781,9 @@ branches, repeated keys, foreign contexts, remote winners, comparison
 options and typed construction. The nested and remote cases use synthetic
 registrations. Both modes use both builds. `TestNativeIncrementalCorruption`
 changes matching results in both traces or removes a nested native entry.
-No command or refusal category was added.
+Two additional inline requests exercise the existing representation guard.
+They require the exact accepted prefix in each mode and build before refusing
+an opaque schema lookup at the root or inside a recursive comparison.
 
 `TestNativeIncrementalWork` uses descending generations and duplicate
 values. Main (`cd815228`) built a registry on each equality. It had no
@@ -2786,10 +2800,52 @@ visits, including the final poll and changed-path invalidation.
 `incremental_work_test.py` builds the main and current driver probes against
 both libraries. At 64 siblings, both insertion orders used 390 identity
 probes and 48 malloc calls for instrumented equality. The untouched build
-used 195 and 25. Instance work stayed at 259 / 5499 and 321 / 5499.
-Typed output added 11 malloc calls in each build. Python executed 166289
-and 173284 validator lines on main and head for the instrumented build,
-and 166144 and 173135 for the untouched build. Each head replay counted
-703 comparison visits. The driver still emits complete snapshots.
-With 16 same-hash misses before a detached winner, four and sixteen
-reads took 215504 and 350893 lines across both Python validator files.
+used 195 and 25. The following counts include public operand observation.
+
+| 64 siblings, both orders | Main probes / mallocs | Head probes / mallocs |
+| --- | --- | --- |
+| Instrumented instance | 259 / 5499 | 261 / 5505 |
+| Instrumented typed | 267 / 5505 | 270 / 5533 |
+| Untouched instance | 321 / 5499 | 321 / 5499 |
+| Untouched typed | 321 / 5505 | 321 / 5515 |
+
+The typed byte emitter uses two allocations per canonical value at lengths
+0, 1, 16, 64 and 256. The other added allocations represent the constructor
+and callback records. The Python work probe requires all eight combinations
+of sibling count, insertion direction and build. At 64 siblings the head
+comparison counted 705 visits with instrumentation and 703 without it.
+The probe limits validator line counts to twice the corresponding main run.
+
+`TestNativeIncrementalXMLWork` uses repeated names and reverses the order
+of namespace searches. At 256 entries the main and current value paths
+each made 1030 allocations. Charging for decoding and storing namespaces
+increased measured work from 1552 to 21020 for the long search and
+from 22 to 19490 for the short search. A limit one unit below each
+observed cost must stop the comparison.
+
+The Go projection decoder independently checks operation coverage and
+dirty ancestor sets against the bounded input. The check walks each changed
+path once per forest. `TestNativeIncrementalProjectionWork` measures this
+cost separately from the comparison itself. For 64 duplicate-heavy siblings,
+main allocated 64725 times. Head allocated 91333 times in forward order
+and 91327 times in reverse order. Both counts include JSON decoding.
+
+### G2d evidence self-check
+
+The last column describes failures observed with the previous driver or
+consumer at `df1d25eb`. The live requests run against libyang v5.8.6.
+The case names in this table refer to `TestNativeIncrementalOperands`
+unless a different test is named.
+
+| Contract | Sites checked and changed | Exclusions and reason | Regression before the fix |
+| --- | --- | --- | --- |
+| Shallow keys | Python comparison and scratch key walks stop at the first non-key. The C and Go key walks already stop there. | Full recursion still visits non-key children. | `keys` raised a missing-key error after an opaque child in either operand order. |
+| XML values | Both consumers resolve each XML pair inside equality, nested system lookup and instance selection. They check callbacks, diagnostics and the following candidate. | Missing schema resolution under OPAQ requires refusal. NULL and known mixed-name mismatches need no resolution. | `invalid`, `unresolved`, `nested` and `descendant` accepted false hits, changed verdicts or missing callbacks. `TestNativeIncrementalRefusals` saw success for both unsupported requests. |
+| Public construction | The driver records the public target and calls. Python checks the live key sequence, hash and retirement. Go checks the canonical target and ordered comparisons. | The untouched library has no hooks. Local generations remain private to one run. | `typed` accepted a miss as a failure, a different key or a changed live temporary. |
+| Status | The driver, Python record layout and Go constructor enforce the admitted LY_ERR domain. | The plugin bit alone cannot describe an error. | `typed` accepted 1, 6 and 13 through 15. `TestNativeIncrementalStatus` checks every byte plus both outside limits. |
+| Dispatch | Python checks every snapshot against read mode and schema kind. Go checks each selected list or leaf-list. | The two historical work probes load their pinned schema layouts. | `dispatch` accepted an omitted flag and a keyless leaf-list in a schema-only read. |
+| Projections | Go checks the envelope, command and terminal coverage, live reference sets, and dirty ancestors in both forests. | Intermediate snapshots stay local. The Python validator checks them before projection. | `TestNativeIncrementalProjection` accepted null, missing or substituted records. |
+| Typed bytes | The shared scratch and public array emitter uses marked strings. The probe counts scalar and array calls and checks both allocation failures. | The historical probe still checks its 24 emitters. The scanner has a separate protocol. | `TestNativeOutputByteEmitters` found only 26 emitters. The eager array conversion required a third allocation. |
+| Measurement input | Both Python probes check LF framing, unsigned counts, driver scope, command order, operands and winners. | Each baseline uses the matching historical validator. | `TestNativeIncrementalMeasurements` accepted noncanonical frames in both builds. |
+| Measurement reports | Go requires the six-case summary and eight distinct bounded work reports alongside the cursor matrix. | Unrelated checker summaries have separate consumers. | `TestNativeIncrementalReports` accepted absent and null work evidence. |
+| Prefix history | Live copy replays use the requested mode. Python binds the destination context and first complete capture. | Offline evidence without launch metadata can only infer event mode. | `TestNativeIncrementalCaptures` accepted a temporary context change, a changed URI and removal of all copy transitions. |

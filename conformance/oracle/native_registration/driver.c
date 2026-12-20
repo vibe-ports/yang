@@ -210,6 +210,26 @@ static void emit(cJSON *j)
     cJSON_Delete(j);
 }
 
+/* Keep the public lookup callback path independent of allocation history.
+ * Chains are newest first so reuse selects the current incarnation. The
+ * index stores only generation numbers. No borrowed temporary survives. */
+static unsigned read_heads[LIMIT], read_next[LIMIT], read_probes;
+static unsigned read_bucket(const void *ptr)
+{
+    return (unsigned)((((uintptr_t)ptr >> 4) * UINT64_C(11400714819323198485)) >> 48);
+}
+static unsigned read_generation(const void *ptr)
+{
+    for(unsigned i=read_heads[read_bucket(ptr)];i;i=read_next[i]) {
+        if(++read_probes>LIMIT)exit(90);
+        if(identities[i].ptr==ptr) {
+            if(!identities[i].alive)exit(90);
+            return i;
+        }
+    }
+    exit(90);
+}
+
 /* Only a constructor hook or a walk of live native storage may call this.
  * Ordinary identity lookup must keep resolving freed pointers to tombstones. */
 static unsigned allocation(const struct lyd_node *node, const struct lyd_node *source)
@@ -221,6 +241,11 @@ static unsigned allocation(const struct lyd_node *node, const struct lyd_node *s
     if(identity_count+1==LIMIT)exit(90);
     i=++identity_count;
     identities[i]=(struct identity){node,i,0,op,++ordinal,source?identity(source):0,pending_script,1};
+    if(read_schema_enabled) {
+        unsigned bucket=read_bucket(node);
+        read_next[i]=read_heads[bucket];
+        read_heads[bucket]=i;
+    }
     if(old) {
         cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","allocation.address-reuse");
         number(j,"old_generation",old);number(j,"new_generation",i);emit(j);
@@ -654,12 +679,37 @@ static void snapshot(const char *event, const void *node, const struct ly_ht *ht
     emit(j);
 }
 
+static cJSON *typed_result(LY_ERR rc, const struct lyd_node *temporary);
+static cJSON *public_target, *selection_calls;
+static unsigned public_generation, comparison_count;
+
+static int comparison_operand(const void *ptr)
+{
+    unsigned generation=read_generation(ptr);
+    return generation==public_generation?-1:(int)generation;
+}
+
 void nr_event(const char *event, const void *node, const void *table, int rc, const void *source)
 {
     const struct ly_ht *ht=table;
     if(!enabled) return;
+    if(!strcmp(event,"read.target")) {
+        if(selection_calls) {
+            if(public_target || !node)exit(90);
+            public_generation=read_generation(node);
+            public_target=typed_result(LY_SUCCESS,node);
+        }
+        return;
+    }
     if(!strcmp(event,"read.compare")) {
-        if(observe_read) {
+        if(selection_calls) {
+            if(++comparison_count>4096)exit(90);
+            cJSON *pair=cJSON_CreateArray();
+            cJSON_AddItemToArray(pair,cJSON_CreateNumber(comparison_operand(node)));
+            cJSON_AddItemToArray(pair,cJSON_CreateNumber(comparison_operand(source)));
+            cJSON_AddItemToArray(pair,cJSON_CreateNumber(rc));
+            cJSON_AddItemToArray(selection_calls,pair);
+        } else if(observe_read) {
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event",event);
             number(j,"operation",op);number(j,"left",identity(node));number(j,"right",identity(source));number(j,"options",rc);emit(j);
         }
@@ -1140,7 +1190,43 @@ static int comparison_inputs(const struct lyd_node *left, const struct lyd_node 
     /* lyd_compare_siblings_ searches the right table for a left target. */
     walk.recursive=0;
     walk.indexed=0;
-    return candidate_tree(right,1,&walk) && !(walk.indexed && walk.zero_member);
+    if(!candidate_tree(right,1,&walk) || (walk.indexed && walk.zero_member))return 0;
+    /* LYD_COMPARE_OPAQ resolves omitted schemas via lyd_node_schema.
+     * The snapshot cannot represent that resolution. Shallow compiled
+     * comparisons never consult an opaque non-key descendant. */
+    if((options&LYD_COMPARE_OPAQ) && !!left->schema!=!!right->schema && strcmp(LYD_NAME(left),LYD_NAME(right)))return 1;
+    return !(options&LYD_COMPARE_OPAQ) || (left->schema && right->schema &&
+            (!(options&LYD_COMPARE_FULL_RECURSION) || !walk.opaque));
+}
+
+/* log.h:252-271. A plugin flag qualifies an error, never success. */
+static int constructor_status(LY_ERR rc)
+{
+    unsigned code=(unsigned)rc & ~(unsigned)LY_EPLUGIN;
+    return code && code<=LY_EOTHER && code!=LY_EMEM && code!=LY_EINT;
+}
+
+/* Copy canonical bytes in physical key order while the target is live.
+ * Both scratch and public observations use this same marked-byte path. */
+static cJSON *typed_result(LY_ERR rc, const struct lyd_node *temporary)
+{
+    cJSON *j=cJSON_CreateObject();
+    number(j,"rc",rc);
+    if(rc) {
+        if(!constructor_status(rc))exit(91);
+        return j;
+    }
+    if(!temporary)exit(91);
+    number(j,"hash",temporary->hash);
+    cJSON *values=cJSON_AddArrayToObject(j,"values");
+    const struct lyd_node *term=node_kind(temporary,LYS_LIST)?lyd_child(temporary):temporary;
+    unsigned count=0;
+    for(;term;term=term->next) {
+        if(++count>4096 || !node_kind(term,LYD_NODE_TERM))exit(91);
+        const char *canonical=lyd_get_value(term);
+        if(!canonical || !cJSON_AddItemToArray(values,raw_bytes_value(canonical)))exit(91);
+    }
+    return j;
 }
 
 /* Typed lookup hashes a temporary instance, not the schema handle. Use
@@ -1160,25 +1246,8 @@ static int typed_hash(const struct lysc_node *schema, const char *value, unsigne
     LY_ERR rc=schema->nodetype==LYS_LEAFLIST?
             lyd_create_term(schema,NULL,value,len*8,0,1,NULL,LY_VALUE_JSON,NULL,LYD_HINT_DATA,NULL,&temporary):
             lyd_create_list2(schema,value,len,1,&temporary);
-    int valid=rc?(rc!=LY_EMEM && rc!=LY_EINT):temporary && (!indexed || temporary->hash);
-    if(valid && evidence) {
-        /* Copy canonical bytes before freeing scratch. The key prefix has
-         * already been checked on the schema handle. Never bind scratch. */
-        cJSON *j=cJSON_CreateObject();
-        number(j,"rc",rc);
-        if(!rc) {
-            number(j,"hash",temporary->hash);
-            cJSON *values=cJSON_AddArrayToObject(j,"values");
-            const struct lyd_node *term=schema->nodetype==LYS_LIST?lyd_child(temporary):temporary;
-            unsigned count=0;
-            for(;term;term=term->next) {
-                if(++count>4096 || !node_kind(term,LYD_NODE_TERM))exit(91);
-                const char *canonical=lyd_get_value(term);
-                if(!canonical || !cJSON_AddItemToArray(values,bytes_value(canonical)))exit(91);
-            }
-        }
-        *evidence=j;
-    }
+    int valid=rc?constructor_status(rc):temporary && (!indexed || temporary->hash);
+    if(valid && evidence)*evidence=typed_result(rc,temporary);
     lyd_free_tree(temporary);
     enabled=observing;
     ly_temp_log_options(previous);
@@ -2383,6 +2452,12 @@ int main(int argc, char **argv)
             const struct ly_ht *queried=node_kind(parent,LYD_NODE_INNER)?((const struct lyd_node_inner*)parent)->children_ht:NULL;
             cJSON *before=table_json(queried);struct lyd_node *winner=NULL;
             struct lyd_node *saved=NULL;
+#ifndef NR_UNMODIFIED
+            if(typed || !strcmp(cmd,"read-instance")) {
+                comparison_count=public_generation=read_probes=0;
+                selection_calls=cJSON_CreateArray();
+            }
+#endif
             if(run) {
                 struct lyd_node *item;
                 LYD_LIST_FOR_INST_SAFE(nodes[a],nodes[b]->schema,saved,item) {
@@ -2401,6 +2476,18 @@ int main(int argc, char **argv)
             if(!strcmp(cmd,"read-value")) {
                 bytes_or_null(j,"value",fields==4?value:NULL);
                 if(typed && !cJSON_AddItemToObject(j,"typed",typed))exit(91);
+            }
+            if(selection_calls) {
+                cJSON_AddItemToObject(j,"comparisons",selection_calls);
+                selection_calls=NULL;
+                if(typed) {
+                    /* Without read.target the public API returned directly
+                     * from the constructor. A lookup miss still has a target. */
+                    if(!public_target)public_target=typed_result(rc,NULL);
+                    cJSON_AddItemToObject(j,"observed",public_target);
+                    number(j,"temporary",public_generation);
+                    public_target=NULL;
+                }
             }
             if(!strcmp(cmd,"read-opaque"))bytes_or_null(j,"name",fields==4?value:"unknown");
             position=(struct read_position){op,identity(winner),identity(run?saved:winner?winner->next:NULL),
