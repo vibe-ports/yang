@@ -87,6 +87,7 @@ def generated(name, kind, depth):
     # recursive duplication, and real unlink/attach for nested instances.
     script += f'dup {out} {target} 0 3\nequal {target} {out} 1\nequal {out} {target} 1\n'
     script += f'read-instance {target} {target} {parent}\nread-schema {target} {target} {parent}\n'
+    script += f'read-run {target} {target} {parent}\nread-cursor stay\n'
     script += f'read-opaque {target} {target} {parent} absent\n'
     # Part 1 covers schema-only dispatch; typed non-NULL selection is separate.
     script += f'read-value {target} {target} {parent}\nprint 1\n'
@@ -118,6 +119,7 @@ def precondition_sweep(driver, plain):
         'record': 'record {a} {b} 7 1', 'record-as': 'record-as {a} {b} {c} 1',
         'dup': 'dup 90 {a} {b} 5', 'dup-to-context': 'dup-to-context 90 {a} {b} 5',
         'read-schema': 'read-schema {a} {b} {c}',
+        'read-run': 'read-run {a} {b} {c}',
         'read-instance': 'read-instance {a} {b} {c}',
         'read-value': 'read-value {a} {b} {c}',
         'read-opaque': 'read-opaque {a} {b} {c} u',
@@ -149,7 +151,7 @@ def precondition_sweep(driver, plain):
                                         (not parent(a) or kind(b) == 1))))
         if command.startswith('read-'):
             return bool(b and (not c or kind(c) == 1) and
-                        (command not in ('read-schema', 'read-value') or kind(b) != 3) and
+                        (command not in ('read-schema', 'read-run', 'read-value') or kind(b) != 3) and
                         (command != 'read-instance' or comparable(a, b)))
         if command == 'frontier': return False  # existing p cannot be abandoned
         raise AssertionError(command)
@@ -257,6 +259,7 @@ def admission_sweep(driver, plain):
         'record': ('record 2 3 7 1', True), 'record-as': ('record-as 2 4 5 1', True),
         'dup': ('dup 90 2 3 0', False), 'dup-to-context': ('dup-to-context 90 2 3 0', False),
         'read-schema': ('read-schema 4 5 2', True), 'read-instance': ('read-instance 4 5 2', True),
+        'read-run': ('read-run 4 5 2', True),
         'read-value': ('read-value 4 5 2', True), 'read-opaque': ('read-opaque 6 7 2 u', True),
         'frontier': ('frontier 2 4 5 8 9', False),
     }

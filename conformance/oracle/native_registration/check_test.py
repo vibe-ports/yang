@@ -197,6 +197,8 @@ class ControlComparisonTest(unittest.TestCase):
         for command, result in (("instance", "read.instance"),
                                 ("opaq-find", "read.opaque"),
                                 ("null-reads", "read.null"),
+                                ("read-cursor", "read.cursor"),
+                                ("read-run", "read.selection.run"),
                                 ("read-schema", "read.selection.schema"),
                                 ("read-instance", "read.selection.instance"),
                                 ("read-value", "read.selection.value"),

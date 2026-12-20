@@ -24,7 +24,7 @@ MANDATORY_INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I'
 MANDATORY_INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'null-reads', 'record')}
 MANDATORY_INPUTS |= {'record-as': (1, 2, 3), 'frontier': (1, 2, 3, 4, 5), 'child': (2,),
                      'dup': (2,), 'dup-to-context': (2,), 'instance': (2,)}
-MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-instance', 'read-value', 'read-opaque')}
+MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
 
 
 def timed_out(signum, frame):
@@ -440,6 +440,7 @@ def main():
     byte_arguments()
     total = dict(delete=0, add=0, mutate=0, typed=0, exclusions=0, both_rejected=0, native_outcome=0, request_substitutions_both=0)
     scripts = [
+        ('root 1 c\nterm 2 1 ll a\nterm 3 1 ll b\nread-run 2 3 1\nread-cursor saved\n', True),
         ('root 1 c\nterm 2 1 p same\nterm 3 1 q same\nterm 4 1 ll a\nterm 5 1 ll b\nread-instance 2 2 1\nread-schema 2 2 1\nread-value 2 4 1 a\nread-opaque 2 2 1 u\nequal 2 3 0\n', True),
         ('opaque 1 0 u A\nopaque 2 0 u B\nequal 1 2 0\nfree 2\n', True),
         ('root 1 c\nterm 2 1 p A\n# reuse-free 2 self\nfree 2\n# reuse-next self\nterm 2 1 p B\nequal 2 2 0\n', True),

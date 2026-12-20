@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Each paragraph is independent. Only its last line must be refused.
+root 1 c
+read-cursor stay
+
+root 1 c
+term 2 1 p v
+read-schema 2 2
+read-cursor
+
+root 1 c
+term 2 1 p v
+read-schema 2 2
+read-cursor next extra
+
+root 1 c
+term 2 1 p v
+read-schema 2 2
+read-cursor backward
+
+root 1 c
+term 2 1 p v
+read-instance 2 2
+read-cursor run
+
+root 1 c
+term 2 1 p v
+read-schema 2 2
+free 2 2
+term 2 1 p v 0 2
+read-cursor stay
+
+root 1 c
+term 2 1 ll a
+term 3 1 ll b
+read-run 2 2
+free 3 3
+term 3 1 ll c 0 3
+read-cursor saved
+
+root 1 c
+term 2 1 ll a
+read-run 2 2
+free-root 1
+read-cursor next
+
+opaque 1 0 outer A
+opaque 2 1 inner B
+read-opaque 2 1 0 inner
+read-cursor first
+
+opaque 1 0 outer A
+opaque 2 1 inner B
+root 3 c
+read-run 2 3
+
+root 1 c
+opaque 2 1 u v
+read-run 0 2
+
+root 1 c
+read-run 1 0
+
+root 1 c
+read-run 4096 1
+
+root 1 c
+term 2 1 p v
+read-run 2 2 2
+
+root 1 c
+term 2 1 p P
+opaque 3 1 x A
+opaque 4 1 y B
+opaque 5 1 u C
+frontier 1 3 2 4 5 mixed
+read-opaque 3 2 0 missing

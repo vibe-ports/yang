@@ -98,11 +98,11 @@ func TestNativeG2RequiredSuccessPayload(t *testing.T) {
 }
 
 func TestNativeG2SelectionArguments(t *testing.T) {
-	for _, command := range []string{"read-schema", "read-instance", "read-value", "read-opaque"} {
+	for _, command := range []string{"read-schema", "read-run", "read-instance", "read-value", "read-opaque"} {
 		for _, suffix := range []string{"", " 1", " 1 same"} {
 			script := "root 1 c\nroot 3 c\nterm 2 1 p same\n" + command + " 2 2" + suffix + "\n"
 			t.Run(command+suffix, func(t *testing.T) {
-				if suffix == " 1 same" && (command == "read-schema" || command == "read-instance") {
+				if suffix == " 1 same" && (command == "read-schema" || command == "read-run" || command == "read-instance") {
 					nativePreconditionRequest(t, script)
 					return
 				}
@@ -239,7 +239,7 @@ func TestNativeG2TombstoneRequestBinding(t *testing.T) {
 }
 
 func TestNativeG2MandatoryInputs(t *testing.T) {
-	for _, command := range []string{"read-schema", "read-instance", "read-value", "read-opaque", "print", "unlink"} {
+	for _, command := range []string{"read-schema", "read-run", "read-instance", "read-value", "read-opaque", "print", "unlink"} {
 		t.Run(command, func(t *testing.T) {
 			request, bad := command+" 2 2 1", command+" 2 0 1"
 			if command == "print" || command == "unlink" {
@@ -287,7 +287,7 @@ func nativeG2InvalidRequest(t *testing.T, script string) {
 }
 
 func TestNativeG2NullSchemaPreconditions(t *testing.T) {
-	for _, command := range []string{"read-schema", "read-value"} {
+	for _, command := range []string{"read-schema", "read-run", "read-value"} {
 		for _, start := range []string{"0", "1"} {
 			script := "opaque 1 0 u A\n" + command + " " + start + " 1 0\n"
 			t.Run(command+"/"+start, func(t *testing.T) {
@@ -493,6 +493,8 @@ func nativeG2Evidence(script string, rows []nativeDriverResult, wantCalls ...int
 		return nil, err
 	}
 	identity, snapshots, out := command.identity, command.snapshots, command.projection
+	var cursor nativeCursor
+	work := newNativeHarness(&workCounter{})
 	var prefixes *nativePrefixEvidence
 	if command.prefixes {
 		prefixes = &nativePrefixEvidence{current: 1, modules: make(map[int][]nativePrefixModule)}
@@ -509,6 +511,14 @@ func nativeG2Evidence(script string, rows []nativeDriverResult, wantCalls ...int
 		if prefixes != nil && (row.Event == "context" || row.Event == "context-keyless") {
 			if err := prefixes.observe(row); err != nil {
 				return nil, err
+			}
+		}
+		if row.Event == "read.cursor" || strings.HasPrefix(row.Event, "read.selection.") {
+			// The shared projection includes all normalized cursor fields.
+			// Independently replay the step on the preceding completed tree.
+			cursor, err = cursor.observe(work, snapshots[row.Operation-1], row)
+			if err != nil {
+				return nil, fmt.Errorf("cursor operation %d: %w", row.Operation, err)
 			}
 		}
 		if row.Event != "read.equal" && !strings.HasPrefix(row.Event, "read.selection.") {
@@ -765,9 +775,15 @@ func TestNativeG2UnmodifiedEvidenceRejections(t *testing.T) {
 }
 
 func TestNativeG2ReadCompletion(t *testing.T) {
-	for command, event := range map[string]string{"read-schema": "read.selection.schema", "read-instance": "read.selection.instance", "read-value": "read.selection.value", "read-opaque": "read.selection.opaque", "equal": "read.equal"} {
+	for command, event := range map[string]string{
+		"read-schema": "read.selection.schema", "read-run": "read.selection.run", "read-cursor": "read.cursor",
+		"read-instance": "read.selection.instance", "read-value": "read.selection.value", "read-opaque": "read.selection.opaque", "equal": "read.equal",
+	} {
 		t.Run(command, func(t *testing.T) {
 			script := command + " 1 2 3\n"
+			if command == "read-cursor" {
+				script = "read-cursor stay\n"
+			}
 			result := nativeDriverResult{Event: event, Operation: 1}
 			completed := nativeDriverResult{Event: command, Operation: 1}
 			t.Run("complete", func(t *testing.T) {

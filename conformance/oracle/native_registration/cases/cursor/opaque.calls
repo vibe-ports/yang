@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 p P
+term 3 1 q Q
+opaque 4 1 u early
+opaque 5 1 u late
+frontier 1 2 4 3 5 mixed
+read-schema 3 3 1
+read-cursor stay
+read-opaque 3 2 1 u
+read-cursor prev
+read-cursor first
+read-opaque 4 2 1 u
+read-cursor next
+read-cursor next
+read-cursor next
+read-opaque 5 2 1 missing
+read-cursor stay
+frontier 1 2 4 5 3 mixed
+read-opaque 2 2 1 u
+read-cursor stay
+read-opaque 5 2 1 u
+read-cursor prev
+read-opaque 0 2 1 u
+read-cursor stay

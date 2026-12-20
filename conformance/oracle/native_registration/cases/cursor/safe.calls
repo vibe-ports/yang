@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 ll a
+term 3 1 ll b
+term 4 1 ll c
+child 5 1 0
+read-run 4 5 1
+before 3 4
+read-cursor saved
+read-run 2 3 1
+free 2
+term 2 1 ll replacement
+read-cursor saved
+read-cursor run
+read-cursor run
+opaque 6 1 tail x
+read-run 6 2 1
+read-cursor run
+read-cursor run
+read-cursor saved

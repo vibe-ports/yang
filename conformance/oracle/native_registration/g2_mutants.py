@@ -25,7 +25,11 @@ os.environ["YANG_NATIVE_REGISTRATION_DRIVER"] = str(aux / ".build/driver")
 os.environ["YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER"] = str(aux / ".build/driver-unmodified")
 
 
-REJECTIONS = {'reversed-prefix-kernel': 'wrong prefix scan order',
+REJECTIONS = {
+ 'current-instead-of-saved': 'wrong cursor origin or visits',
+ 'foreign-run-first': 'wrong cursor position',
+ 'cursor-wrap': 'wrong cursor position',
+ 'reversed-prefix-kernel': 'wrong prefix scan order',
  'reversed-native-equality': 'wrong native comparison order',
  'dropped-terminal-table-continuity': 'accepted terminal table replacement',
  'dropped-terminal-snapshot': 'accepted changed terminal snapshot',
@@ -113,6 +117,11 @@ evidence = "data/native_read_evidence_test.go"
 flags = aux / ".build/static/CMakeFiles/yang.dir/flags.make"
 config = dict(line.split(' = ', 1) for line in flags.read_text().splitlines() if line.startswith('C_'))
 driver_source = aux / 'driver.c'
+go_mutant('current-instead-of-saved', 'data/native_cursor_kernel_test.go',
+          'from = c.saved', 'from = c.current', '^TestNativeCursorLive$/^safe$/^events=false$')
+go_mutant('foreign-run-first', 'data/native_cursor_oracle_test.go',
+          'if result.safe && result.current != 0 {', 'if false {', '^TestNativeCursorLive$/^foreign$/^events=false$')
+
 # Require the live native witnesses to catch both Go defects independently.
 prefix_kernel = "data/native_prefix_kernel_test.go"
 go_mutant('reversed-prefix-kernel', 'data/native_prefix_oracle_test.go',
@@ -216,6 +225,8 @@ def native_driver_mutant(name, before, after, test):
     print(json.dumps({'mutant':name, 'rejected':True}), flush=True)
 
 
+native_driver_mutant('cursor-wrap', 'node=node->prev->next?node->prev:NULL;', 'node=node->prev;',
+    '^TestNativeCursorLive$/^move$/^events=false$')
 native_driver_mutant('reversed-native-equality',
     'rc=lyd_compare_single(nodes[a],nodes[b],c);', 'rc=lyd_compare_single(nodes[b],nodes[a],c);',
     '^TestNativePrefixActualOrder$')

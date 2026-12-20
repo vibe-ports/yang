@@ -480,7 +480,7 @@ func nativeCompletedReplay(script string, results []nativeDriverResult, terminal
 	}
 	var expected, expectedReads []event
 	commandNames := make(map[string]bool)
-	reads := map[string]string{"print": "public.result", "schema": "read.schema", "rewind": "read.first-sibling", "null-reads": "read.null", "instance": "read.instance", "opaq-find": "read.opaque", "read-schema": "read.selection.schema", "read-instance": "read.selection.instance", "read-value": "read.selection.value", "read-opaque": "read.selection.opaque", "equal": "read.equal"}
+	reads := map[string]string{"print": "public.result", "schema": "read.schema", "rewind": "read.first-sibling", "null-reads": "read.null", "instance": "read.instance", "opaq-find": "read.opaque", "read-cursor": "read.cursor", "read-run": "read.selection.run", "read-schema": "read.selection.schema", "read-instance": "read.selection.instance", "read-value": "read.selection.value", "read-opaque": "read.selection.opaque", "equal": "read.equal"}
 	for _, line := range strings.Split(script, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
@@ -510,7 +510,7 @@ func nativeCompletedReplay(script string, results []nativeDriverResult, terminal
 		if commandNames[row.Event] {
 			actual = append(actual, event{row.Operation, row.Event})
 		}
-		if row.Event == "public.result" || row.Event == "read.schema" || row.Event == "read.first-sibling" || row.Event == "read.null" || row.Event == "read.instance" || row.Event == "read.opaque" || row.Event == "read.equal" || strings.HasPrefix(row.Event, "read.selection.") {
+		if row.Event == "read.cursor" || row.Event == "public.result" || row.Event == "read.schema" || row.Event == "read.first-sibling" || row.Event == "read.null" || row.Event == "read.instance" || row.Event == "read.opaque" || row.Event == "read.equal" || strings.HasPrefix(row.Event, "read.selection.") {
 			actualReads = append(actualReads, event{row.Operation, row.Event})
 		}
 	}
@@ -550,8 +550,8 @@ func TestNativeDriverReplayCompletion(t *testing.T) {
 
 // G1 entry controls and G2 selections must share the completion validator.
 func TestNativeMergedReadCompletion(t *testing.T) {
-	commands := []string{"instance", "opaq-find", "null-reads", "read-schema", "read-instance", "read-value", "read-opaque", "equal"}
-	reads := []string{"read.instance", "read.opaque", "read.null", "read.selection.schema", "read.selection.instance", "read.selection.value", "read.selection.opaque", "read.equal"}
+	commands := []string{"read-cursor", "read-run", "instance", "opaq-find", "null-reads", "read-schema", "read-instance", "read-value", "read-opaque", "equal"}
+	reads := []string{"read.cursor", "read.selection.run", "read.instance", "read.opaque", "read.null", "read.selection.schema", "read.selection.instance", "read.selection.value", "read.selection.opaque", "read.equal"}
 	var script strings.Builder
 	var rows []nativeDriverResult
 	for i, command := range commands {
@@ -573,6 +573,9 @@ func TestNativeMergedReadCompletion(t *testing.T) {
 }
 
 func TestNativeObserverEvidence(t *testing.T) {
+	// Core requests use independent driver processes and private probe files.
+	// They can run alongside the custom-schema and field sweeps.
+	t.Parallel()
 	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
 	if driver == "" {
 		t.Skip("set YANG_NATIVE_REGISTRATION_DRIVER after the isolated static build")
@@ -603,18 +606,33 @@ func TestNativeObserverEvidence(t *testing.T) {
 	// Require the third audit's deletion controls per applicable replay, rather
 	// than allowing one case to stand in for the entire retained evidence set.
 	controls := make(map[string]map[string]bool)
+	cursorReports, workReports := 0, 0
 	scan := bufio.NewScanner(bytes.NewReader(out))
 	for scan.Scan() {
 		var record struct {
-			Case     string `json:"case"`
-			Negative string `json:"negative_evidence"`
-			Rejected bool   `json:"rejected"`
+			Case        string `json:"case"`
+			Negative    string `json:"negative_evidence"`
+			Rejected    bool   `json:"rejected"`
+			CursorCases int    `json:"cursor_cases"`
+			Refusals    int    `json:"refusals"`
+			Modes       int    `json:"modes"`
+			Builds      int    `json:"builds"`
+			CursorWork  int    `json:"cursor_work"`
 		}
 		if err := nativeUniqueJSON(scan.Bytes()); err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal(scan.Bytes(), &record); err != nil {
 			t.Fatal(err)
+		}
+		if record.CursorCases != 0 {
+			if record.CursorCases != 6 || record.Refusals != 15 || record.Modes != 2 || record.Builds != 2 {
+				t.Fatalf("incomplete cursor sweep: %s", scan.Bytes())
+			}
+			cursorReports++
+		}
+		if record.CursorWork != 0 {
+			workReports++
 		}
 		if record.Negative != "" && record.Rejected {
 			if controls[record.Case] == nil {
@@ -625,6 +643,9 @@ func TestNativeObserverEvidence(t *testing.T) {
 	}
 	if err := scan.Err(); err != nil {
 		t.Fatal(err)
+	}
+	if cursorReports != 1 || workReports != 8 {
+		t.Fatalf("cursor reports=%d, work reports=%d", cursorReports, workReports)
 	}
 	require := func(name string, labels ...string) {
 		t.Helper()

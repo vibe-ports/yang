@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 p same
+term 3 1 ll a
+term 4 1 ll b
+context
+root 10 c
+term 11 10 ll a
+term 12 10 ll b
+root 20 other
+term 21 20 p same
+# No table. Compare names even with different compiled parents.
+read-schema 4 21 1
+read-cursor stay
+read-schema 21 2 20
+read-cursor stay
+read-schema 4 11 1
+read-cursor run
+read-run 3 11 1
+read-cursor saved
+read-run 11 3 10
+read-cursor stay
+term 5 1 q Q
+# The supplied sibling determines dispatch even with a different observation parent.
+read-schema 4 21 10
+read-cursor stay
+read-schema 4 11 10
+read-cursor run
+read-run 3 11 1
+read-cursor stay
+read-run 4 3 1
+read-cursor run

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 p P
+term 3 1 q Q
+list 4 1 j ~
+list 5 1 j ~
+root 10 c
+term 11 10 ll a
+term 12 10 ll b
+term 13 10 ll c
+child 14 10 1
+# Same bucket, different hash. Then a wrong schema and two matching occurrences.
+record 1 11 2078629054 0
+record 1 2 2078629038 0
+record 1 12 2078629038 0
+record 1 11 2078629038 0
+read-run 2 14 1
+# More aliases force a resize. Rebinding the script handle cannot move the cursor.
+record 1 12 2078629038 0
+record 1 12 2078629038 0
+record 1 12 2078629038 0
+rewind 14
+read-cursor stay
+read-cursor run
+read-cursor prev
+read-cursor first
+read-schema 0 11 1
+read-cursor stay
+opaque 20 10 separator A
+read-opaque 20 11 10 separator
+read-cursor first

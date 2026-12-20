@@ -168,6 +168,8 @@ def module(value):
 
 
 RESULTS = {
+    'read.cursor': dict.fromkeys(('rc', 'selection_operation', 'from_generation', 'winner',
+                                    'current_parent', 'prev_generation', 'next_generation', 'visits'), int),
     'read.equal': dict.fromkeys(('rc', 'left_generation', 'right_generation', 'options'), int),
     'read.schema': dict.fromkeys(('rc', 'queried_parent', 'target', 'schema_hash', 'winner', 'current_parent'), int) | {'before': table, 'after': table},
     'read.instance': dict.fromkeys(('rc', 'supplied', 'winner', 'current_parent', 'target'), int) | {'before': table, 'after': table},
@@ -177,7 +179,7 @@ RESULTS = {
     'read.compare': dict.fromkeys(('left', 'right', 'options'), int),
     'public.result': {'rc': int},
 }
-for kind in ('schema', 'instance', 'value', 'opaque'):
+for kind in ('schema', 'run', 'instance', 'value', 'opaque'):
     RESULTS['read.selection.' + kind] = dict.fromkeys(('rc', 'start_generation', 'target_generation', 'queried_parent', 'winner', 'winner_script', 'current_parent', 'parent_script', 'next_generation', 'next_script'), int) | {'before': table, 'after': table}
 RESULTS['read.selection.value']['value'] = opaque_bytes
 RESULTS['read.selection.opaque']['name'] = opaque_name
@@ -187,7 +189,7 @@ COMMANDS = frozenset(('new', 'root', 'term', 'list', 'frontier', 'opaque', 'opaq
     'parse-xml', 'context', 'context-keyless', 'child', 'record', 'record-as', 'insert', 'remove',
     'I', 'U', 'free', 'free-root', 'validate', 'check-handle', 'dump', 'find-next-loop', 'schema',
     'instance', 'opaq-find', 'null-reads', 'read-schema', 'read-instance', 'read-value',
-    'read-opaque', 'equal', 'rewind', 'print'))
+    'read-opaque', 'read-run', 'read-cursor', 'equal', 'rewind', 'print'))
 BOUNDARIES = frozenset('boundary.' + x for x in ('tombstoned-handle', 'tombstoned-semantic-probe',
     'new-null', 'retained-dangling-links', 'primitive-free-slot-cap', 'watchdog.find-next-cycle',
     'remote-last-corrupting-primitive', 'merge2-before-uninitialized-continuation',

@@ -90,6 +90,54 @@ def prefix_outcomes(name, rows):
             assert not row['diagnostics'] and not row['logs'], 'unexpected prefix diagnostic'
 
 
+# Current handle at each selection or step, in request order. Resolve
+# against that command's bindings so reused handles cannot hide stale IDs.
+CURSOR_RESULTS = {
+    'history': (12, 12, 13, 12, 11, 0, 0, 20, 11),
+    'move': (3, 3, 3, 0, 3, 3, 12, 11, 12, 12, 3, 12, 12, 0, 0, 0, 0),
+    'safe': (2, 3, 2, 4, 3, 2, 4, 3, 2, 0),
+    'foreign': (2, 2, 21, 21, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 3, 4),
+    'opaque': (0, 0, 5, 3, 2, 4, 3, 5, 0, 0, 0, 0, 0, 5, 4, 0, 0),
+    'remote': (11, 11, 12, 12, 11, 13, 11, 11, 0, 11, 0, 0, 0),
+}
+
+
+def cursor_controls():
+    for case, expected in CURSOR_RESULTS.items():
+        name = 'cursor/' + case
+        for mode in ('--quiet', '--events'):
+            peers = [run(name, mode, unmodified=role) for role in (False, True)]
+            compare_control(name, *peers[0], *peers[1])
+            for _, rows in peers:
+                snapshots = {r['operation']: r for r in rows if r['event'].startswith('read-')}
+                results = [r for r in rows if r['event'] == 'read.cursor' or r['event'].startswith('read.selection.')]
+                for result, handle in zip(results, expected, strict=True):
+                    snapshot = snapshots[result['operation']]
+                    winner = by_handle(snapshot)[handle]['generation'] if handle else 0
+                    assert (result['winner'], result['rc']) == (winner, 0 if handle else 5), (case, result['operation'])
+                    assert not snapshot['logs'] and not snapshot['diagnostics'], (case, 'cursor channels')
+    refusals = request_script('cursor/refuse').strip().split('\n\n')
+    assert len(refusals) == 15
+    for script in refusals:
+        prefix = script.rsplit('\n', 1)[0] + '\n'
+        for mode in ('--quiet', '--events'):
+            projected = []
+            for driver, role in ((binary, True), (plain, False)):
+                def replay(data):
+                    return native_run(driver, instrumented=role, options=[mode, '--read-schema'],
+                                      input=data, env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7'))
+                before, refused = replay(prefix), replay(script + '\n')
+                assert (before.returncode, refused.returncode) == (0, 4), script
+                assert before.stdout == refused.stdout, 'changed cursor prefix'
+                rows = decode_rows(before.stdout)
+                completion(prefix, rows)
+                if ' 0 2\n' in prefix or ' 0 3\n' in prefix:
+                    assert commands(rows, 'allocation.address-reuse'), 'missing actual reuse'
+                projected.append(validate(prefix, rows, read_context=True))
+            assert projected[0] == projected[1], 'cursor prefix changed across builds'
+    print(json.dumps({'cursor_cases': len(CURSOR_RESULTS), 'refusals': len(refusals), 'modes': 2, 'builds': 2}))
+
+
 def prefix_scanner():
     # An explicit end pointer makes interior NUL and leading NUL distinct.
     for driver, role in ((binary, True), (plain, False)):
@@ -212,7 +260,7 @@ def completed_replay(name, rows, stopped=True):
 
 
 def compared_results(name, rows, evidence=None):
-    results = [r for r in rows if r['event'] in ('public.result', 'validate', 'read.schema', 'read.first-sibling', 'read.instance', 'read.opaque', 'read.null', 'read.equal') or r['event'].startswith('read.selection.')]
+    results = [r for r in rows if r['event'] in ('public.result', 'validate', 'read.schema', 'read.first-sibling', 'read.instance', 'read.opaque', 'read.null', 'read.cursor', 'read.equal') or r['event'].startswith('read.selection.')]
     if name in ("invalid-capacity", "invalid-mode"):
         # Input validation refuses these calls before native entry. Bootstrap
         # evidence is the complete prefix, independently checked on both peers.
@@ -273,7 +321,7 @@ def control_equal(name, rc, rows, stopped=True):
             return trace[:first] + trace[first + 1:]
         mutate("missing-command-control", missing_command)
         # Exercise result validation independently of command completeness.
-        empty = lambda trace: [r for r in trace if r["event"] not in ("public.result", "validate", "read.schema", "read.first-sibling", "read.instance", "read.opaque", "read.null", "read.equal") and not r['event'].startswith('read.selection.')]
+        empty = lambda trace: [r for r in trace if r["event"] not in ("public.result", "validate", "read.schema", "read.first-sibling", "read.instance", "read.opaque", "read.null", "read.cursor", "read.equal") and not r['event'].startswith('read.selection.')]
         if name in REFUSALS | {"invalid-capacity", "invalid-mode"}:
             empty = lambda trace: []
         if STOPS.get(name, (None, None))[1] == 'boundary.merge2-driver-safe-prefix':
@@ -1190,6 +1238,9 @@ def main():
         if args.suite == "all":
             from custom_schema_test import sweep
             sweep(binary, plain)
+        from cursor_work_test import verify as cursor_work
+        cursor_work()
+        cursor_controls()
         prefix_scanner()
         for name in PREFIX_RESULTS:
             rc, rows = run(name, '--events')

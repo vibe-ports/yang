@@ -5,6 +5,7 @@ References are process-local generations. Cross-process keys are assigned once,
 from completed-operation components, never from a mutable allocation label.
 """
 import json
+from bisect import bisect_left
 import re
 import sys
 from collections import Counter
@@ -54,7 +55,7 @@ def table_records(row):
 # replace current data/generic hash storage. Mutation commands remain separate.
 STABLE_STORAGE_COMMANDS = frozenset(('dump', 'child', 'schema', 'instance', 'opaq-find',
     'null-reads', 'rewind', 'print', 'check-handle', 'find-next-loop', 'context', 'context-keyless',
-    'read-schema', 'read-instance', 'read-value', 'read-opaque', 'equal'))
+    'read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'read-cursor', 'equal'))
 
 # These stops precede native mutation, or finish a read-only bounded traversal.
 STABLE_STORAGE_BOUNDARIES = frozenset(('boundary.merge2-driver-safe-prefix',
@@ -64,8 +65,8 @@ STABLE_STORAGE_BOUNDARIES = frozenset(('boundary.merge2-driver-safe-prefix',
 # Closed command/result dispatch, shared by the checker and Go's comparison.
 COMMAND_RESULTS = {'schema': 'read.schema', 'instance': 'read.instance',
     'opaq-find': 'read.opaque', 'null-reads': 'read.null',
-    'rewind': 'read.first-sibling', 'print': 'public.result', 'equal': 'read.equal'}
-COMMAND_RESULTS |= {'read-' + k: 'read.selection.' + k for k in ('schema', 'instance', 'value', 'opaque')}
+    'read-cursor': 'read.cursor', 'rewind': 'read.first-sibling', 'print': 'public.result', 'equal': 'read.equal'}
+COMMAND_RESULTS |= {'read-' + k: 'read.selection.' + k for k in ('schema', 'run', 'instance', 'value', 'opaque')}
 
 # One inventory for every live input handle. Output handles and historical
 # memory-reuse controls are checked separately; zero denotes a native NULL.
@@ -74,25 +75,25 @@ INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I', 'U', 'fr
 INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'equal', 'null-reads', 'instance', 'record')}
 INPUTS |= {k: (2, 3) for k in ('dup', 'dup-to-context')}
 INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child')}
-INPUTS |= {k: (1, 2, 3) for k in ('read-schema', 'read-instance', 'read-value', 'read-opaque', 'record-as')}
+INPUTS |= {k: (1, 2, 3) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'record-as')}
 INPUTS['frontier'] = (1, 2, 3, 4, 5)
 
 NULLABLE_INPUTS = {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml')}
 NULLABLE_INPUTS |= {k: (3,) for k in ('dup', 'dup-to-context')}
 NULLABLE_INPUTS |= {'instance': (1,), 'opaq-find': (1,), 'equal': (1, 2)}
-NULLABLE_INPUTS |= {k: (1, 3) for k in ('read-schema', 'read-instance', 'read-value', 'read-opaque')}
+NULLABLE_INPUTS |= {k: (1, 3) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
 
 MIN_ARGUMENTS = {k: 1 for k in ('unlink', 'detach-siblings', 'I', 'U', 'free', 'free-root',
     'rewind', 'validate', 'check-handle', 'print')}
 MIN_ARGUMENTS |= {k: 2 for k in ('new', 'root', 'attach', 'before', 'change', 'parse', 'parse-xml',
     'instance', 'opaq-find', 'schema', 'null-reads', 'opaque-invalid-xml', 'insert', 'remove',
-    'read-schema', 'read-instance', 'read-value', 'read-opaque')}
+    'read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
 MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop')}
 MIN_ARGUMENTS |= {k: 4 for k in ('term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
-MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0}
+MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0, 'read-cursor': 1}
 assert MIN_ARGUMENTS.keys() == COMMANDS
 MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'context-keyless': 1,
-    'insert': 4, 'free': 2, 'free-root': 2, 'read-schema': 3, 'read-instance': 3,
+    'insert': 4, 'free': 2, 'free-root': 2, 'read-schema': 3, 'read-run': 3, 'read-instance': 3,
     'read-value': 4, 'read-opaque': 4}
 
 UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
@@ -143,6 +144,8 @@ def request_contract(fields):
         if position < len(fields):
             assert len(fields[position].encode('utf-8', 'surrogateescape')) <= limit, 'truncated request argument'
     if command == 'equal': assert int(fields[3]) <= 7, 'unsupported comparison flags'
+    if command == 'read-cursor':
+        assert fields[1] in ('stay', 'prev', 'next', 'first', 'run', 'saved'), 'invalid cursor action'
     if command == 'child': assert int(fields[3]) < 4096, 'child traversal limit'
     if command in COPY_COMMANDS: assert int(fields[4]) <= 127, 'unsupported duplication flags'
     if command == 'new':
@@ -440,6 +443,133 @@ def nested_comparisons(nodes, left, right, calls):
         pending.append((a.get('first'), b.get('first'), b['generation']))
 
 
+# Cursor evidence from libyang v5.8.6 src/tree_data_common.c:1086-1155,
+# tree_data.c:1508-1543,3387-3421 and hash_table.c:48-78 (BSD-3-Clause, © CESNET).
+def cursor_schema_hash(schema):
+    value = 0
+    mask = 0xffffffff
+    for component in ('module', 'name'):
+        for byte in bytes.fromhex(schema[component]):
+            value = (value + (byte if byte < 128 else byte - 256)) & mask
+            value = (value + (value << 10)) & mask
+            value ^= value >> 6
+    value = (value + (value << 3)) & mask
+    value ^= value >> 11
+    return (value + (value << 15)) & mask
+
+
+def cursor_first(nodes, current):
+    parent = nodes[current]['parent']
+    if parent:
+        assert nodes[parent].get('nodetype', 0) & INNER_NODE_TYPES, 'invalid cursor parent'
+        return nodes[parent]['first'], 1
+    for visits in range(1, 4097):
+        prev = nodes[current]['prev']
+        if not nodes[prev]['next']: return current, visits
+        current = prev
+    raise AssertionError('cursor rewind limit')
+
+
+def cursor_selection(row, nodes, schemas):
+    start, target = row['start_generation'], row['target_generation']
+    opaque = row['event'] == 'read.selection.opaque'
+    schema = nodes[target].get('schema_identity')
+    assert opaque or schema, 'missing cursor schema'
+    if not start: return 0
+    if opaque:
+        current = start
+        if 'schema' in nodes[start]:
+            # Compiled entry rewinds, then inspects only the trailing block.
+            for _ in range(4096):
+                prev = nodes[current]['prev']
+                if not nodes[prev]['next']: break
+                current = prev
+            else: raise AssertionError('opaque rewind limit')
+            current = prev
+            if 'schema' in nodes[current]: return 0
+            for _ in range(4096):
+                prev = nodes[current]['prev']
+                if 'schema' in nodes[prev]: break
+                current = prev
+            else: raise AssertionError('opaque tail limit')
+        for _ in range(4096):
+            if not current: return 0
+            assert 'opaque_name' in nodes[current], 'invalid opaque suffix'
+            if nodes[current]['opaque_name'] == row['name']: return current
+            current = nodes[current]['next']
+        raise AssertionError('opaque scan limit')
+
+    # The optional observer parent is independent of the actual lookup.
+    owner = nodes[start]['parent']
+    table = nodes[owner]['table'] if owner else {'present': False}
+    wanted = schemas[schema]
+    if table['present']:
+        full_hash = cursor_schema_hash(wanted)
+        size = table['size']
+        assert 8 <= size < 65536 and not size & (size - 1), 'invalid cursor table'
+        bucket = full_hash & (size - 1)
+        records = table['chains']
+        first = bisect_left(records, bucket, key=lambda x: x['bucket'])
+        slot = table['buckets'][bucket]['first']
+        for index in range(first, len(records)):
+            record = records[index]
+            if record['bucket'] != bucket: break
+            assert record['slot'] == slot and record['ordinal'] == index - first, 'wrong cursor bucket order'
+            assert record['hash'] & (size - 1) == bucket, 'misplaced cursor occurrence'
+            stored = table['slots'][slot]
+            assert (record['node'], record['hash']) == (stored['node'], stored['hash']), 'wrong cursor slot'
+            slot = stored['next']
+            if record['hash'] != full_hash: continue
+            current = record['generation']
+            left, right = schema, nodes[current]['schema_identity']
+            if schemas[right]['context'] == wanted['context']:
+                if left == right: return current
+                continue
+            while left and right:
+                a, b = schemas[left], schemas[right]
+                if any(a[k] != b[k] for k in ('nodetype', 'name', 'module')): break
+                left, right = a['parent'], b['parent']
+            if not left and not right: return current
+        assert slot == 0xffffffff, 'incomplete cursor bucket'
+        return 0
+
+    current, _ = cursor_first(nodes, start)
+    for _ in range(4096):
+        if not current or 'schema_identity' not in nodes[current]: return 0
+        candidate = nodes[current]['schema_identity']
+        actual = schemas[candidate]
+        if candidate == schema or (actual['context'] != wanted['context'] and
+                (actual['name'], actual['module']) == (wanted['name'], wanted['module'])):
+            return current
+        current = nodes[current]['next']
+    raise AssertionError('schema scan limit')
+
+
+def cursor_step(row, action, position, nodes):
+    assert position, 'unseeded cursor'
+    selection, current, saved, schema, safe = position
+    assert action != 'run' or schema, 'run without schema selection'
+    source = saved if action == 'saved' else current
+    assert (row['selection_operation'], row['from_generation']) == (selection, source), 'wrong cursor origin'
+    assert not source or nodes[source]['alive'], 'retired cursor generation'
+    result, visits = source, int(bool(source))
+    if source:
+        if action == 'first':
+            result, visits = cursor_first(nodes, source)
+        elif action == 'prev':
+            prev = nodes[source]['prev']
+            result = prev if nodes[prev]['next'] else 0
+        elif action in ('next', 'run'):
+            result = nodes[source]['next']
+        if result and (action == 'run' or (safe and action == 'saved')):
+            if nodes[result].get('schema_identity') != schema: result = 0
+    assert (row['winner'], row['rc'], row['visits']) == (result, 0 if result else 5, visits), 'wrong cursor position'
+    assert not result or nodes[result]['alive'], 'dead cursor result'
+    for field, link in (('current_parent', 'parent'), ('prev_generation', 'prev'), ('next_generation', 'next')):
+        assert row[field] == (nodes[result][link] if result else 0), 'wrong cursor link'
+    return selection, result, row['next_generation'], schema, safe
+
+
 def validate(script, rows, refs=None, *, project=True, read_context=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
@@ -489,6 +619,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
     normalized, last_nodes, completed_nodes, completed_bindings = {}, {}, {}, {}
     completed_row = {}
     schemas, schema_keys, schema_nodes = {}, {}, {}
+    position = None
     results, completed_operation, generic_present = {}, 0, False
     reuse_snapshot, reuse_nodes, reuse_tables = None, {}, {}
     for row_index, row in enumerate(rows):
@@ -518,6 +649,8 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         # Snapshot obligations come from the protocol/request, never field presence.
         if command or event == 'driver.ready.actual-children-callback':
             assert isinstance(row.get('nodes'), list), 'missing required snapshot nodes'
+        if event == 'read.cursor':
+            position = cursor_step(row, fields[1], position, completed_nodes)
         if event.startswith('read.selection.'):
             fields = req[operation - 1]
             assert event == 'read.selection.' + fields[0].removeprefix('read-'), 'wrong selection request'
@@ -543,6 +676,16 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     assert type(x['occurrence']) is int and x['occurrence'] > 0, 'missing selection occurrence'
                     assert serials[x['occurrence']] == (t, x['generation'], x['hash']), 'wrong selection occurrence'
             winner = row['winner']
+            safe = fields[0] == 'read-run'
+            schema = None
+            if fields[0] in ('read-run', 'read-schema', 'read-opaque'):
+                expected = cursor_selection(row, completed_nodes, schemas)
+                if fields[0] != 'read-opaque':
+                    schema = completed_nodes[row['target_generation']]['schema_identity']
+                if safe and expected and completed_nodes[expected].get('schema_identity') != schema:
+                    expected = 0
+                assert (winner, row['rc']) == (expected, 0 if expected else 5), 'wrong cursor selection'
+            position = operation, winner, row['next_generation'], schema, safe
             if fields[0] in ('read-schema', 'read-value') and 'schema' not in last_nodes[row['target_generation']]:
                 # lyd_find_sibling_val checks schema before the NULL-start branch.
                 assert (row['rc'], winner) == (3, 0), 'NULL schema must return EINVAL'
@@ -570,7 +713,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 return {k: ([{a: read_ref(b) if a == 'generation' else b for a, b in x.items() if a != 'occurrence'} for x in v]
                             if k == 'chains' else v)
                         for k, v in t.items() if k not in ('identity', 'continuity')}
-            references = {'generation', 'start_generation', 'target_generation', 'left_generation', 'right_generation', 'winner', 'current_parent', 'next_generation', 'queried_parent', 'target', 'supplied', 'schema_winner', 'instance_winner', 'value_winner'}
+            references = {'from_generation', 'prev_generation', 'generation', 'start_generation', 'target_generation', 'left_generation', 'right_generation', 'winner', 'current_parent', 'next_generation', 'queried_parent', 'target', 'supplied', 'schema_winner', 'instance_winner', 'value_winner'}
             if project and event not in ('read.compare', 'allocation.address-reuse', 'table.address-reuse'):
                 normalized[operation, event + '.complete'] = {k: read_ref(v) if k in references else read_table(v) if k in ('before', 'after') else v for k, v in row.items()}
             if event in ('read.null', 'read.schema'):
@@ -994,6 +1137,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             if old_table.get('present') and event not in ('new', 'boundary.new-null'):
                 assert row.get('table', {}).get('identity') == old_table['identity'], 'mutation replaced generic table identity'
         if (command or boundary_snapshot) and (event in STABLE_STORAGE_BOUNDARIES or req[operation - 1][0] in STABLE_STORAGE_COMMANDS):
+            if event in ('read-cursor', 'read-run', 'read-schema', 'read-opaque'):
+                assert nodes == completed_nodes, 'read changed cursor storage'
+                assert not row['diagnostics'] and not row['logs'], 'unexpected cursor diagnostics'
             # Bind result observations to the completed snapshot as well as the
             # preceding one. Fresh local IDs with identical layout are still a
             # storage replacement; they must not disappear in normalization.

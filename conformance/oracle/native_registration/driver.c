@@ -44,6 +44,11 @@ struct table_identity { const struct ly_ht *ptr; int alive; };
 /* Read-only pinned ABI mirror of src/tree_data_sorted.c:rb_node, no algorithm. */
 struct nr_rb { struct nr_rb *parent, *left, *right; struct lyd_node *dnode; uint8_t color; };
 static struct identity identities[LIMIT];
+/* Reuse the generation translations already made for each snapshot.
+ * Every command ends in a complete snapshot before a cursor can step.
+ * No per-step pointer search through the allocation history. */
+struct observed_links { unsigned prev, next, parent, first; };
+static struct observed_links links[LIMIT];
 static struct occurrence occurrences[LIMIT], resizing[LIMIT];
 static unsigned identity_count, occurrence_count, serial, op, ordinal, resize_count;
 static struct table_identity table_identities[LIMIT];
@@ -568,7 +573,12 @@ static cJSON *node_json(unsigned i)
     }
     number(j,"context",LYD_CTX(n)==ctx?1:0);
     if(read_schema_enabled)number(j,"context_generation",context_identity(LYD_CTX(n)));
-    number(j,"hash",n->hash); number(j,"flags",n->flags); number(j,"prev",identity(n->prev)); number(j,"next",identity(n->next)); number(j,"parent",identity(n->parent));
+    number(j,"hash",n->hash); number(j,"flags",n->flags);
+    struct observed_links *out=&links[i];
+    out->prev=identity(n->prev);
+    out->next=identity(n->next);
+    out->parent=identity(n->parent);
+    number(j,"prev",out->prev); number(j,"next",out->next); number(j,"parent",out->parent);
     if(n->schema) {number(j,"nodetype",n->schema->nodetype);cJSON_AddBoolToObject(j,"key",lysc_is_key(n->schema));raw_bytes_or_null(j,"schema",n->schema->name);number(j,"schema_identity",schema_identity(n->schema));if(event_schema_enabled || read_schema_enabled){raw_bytes_or_null(j,"module",n->schema->module->name);}if(n->schema->nodetype&LYD_NODE_TERM)raw_bytes_or_null(j,"value",lyd_get_value(n));}
     else {const struct lyd_node_opaq *o=(const void*)n;
         bytes_or_null(j,"opaque_name",o->name.name);
@@ -578,7 +588,7 @@ static cJSON *node_json(unsigned i)
         xml_prefixes(j,o);
         number(j,"first",identity(o->child));number(j,"tail",identity(o->child?o->child->prev:NULL));number(j,"prefix_format",o->format);cJSON_AddBoolToObject(j,"prefix_bound",o->val_prefix_data!=NULL);}
 
-    if(n->schema && (n->schema->nodetype & LYD_NODE_INNER)) { const struct lyd_node_inner *in=(const void*)n; number(j,"first",identity(in->child)); number(j,"tail",identity(in->child ? in->child->prev : NULL)); cJSON_AddItemToObject(j,"table",table_json(in->children_ht)); }
+    if(n->schema && (n->schema->nodetype & LYD_NODE_INNER)) { const struct lyd_node_inner *in=(const void*)n; out->first=identity(in->child); number(j,"first",out->first); number(j,"tail",identity(in->child ? in->child->prev : NULL)); cJSON_AddItemToObject(j,"table",table_json(in->children_ht)); }
     cJSON *metas=cJSON_AddArrayToObject(j,"metadata"); for(const struct lyd_meta *m=n->meta;m;m=m->next) {
         if(!cJSON_AddItemToArray(metas,raw_bytes_value(m->name)))exit(91);
         if(!strcmp(m->name,"lyds_tree")) {
@@ -1652,6 +1662,68 @@ static int opaque_read_inputs(const struct lyd_node *start, const char *name)
     return 1;
 }
 
+/* A cursor is a reference into the allocation registry. In particular a
+ * free followed by reuse must never make the reference live again. Only
+ * compiled schemas outlive every command in their retained context. */
+struct read_position {
+    unsigned selection, current, saved;
+    const struct lysc_node *schema;
+    int safe;
+};
+
+static int cursor_step(struct read_position *position, const char *action, LY_ERR *rc)
+{
+    int saved=!strcmp(action,"saved"), run=!strcmp(action,"run");
+    int first=!strcmp(action,"first"), previous=!strcmp(action,"prev");
+    int next=!strcmp(action,"next");
+    if(!position->selection || (run && !position->schema) ||
+            !(saved || run || first || previous || next || !strcmp(action,"stay")))return 0;
+
+    /* SAFE may resume after the body freed current. Never inspect the
+     * other reference here, including when a saved successor was freed. */
+    unsigned from=saved?position->saved:position->current, visits=0;
+    unsigned dest=from;
+    if(from) {
+        if(!identities[from].alive)return 0;
+        const struct lyd_node *node=identities[from].ptr;
+        ++visits;
+        if(first) {
+            if(node->parent) {
+                if(!node_kind(lyd_parent(node),LYD_NODE_INNER))return 0;
+                dest=links[links[from].parent].first;
+            } else {
+                /* Bound the native predecessor walk before entering it. */
+                for(const struct lyd_node *p=node;p->prev->next;p=p->prev) {
+                    if(++visits>4096)return 0;
+                    dest=links[dest].prev;
+                }
+            }
+            node=lyd_first_sibling(node);
+        } else if(previous) {
+            node=node->prev->next?node->prev:NULL;
+            dest=node?links[from].prev:0;
+        } else if(next || run) {
+            node=node->next;
+            dest=links[from].next;
+        }
+        if(node!=identities[dest].ptr || (dest && !identities[dest].alive))return 0;
+        if((run || (saved && position->safe)) && node && node->schema!=position->schema)dest=0;
+    }
+
+    *rc=dest?LY_SUCCESS:LY_ENOTFOUND;
+    position->current=dest;
+    position->saved=links[dest].next;
+    cJSON *j=cJSON_CreateObject();
+    cJSON_AddStringToObject(j,"event","read.cursor");
+    number(j,"operation",op);number(j,"rc",*rc);
+    number(j,"selection_operation",position->selection);number(j,"from_generation",from);
+    number(j,"winner",dest);number(j,"current_parent",links[dest].parent);
+    number(j,"prev_generation",links[dest].prev);number(j,"next_generation",position->saved);
+    number(j,"visits",visits);
+    emit(j);
+    return 1;
+}
+
 static void bind_handle(unsigned handle)
 {
     unsigned generation=nodes[handle]?identity(nodes[handle]):0;
@@ -1811,6 +1883,7 @@ static const struct request_format {
     {"rewind",1,"u"}, {"validate",1,"u"}, {"check-handle",1,"u"}, {"print",1,"u"},
     {"find-next-loop",3,"uuu"}, {"dump",0,""}, {"schema",2,"uu"}, {"null-reads",2,"uu"},
     {"instance",2,"uu"}, {"opaq-find",2,"un"}, {"equal",3,"uuu"},
+    {"read-cursor",1,"n"}, {"read-run",2,"uuu"},
     {"read-schema",2,"uuu"}, {"read-instance",2,"uuu"}, {"read-value",2,"uuuv"}, {"read-opaque",2,"uuuv"},
 };
 
@@ -2012,6 +2085,7 @@ int main(int argc, char **argv)
 #endif
     events=(argc>1 && !strcmp(argv[1],"--quiet"))?0:1;
     snapshot("driver.ready.actual-children-callback",NULL,NULL,0,NULL);
+    struct read_position position={0};
     char line[1024];
     while(read_request_line(line,sizeof line)) {
         char *cursor=line;
@@ -2233,30 +2307,45 @@ int main(int argc, char **argv)
             observe_read=0;
             cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.equal");number(j,"operation",op);number(j,"rc",rc);number(j,"left_generation",identity(nodes[a]));number(j,"right_generation",identity(nodes[b]));number(j,"options",c);emit(j);
         }
+        else if(!strcmp(cmd,"read-cursor")) {
+            if(!cursor_step(&position,name,&rc))return 4;
+        }
         else if(!strncmp(cmd,"read-",5)) {
+            int run=!strcmp(cmd,"read-run");
             if(a>=4096||b>=4096||c>=4096||(a&&!require_handle(a))||!require_handle(b)||(c&&!require_kind(c,LYD_NODE_INNER)))return 4;
             if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
-            if((!strcmp(cmd,"read-schema") || !strcmp(cmd,"read-value")) && !schema_read_inputs(nodes[a],nodes[b]->schema))return 4;
+            if((run || !strcmp(cmd,"read-schema") || !strcmp(cmd,"read-value")) && !schema_read_inputs(nodes[a],nodes[b]->schema))return 4;
             if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b],value))return 4;
             if(!strcmp(cmd,"read-opaque") && !opaque_read_inputs(nodes[a],fields==4?value:"unknown"))return 4;
             const struct lyd_node *parent=c?nodes[c]:(a?(const struct lyd_node*)nodes[a]->parent:NULL);
             const struct ly_ht *queried=node_kind(parent,LYD_NODE_INNER)?((const struct lyd_node_inner*)parent)->children_ht:NULL;
             cJSON *before=table_json(queried);struct lyd_node *winner=NULL;
-            if(!strcmp(cmd,"read-schema"))rc=lyd_find_sibling_val(nodes[a],nodes[b]->schema,NULL,0,&winner);
+            struct lyd_node *saved=NULL;
+            if(run) {
+                struct lyd_node *item;
+                LYD_LIST_FOR_INST_SAFE(nodes[a],nodes[b]->schema,saved,item) {
+                    winner=item;
+                    break;
+                }
+                rc=winner?LY_SUCCESS:LY_ENOTFOUND;
+            }
+            else if(!strcmp(cmd,"read-schema"))rc=lyd_find_sibling_val(nodes[a],nodes[b]->schema,NULL,0,&winner);
             else if(!strcmp(cmd,"read-instance"))rc=lyd_find_sibling_first(nodes[a],nodes[b],&winner);
             else if(!strcmp(cmd,"read-value"))rc=lyd_find_sibling_val(nodes[a],nodes[b]->schema,fields==4?value:NULL,0,&winner);
             else if(!strcmp(cmd,"read-opaque"))rc=lyd_find_sibling_opaq_next(nodes[a],fields==4?value:"unknown",&winner);
             else return 4;
-            cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event",!strcmp(cmd,"read-schema")?"read.selection.schema":!strcmp(cmd,"read-instance")?"read.selection.instance":!strcmp(cmd,"read-value")?"read.selection.value":"read.selection.opaque");number(j,"operation",op);number(j,"rc",rc);
+            cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event",run?"read.selection.run":!strcmp(cmd,"read-schema")?"read.selection.schema":!strcmp(cmd,"read-instance")?"read.selection.instance":!strcmp(cmd,"read-value")?"read.selection.value":"read.selection.opaque");number(j,"operation",op);number(j,"rc",rc);
             number(j,"start_generation",identity(nodes[a]));number(j,"target_generation",identity(nodes[b]));number(j,"queried_parent",identity(parent));
             if(!strcmp(cmd,"read-value")) {
                 bytes_or_null(j,"value",fields==4?value:NULL);
             }
             if(!strcmp(cmd,"read-opaque"))bytes_or_null(j,"name",fields==4?value:"unknown");
-            number(j,"winner",identity(winner));number(j,"winner_script",winner?identities[identity(winner)].script:0);
-            number(j,"current_parent",identity(winner?winner->parent:NULL));number(j,"parent_script",winner&&winner->parent?identities[identity(winner->parent)].script:0);
-            number(j,"next_generation",identity(winner?winner->next:NULL));
-            number(j,"next_script",winner&&winner->next?identities[identity(winner->next)].script:0);
+            position=(struct read_position){op,identity(winner),identity(run?saved:winner?winner->next:NULL),
+                (run || !strcmp(cmd,"read-schema"))?nodes[b]->schema:NULL,run};
+            unsigned parent_id=identity(winner?winner->parent:NULL);
+            number(j,"winner",position.current);number(j,"winner_script",identities[position.current].script);
+            number(j,"current_parent",parent_id);number(j,"parent_script",identities[parent_id].script);
+            number(j,"next_generation",position.saved);number(j,"next_script",identities[position.saved].script);
             cJSON_AddItemToObject(j,"before",before);cJSON_AddItemToObject(j,"after",table_json(queried));emit(j);
         }
         else if(!strcmp(cmd,"schema")) {

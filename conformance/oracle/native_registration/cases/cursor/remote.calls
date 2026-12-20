@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 p P
+term 3 1 q Q
+term 4 1 ll a
+term 5 1 ll b
+root 10 c
+term 13 10 p P
+list 11 10 j ~
+term 14 11 v equal
+list 12 10 j ~
+term 15 12 v equal
+root 20 c
+list 21 20 j ~
+term 22 21 v equal
+# Synthetic retained record at hash(m,j). The instance search must continue in 10.
+record 1 11 2529407610 0
+read-schema 4 21 1
+change 14 changed
+read-cursor stay
+read-cursor run
+read-instance 2 21 1
+read-cursor prev
+read-cursor first
+read-run 2 21 1
+unlink 11
+read-cursor stay
+read-cursor saved
+read-schema 2 21 1
+read-cursor next
+read-instance 2 21 1
+read-cursor stay

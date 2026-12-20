@@ -1953,8 +1953,8 @@ three-context script in both builds/modes; the named `unobserved-context-table`
 mutant restores the re-entry and must fail this test. Native library code is
 unchanged.
 
-The deterministic admission matrix covers 3 contexts and 17 commands with 744
-accepted and 2,786 refused cases (7,320 native process runs including setup
+The deterministic admission matrix covers 3 contexts and 18 commands with 792
+accepted and 2,938 refused cases (7,720 native process runs including setup
 prefixes). The Go sweep regression pins those counts and zero skips. All 62
 named refusal regressions fail on `1b41fab618c3fb6418acdc5f2df2c6f8683e4424`
 in both builds and modes with the same entry probe (248 rejecting subtests), with successful setup
@@ -2003,7 +2003,7 @@ instrumentation and pinned library algorithms are unchanged.
 The Go suite runs the full custom-schema/admission sweep once, through
 `TestNativeCustomSchemaSweep`. `TestNativeObserverEvidence` selects
 `check.py --suite core` for the independent core fixtures and their evidence
-mutants, avoiding a duplicate 7,320-process admission sweep in the same test
+mutants, avoiding a duplicate 7,720-process admission sweep in the same test
 invocation. No Go test is skipped. Standalone `check.py` defaults to `--suite all`
 and still executes both the matrix and every core fixture afresh.
 
@@ -2434,7 +2434,14 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
-| All 42 commands before dispatch | Each supplied unsigned argument needs a complete decimal token, optional leading `+`, and a value from 0 through 4294967295. Only absent trailing arguments take defaults. | `command_formats`, `parse_arguments` and `uint_token` check counts, widths and numbers before reuse, handle lookup or observation. The recorded and dispatched arguments come from the same line buffer. | `G20-reads`, `G20-null`, `G20-construct`, `G20-mutate`, `G20-index`, `G20-generic`, `G20-utility`, `G20-retired`. Successful omissions and numeric limits in `TestNativeArgumentDefaults`. |
+| G2c selection and `LYD_LIST_FOR_INST_SAFE` (`tree_data.h:495-511`) | The macro takes a nullable start and a compiled schema. It tests even the first match by pointer and captures next before the body. | `read-run START TARGET [PARENT]` uses the same live handles, inner parent layout and `schema_read_inputs` as `read-schema`. Break on the first body. Keep the saved generation separately. | `cursor/foreign`, `cursor/move`, `cursor/safe`, `TestNativeCursorRefusals` (opaque target, opaque start parent, invalid handles) |
+| `lyd_find_sibling_val`, `lyd_find_sibling_schema`, `lyht_hash_multi`, `lyht_find_with_val_cb`, `lyht_find_rec`, `lyd_hash_table_schema_val_equal`, `lyd_compare_schema_equal` | NULL value selects by schema. NULL start misses before dispatch. The actual start parent supplies storage. Filter by full hash before comparing compiled lineage. Without a table, rewind and stop at opaque data (`tree_data.c:1508-1543,3266-3309`, `tree_data_common.c:1074-1155`, `hash_table.c:281-333`). | Use the existing schema guard and live occurrence gate. The optional observation parent never redirects selection. Consumers use the entry snapshot, including retained contexts and recorded hashes. | `cursor/foreign`, `cursor/history`, `cursor/remote`, `cursor/opaque`, `TestNativeCursorRefusals` |
+| `lyd_find_sibling_opaq_next`, `LYD_NAME`, `LYD_CTX` | A compiled start uses the trailing opaque block. An opaque start searches forward from itself. Every reached name must have opaque layout (`tree_data.c:3387-3421`). | Keep `opaque_read_inputs` and the existing byte transport. Cursor movement follows physical links across separators. | `cursor/opaque`, `TestNativeCursorRefusals` (mixed suffix) |
+| `lyd_find_sibling_first`, typed `lyd_find_sibling_val`, `lyd_compare_single` | Keep the instance and value preconditions below. A duplicate-instance search continues at the actual winner (`tree_data.c:3213-3227`). | Bind the returned allocation only. Check remote continuation with a changed first candidate and a matching successor. | `cursor/remote`, `cursor/move` |
+| `lyd_first_sibling`, `lyd_parent`, native `prev` and `next` (`tree_data_common.c:770-791`, `tree_data.h:843-856`) | Rewind through the current inner parent or the detached predecessor chain. A first node stores the tail in prev. Its logical predecessor is absent. | `read-cursor` accepts one action. Check the consulted generation before pointer access. Bound detached rewind to 4096 visits. Reject opaque parent rewind. Keep a NULL position after end. | `cursor/move`, `cursor/safe`, `TestNativeCursorRefusals` (unseeded, stale, reused, opaque parent, invalid action) |
+| `LYD_LIST_FOR_INST`, `LYD_LIST_FOR_INST_SAFE`, successor test of `lys_getnext_data` (`tree_data_common.c:177-185`) | A schema selection can return a foreign first match. A continuation tests the next schema pointer. SAFE uses the saved successor even after removal. | `read-cursor run` requires a schema or run seed. Check the saved pointer separately on a SAFE step. Retained contexts own schema pointers. | `cursor/foreign`, `cursor/safe`, `TestNativeCursorRefusals` (other seed, retired successor) |
+| `lyd_insert_child`, `lyd_insert_before`, `lyd_unlink_tree`, `lyd_unlink_siblings`, `lyd_change_term`, `lyd_free_tree`, `lyd_free_all`, `lyht_insert_no_check` | The existing admission and lifetime rows below still apply across a cursor step. | Keep mutations in the existing commands. Never refresh a cursor from a handle or a table slot. | `cursor/move`, `cursor/remote`, `cursor/safe`, `TestNativeCursorRefusals` |
+| All commands before dispatch | Each supplied unsigned argument needs a complete decimal token, optional leading `+`, and a value from 0 through 4294967295. Only absent trailing arguments take defaults. | `command_formats`, `parse_arguments` and `uint_token` check counts, widths and numbers before reuse, handle lookup or observation. The recorded and dispatched arguments come from the same line buffer. | `G20-reads`, `G20-null`, `G20-construct`, `G20-mutate`, `G20-index`, `G20-generic`, `G20-utility`, `G20-retired`. Successful omissions and numeric limits in `TestNativeArgumentDefaults`. |
 | `lyd_parse_data_mem`, `lys_parse_mem` | JSON and XML require an output handle and payload. The YANG payload is optional. Only the parser consumes the complete remaining text. | `parse_arguments` checks the handle separately and preserves interior and trailing payload bytes. | `G20-parse`, `TestNativeG2RawRequestArguments` (successful controls) |
 | Synthetic `frontier` and four reuse directives | Five handles followed by optional literal `mixed`. Reuse requires the exact handle and path positions in the command table. | `parse_arguments` checks the literal, selector and count before `frontier` or `reuse_directive` resolves a handle. | `G20-frontier`, `G20-reuse`, `G20-retired` |
 | `# reuse-free`, `# reuse-table-free`, `# reuse-table-next` | Directives run before request initialization. A retired handle cannot identify a live allocation or emit a boundary for the previous operation. | `reuse_directive` calls `live_handle` before selecting a node, inspecting a parent or arming reuse. Only dispatched operations use `require_handle` for tombstone boundaries. `# reuse-next` takes only a selector. | G22 covers `self`, `parent`, `child`, both table directives, a retired descendant and a reused address. |
@@ -2620,3 +2627,71 @@ The test-only Go symbols map to the following libyang v5.8.6 sources.
 
 These controls leave production code, existing foreign opaque request
 refusals, recursive selection, table mutations and golden files unchanged.
+
+## G2c cursor evidence in the test driver
+
+Each `read-schema`, `read-run`, `read-opaque`, `read-instance` or `read-value`
+replaces one cursor, even on a miss. Other commands leave it in place.
+The cursor holds allocation generations and the selecting operation.
+Its current position belongs to the winner's current siblings. A detached
+singleton has itself as raw prev. The explicit PARENT on a selection
+chooses the table to observe. The native call always receives START.
+
+Use `read-cursor ACTION` to take one step. Each step reports the consulted
+generation, result, actual parent, raw prev, next and visit count. A step
+captures the next generation for a later `saved` step. A NULL position
+returns ENOTFOUND. Retirement of the consulted generation refuses the request
+before output, even after address or handle reuse.
+
+| ACTION | Effect |
+| --- | --- |
+| `stay` | Observe the same allocation after intervening changes. |
+| `next`, `prev` | Move one physical link. Stop at the ends. |
+| `first` | Rewind the current siblings. |
+| `run` | Advance only if next has the requested schema pointer. Use after `read-schema` or `read-run`. |
+| `saved` | Resume at the captured successor. A `read-run` seed also requires the same schema pointer. |
+
+G2c covers selection by schema and opaque name, the first macro body,
+and movement from all five results. It isolates the same-schema continuation
+rule of getnext-data. Schema enumeration, macro callers in validation and
+diff, physical writes and ownership remain with their design-18 stages.
+G2d owns typed target construction, instance dispatch and incremental
+recursive comparison. Its two sibling cursors advance independently of a
+nested selection. G2c takes the native instance/value verdict as input.
+The cursor commands never write the data tree, a table or a handle.
+
+Each completed snapshot refreshes the generation numbers of the links
+already emitted by `node_json`. The driver checks the destination pointer
+against that generation on each move. The reported visits count positions
+examined during admission, including each detached predecessor before
+`lyd_first_sibling`. A NULL step visits zero positions. The Go replay borrows
+the preceding snapshot by generation. It pays the existing hash allowance
+for each lookup, byte comparison and hash chunk. A failed step returns the
+original position. No cursor retains a tree or an earlier snapshot.
+
+The six requests in `cases/cursor` cover movement, saved successors, foreign
+schemas, mixed opaque siblings, remote lookup and table history. The remote
+and history cases use synthetic registrations. They make no public reachability
+claim. Each paragraph of `refuse.calls` is an independent refusal with the last
+line removed for the prefix control. Paragraphs 6 and 7 force address reuse.
+Both consumers check both builds in quiet and event modes. The checker
+also pins the complete sequence of expected winners by current binding.
+The custom-schema sweep includes `read-run` in the three-context input
+matrix and the alias controls. It follows the first macro body with
+`read-cursor stay` for each generated schema.
+
+`cursor_work_test.py` measures selection and result emission outside the
+common snapshot pass. The duplicate-heavy inputs use forward and reverse
+order. The columns count pointer comparisons in `identity` and calls to
+`malloc` in the linked code. Main is `d15e26e4`.
+
+| Siblings | Main, both builds | Instrumented | Unmodified |
+| --- | --- | --- | --- |
+| 16 | 115 / 1467 | 67 / 1467 | 81 / 1467 |
+| 64 | 451 / 5499 | 259 / 5499 | 321 / 5499 |
+
+Every forward step used zero identity scans and 29 allocation calls including
+JSON output. `TestNativeCursorWork` measured 191, 767 and 3071 Go visits for
+64, 256 and 1024 descending positions with zero allocations. The corresponding
+opaque misses took 129, 513 and 2049 visits. `TestNativeCursorBucketWork`
+measured 78, 272 and 1042 visits through duplicate records in one bucket.
