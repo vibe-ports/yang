@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-3-Clause
+parse 1 {"m:c":{"p":"P","q":"Q","i":[{"k":"x","v":"first"},{"k":"y","v":"last"}]}}
+parse 2 {"m:c":{"p":"P","q":"Q","i":[{"k":"a","v":"other"},{"k":"y","v":"last"}]}}
+parse 3 {"m:c":{"i":[{"k":"x","v":"first"}]}}
+child 4 3 0
+child 5 4 1
+child 6 1 2
+child 7 2 2
+equal 1 2 1
+record-as 2 4 6 0
+read-instance 7 6 1
+equal 1 2 1
+equal 1 2 1
+change 5 other
+equal 1 2 1
+change 5 first
+equal 1 2 1
+unlink 4
+equal 1 2 1
+change 5 other
+equal 1 2 1

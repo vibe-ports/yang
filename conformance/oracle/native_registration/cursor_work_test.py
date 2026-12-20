@@ -23,7 +23,7 @@ def probe(work, label, source, plain):
     source = source.replace(loop, '{++probes; ' + loop + '}')
     source = source.replace(entry, '        probes=allocations=0;\n' + entry)
     source = source.replace(end, '''
-        if(!strncmp(cmd,"read-",5) && fprintf(stderr,"%s %zu %zu\\n",cmd,probes,allocations)<0)return 102;
+        if((!strncmp(cmd,"read-",5) || !strcmp(cmd,"equal")) && fprintf(stderr,"%s %zu %zu\\n",cmd,probes,allocations)<0)return 102;
 ''' + end)
     path = work / (label + '.c')
     path.write_text('''#include <stddef.h>

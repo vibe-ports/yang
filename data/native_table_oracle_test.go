@@ -408,6 +408,7 @@ func nativeValidateEvidence(script string, rows []json.RawMessage) error {
 }
 
 type nativeIdentityEvidence struct {
+	Dirty  map[int][]int       `json:"dirty"`
 	States []any               `json:"states"`
 	Refs   map[int]map[int]any `json:"refs"`
 }

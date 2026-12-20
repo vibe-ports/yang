@@ -214,24 +214,11 @@ func (v nativeCursorView) indexed(table nativeCursorRow, schema int) (int, error
 	if err != nil {
 		return 0, err
 	}
-	if err := v.h.pay(1); err != nil {
+	bucket, records, err := v.bucketRecords(table, hash)
+	if err != nil {
 		return 0, err
 	}
-	bucket := int(hash & (uint32(cursorNumber(table, "size")) - 1)) //nolint:gosec // bounded table, low bucket bits
-	records := table["chains"].([]any)
-	lo, hi := 0, len(records)
-	for lo < hi {
-		if err := v.h.pay(1); err != nil {
-			return 0, err
-		}
-		mid := lo + (hi-lo)/2
-		if cursorNumber(records[mid].(nativeCursorRow), "bucket") < bucket {
-			lo = mid + 1
-		} else {
-			hi = mid
-		}
-	}
-	for _, item := range records[lo:] {
+	for _, item := range records {
 		if err := v.h.pay(1); err != nil {
 			return 0, err
 		}
@@ -366,4 +353,25 @@ func (v nativeCursorView) opaque(start int, name string) (int, error) {
 			return 0, err
 		}
 	}
+}
+
+func (v nativeCursorView) bucketRecords(table nativeCursorRow, hash uint32) (int, []any, error) {
+	if err := v.h.pay(1); err != nil {
+		return 0, nil, err
+	}
+	bucket := int(hash & (uint32(cursorNumber(table, "size")) - 1)) //nolint:gosec // bounded table, low bucket bits
+	records := table["chains"].([]any)
+	lo, hi := 0, len(records)
+	for lo < hi {
+		if err := v.h.pay(1); err != nil {
+			return 0, nil, err
+		}
+		mid := lo + (hi-lo)/2
+		if cursorNumber(records[mid].(nativeCursorRow), "bucket") < bucket {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return bucket, records[lo:], nil
 }

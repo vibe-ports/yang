@@ -196,6 +196,15 @@ BOUNDARIES = frozenset('boundary.' + x for x in ('tombstoned-handle', 'tombstone
     'merge2-exhausted-forward-iterator', 'merge2-successor-schema-precondition', 'merge2-driver-safe-prefix'))
 
 
+def typed_target(value):
+    assert isinstance(value, dict) and type(value.get('rc')) is int and 0 <= value['rc'] < 16
+    if value['rc']:
+        record(value, {'rc': int})
+    else:
+        record(value, {'rc': int, 'hash': int, 'values': array(native_bytes)})
+        assert 0 <= value['hash'] <= 0xffffffff and len(value['values']) <= 4096
+
+
 def shape(row, snapshot, read_context):
     event = row['event']
     common = {'event': str, 'operation': int, 'request': array(opaque_name)}
@@ -210,7 +219,9 @@ def shape(row, snapshot, read_context):
         fields = common | RESULTS[event]
         if event == 'public.result' and row.get('rc') == 0:
             fields = fields | {'json': native_bytes}
-        record(row, fields, {'json': native_bytes} if event == 'public.result' and row.get('rc') != 0 else {})
+        optional = {'json': native_bytes} if event == 'public.result' and row.get('rc') != 0 else {}
+        if event == 'read.selection.value': optional = {'typed': typed_target}
+        record(row, fields, optional)
     else:
         assert event in SNAPSHOTS, 'unknown snapshot kind'
         # Native event snapshots use exactly the same contract as completed commands.
@@ -218,7 +229,7 @@ def shape(row, snapshot, read_context):
         required = common | dict.fromkeys(('rc', 'node_generation', 'source_generation', 'output_handle', 'output_generation', 'node_count', 'table_count'), int)
         required |= {'allocation_scope': str, 'nodes': array(lambda n: node(n, read_context, module_evidence)),
                      'bindings': array(lambda b: record(b, dict.fromkeys(('handle', 'generation', 'revision', 'operation'), int))),
-                     'schemas': array(lambda s: record(s, dict.fromkeys(('identity', 'context', 'parent', 'nodetype'), int) | {'module': native_bytes, 'name': native_bytes})),
+                     'schemas': array(lambda s: record(s, dict.fromkeys(('identity', 'context', 'parent', 'nodetype'), int) | {'module': native_bytes, 'name': native_bytes}, {'dispatch': int})),
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}

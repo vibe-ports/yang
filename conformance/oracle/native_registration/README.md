@@ -2434,6 +2434,12 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
+| G2d `lyd_compare_single`, `lyd_compare_single_schema`, `lyd_compare_schema_equal`, `lyd_compare_schema_parents_equal`, `LYD_CTX`, `lyd_node_schema` | Check NULL first. Compare pointers in one context. Foreign schemas require kind, module, name and parent presence. Check the full compiled ancestry at entry (`tree_data.c:1508-1574,1664-1693,1867-1883`). | Keep the option mask, live operand order and foreign opaque exclusion. Retain ordered generation pairs separately for each option mask. Native opaque schema resolution stays with libyang. | `incremental/foreign`, `incremental/options`, G06, existing foreign opaque refusals |
+| `lyd_compare_single_data`, `lyd_compare_single_value`, `lyd_get_value`, `lyxml_value_compare`, `lyd_child`, `lysc_node_child`, `lysc_is_key` | Check stored hash unless OPAQ. Compare terminal default bits only with DEFAULTS. Compare canonical values and the first operand's leading key positions. Empty any payloads compare equal (`tree_data.c:1585-1650,1706-1816`). | Keep `candidate_tree`, `key_prefix` and the G2b prefix controls. Never reuse evidence for a temporary target, an unresolved representation or a failed operation. | `incremental/changed`, `incremental/options`, `incremental/foreign`, existing any and key-prefix refusals |
+| `lyd_compare_siblings_`, `lyd_find_sibling_first`, `lysc_is_dup_inst_list`, `lysc_data_parent`, `lysc_data_node`, `lyd_first_sibling`, `lyd_parent` | Compare physical schemas before nested system-order lookup. Descend through the winner. Advance both physical positions. Compare supplied data parents before rewind. Duplicate search follows the actual winner's run (`tree_data.c:1829-1865,3181-3264`). | Keep comparison and instance candidate admission. Invalidate ancestors on changes to links, values, flags, hashes or table history. Recheck nonlocal dependencies. | `incremental/nested`, `incremental/remote`, `cursor/remote`, `candidates/equal-candidate-cycle` |
+| `lyht_find`, `lyht_find_rec`, `lyd_hash_table_val_equal`, `lyd_find_sibling_schema`, `lyht_find_with_val_cb`, `lyd_hash_table_schema_val_equal`, `lyht_hash_multi` | Filter full hashes in FIFO order. Compare target first for indexed instances and candidate first for linear instances. Other indexed kinds compare only schema lineage (`tree_data_hash.c:91-117`, `hash_table.c:281-333`). | Use the actual parent's entry table. Retain the G2c schema path for duplicates. A handled miss ends the search. | `incremental/nested`, `incremental/foreign`, `read/read-detached-candidate` |
+| `lyd_find_sibling_val`, `lyd_create_term`, `lyd_create_list2`, `lyd_hash`, `ly_temp_log_options`, `lyd_free_tree` | A NULL start precedes construction. A present list predicate or leaf-list value uses a temporary JSON target. Other calls select by schema (`tree_data.c:3266-3309`, `tree_data_hash.c:31-84`). | Use the pinned constructors for canonical scratch evidence. Bound text and key visits. Restore observers and logging before the public call. Preserve native constructor errors and diagnostics. | `incremental/typed`, `preconditions/read-value-foreign-opaque-subtree`, `candidates/read-value-transitive` |
+| `lyd_change_term`, `lyd_unlink_tree`, `lyd_insert_child`, `lyd_free_tree`, `lyht_insert_no_check`, `lyd_insert_hash`, `lyd_unlink_hash`, `lyd_validate_all` | A completed command can change descendants or registration order without changing a root hash. | Keep the existing admission rows. Compare completed snapshots only. Retain no pointer or handle as a cache key. | `incremental/changed`, `incremental/nested`, `incremental/remote`, `incremental/options` |
 | G2c selection and `LYD_LIST_FOR_INST_SAFE` (`tree_data.h:495-511`) | The macro takes a nullable start and a compiled schema. It tests even the first match by pointer and captures next before the body. | `read-run START TARGET [PARENT]` uses the same live handles, inner parent layout and `schema_read_inputs` as `read-schema`. Break on the first body. Keep the saved generation separately. | `cursor/foreign`, `cursor/move`, `cursor/safe`, `TestNativeCursorRefusals` (opaque target, opaque start parent, invalid handles) |
 | `lyd_find_sibling_val`, `lyd_find_sibling_schema`, `lyht_hash_multi`, `lyht_find_with_val_cb`, `lyht_find_rec`, `lyd_hash_table_schema_val_equal`, `lyd_compare_schema_equal` | NULL value selects by schema. NULL start misses before dispatch. The actual start parent supplies storage. Filter by full hash before comparing compiled lineage. Without a table, rewind and stop at opaque data (`tree_data.c:1508-1543,3266-3309`, `tree_data_common.c:1074-1155`, `hash_table.c:281-333`). | Use the existing schema guard and live occurrence gate. The optional observation parent never redirects selection. Consumers use the entry snapshot, including retained contexts and recorded hashes. | `cursor/foreign`, `cursor/history`, `cursor/remote`, `cursor/opaque`, `TestNativeCursorRefusals` |
 | `lyd_find_sibling_opaq_next`, `LYD_NAME`, `LYD_CTX` | A compiled start uses the trailing opaque block. An opaque start searches forward from itself. Every reached name must have opaque layout (`tree_data.c:3387-3421`). | Keep `opaque_read_inputs` and the existing byte transport. Cursor movement follows physical links across separators. | `cursor/opaque`, `TestNativeCursorRefusals` (mixed suffix) |
@@ -2720,3 +2726,70 @@ The 15 added requests all reached a successful boundary on `1770dcc7`.
 The two roles and two modes give 60 such runs and 120 total refusal runs.
 The Go observer searches the sorted handle bindings. At 64, 256 and 1024
 aliased bindings the first handle costs 9, 11 and 13 charges with no allocations.
+
+
+## G2d incremental comparison evidence in the test driver
+
+G2d checks `equal`, `read-instance` and `read-value` from the last completed
+snapshot. The instrumented and untouched libraries still execute every public
+call. Both consumers reuse evidence within a replay. The driver keeps the G2a
+admission checks and the G2c cursor commands. A cache hit must still account
+for the native comparison entries in the instrumented build.
+
+G2e can connect the private comparison model to the later tree adapters.
+Production `Node.Equal`, mutation comparators, validation, consumed sets,
+ownership and journal integration remain at their design-18 stages.
+The unmetered entry here exercises Equal semantics in a test driver.
+It does not establish a production cutover. G2b owns XML resolution.
+The existing foreign opaque and nonempty any exclusions still apply.
+
+The schema registry carries the CONFIG_W, ORDBY_SYSTEM and KEYLESS bits
+for compiled lists and leaf-lists in read mode. Both consumers distinguish
+the data-parent entry check from the full compiled ancestor comparison.
+A typed read exposes constructor status, stored hash and canonical values
+in physical key order. The scratch record has no persistent generation.
+A failed constructor supplies only its status. The public call retains
+its own diagnostic and log channels.
+
+The snapshot validator detects changes during its existing node pass.
+It marks both ancestor paths of a move, including a parent whose table
+changed without a physical edit. The Go replay consumes these generation
+numbers separately from normalized peer evidence. Each consumer keys
+completed comparisons by ordered generations, options and subtree versions.
+Only completed commands advance versions. Go reprobes a lookup that
+reached a nonlocal candidate, even when that candidate lost. Python
+can reuse the enclosing trace until any existing node changes. Both
+can still reuse a selected subtree's own evidence. The Python checker
+replays the exact callback range on a hit. Go uses separate paid and
+unmetered page roots. A failed debit or poll discards the private roots.
+No Go memo entry retains a snapshot, node, caller handle or callback.
+
+The six files under `cases/incremental` cover changed and unchanged
+branches, repeated keys, foreign contexts, remote winners, comparison
+options and typed construction. The nested and remote cases use synthetic
+registrations. Both modes use both builds. `TestNativeIncrementalCorruption`
+changes matching results in both traces or removes a nested native entry.
+No command or refusal category was added.
+
+`TestNativeIncrementalWork` uses descending generations and duplicate
+values. Main (`cd815228`) built a registry on each equality. It had no
+independent compiled comparison. The following counts exclude the common
+snapshot and wire checks. Main counts registry entries. Head counts paid
+visits, including the final poll and changed-path invalidation.
+
+| Duplicate values per side | Main entries / allocations | Head cold | Head repeated / allocations | Head one changed leaf |
+| --- | --- | --- | --- | --- |
+| 64 | 134 / 11 | 1679 | 15 / 1 | 96 |
+| 256 | 518 / 15 | 6325 | 15 / 1 | 96 |
+| 1024 | 2054 / 29 | 24757 | 15 / 1 | 96 |
+
+`incremental_work_test.py` builds the main and current driver probes against
+both libraries. At 64 siblings, both insertion orders used 390 identity
+probes and 48 malloc calls for instrumented equality. The untouched build
+used 195 and 25. Instance work stayed at 259 / 5499 and 321 / 5499.
+Typed output added 11 malloc calls in each build. Python executed 166289
+and 173284 validator lines on main and head for the instrumented build,
+and 166144 and 173135 for the untouched build. Each head replay counted
+703 comparison visits. The driver still emits complete snapshots.
+With 16 same-hash misses before a detached winner, four and sixteen
+reads took 215504 and 350893 lines across both Python validator files.

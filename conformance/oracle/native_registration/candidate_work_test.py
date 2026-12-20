@@ -159,8 +159,8 @@ int main(int argc,char **argv) {
         if(!term_inputs(root,module,"ll","A",LYD_NEW_VAL_CANON))return 121;
         canon_allocations=allocations-before-json_allocations;
         before=allocations;
-        if(!typed_hash(leaf->schema,"A",&typed_visits) ||
-                !typed_hash(list->schema,"[k='K']",&typed_visits))return 122;
+        if(!typed_hash(leaf->schema,"A",&typed_visits,1,NULL) ||
+                !typed_hash(list->schema,"[k='K']",&typed_visits,1,NULL))return 122;
         typed_allocations=allocations-before;
         admitting=0;
         lyd_free_tree(list);

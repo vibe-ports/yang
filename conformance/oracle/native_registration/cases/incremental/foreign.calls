@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+list 2 1 i ~
+context-keyless
+root 3 c
+list 4 3 i ~
+equal 2 4 0
+equal 4 2 0
+equal 2 4 4
+equal 4 2 4
+read-instance 2 4 1
+read-instance 4 2 3
+term 5 1 p P
+term 6 1 q Q
+term 7 1 ll a
+term 8 3 p P
+term 9 3 q Q
+term 10 3 ll a
+read-instance 2 4 1
+read-instance 4 2 3
+context
+root 11 c
+list 12 11 i ~
+read-instance 2 12 1
+read-instance 12 2 11
+equal 2 12 1
+equal 12 2 1
+root 13 other
+term 14 13 p P
+read-instance 14 5 13
+read-instance 5 14 1

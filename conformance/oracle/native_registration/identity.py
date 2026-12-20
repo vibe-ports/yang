@@ -400,6 +400,242 @@ def prefix_command(row, fields, nodes, old, bindings, context, case):
                 assert row['logs'] == [dict(code=3, level=0, line=0, msg=msg)], 'missing prefix log'
 
 
+# Incremental comparison evidence from libyang v5.8.6 src/tree_data.c:
+# 1508-1883,3181-3309 and tree_data_hash.c:91-117 (BSD-3-Clause, © CESNET).
+class PrefixComparison(Exception):
+    """The XML value or opaque schema requires the separate prefix controls."""
+
+
+class Comparison:
+    def __init__(self):
+        self.memo, self.stamps = {}, {}
+        self.visits = self.hits = self.remote = self.epoch = 0
+
+    def visit(self, n=1):
+        self.visits += n
+        assert self.visits <= 1 << 26, 'comparison work limit'
+
+    def invalidate(self, operation, old, nodes, changed):
+        self.epoch = operation
+        # A move dirties both paths. Stop at an already visited ancestor
+        # separately in each forest. New nodes cannot have memo entries.
+        dirty = set()
+        for view in (old, nodes):
+            seen = set()
+            for g in changed:
+                while g and g not in seen:
+                    self.visit()
+                    seen.add(g)
+                    dirty.add(g)
+                    g = view[g].get('parent', 0)
+        for g in dirty:
+            self.stamps[g] = operation
+        return list(dirty)
+
+    def start(self, nodes, schemas, calls=None):
+        self.nodes, self.schemas = nodes, schemas
+        self.calls, self.used, self.scratch = calls, 0, {}
+
+    def node(self, g):
+        self.visit()
+        n = self.scratch[g] if g < 0 else self.nodes[g]
+        assert n['alive'], 'dead comparison operand'
+        return n
+
+    def schema(self, a, b, parents):
+        while a and b:
+            self.visit()
+            x, y = self.schemas[a], self.schemas[b]
+            if x['context'] == y['context']: return a == b
+            if x['nodetype'] != y['nodetype']: return False
+            for field in ('name', 'module'):
+                if not self.same(x[field], y[field]): return False
+            a, b = x['parent'], y['parent']
+            if not parents: break
+        return bool(a) == bool(b)
+
+    def same(self, a, b):
+        for i in range(0, min(len(a), len(b)), 2):
+            self.visit(2)
+            if a[i:i+2] != b[i:i+2]: return False
+        return len(a) == len(b)
+
+    def data_parent(self, s):
+        while s:
+            self.visit()
+            s = self.schemas[s]['parent']
+            if s and self.schemas[s]['nodetype'] & 0x77d: return s
+        return 0
+
+    def kind(self, n):
+        s = self.schemas.get(n.get('schema_identity'), {})
+        kind, flags = s.get('nodetype'), s.get('dispatch', 0)
+        dup = (kind == 16 and flags & 512) or (kind == 8 and not flags & 1)
+        return bool(dup), bool(kind in (8, 16) and not dup and flags & 128)
+
+    def callback(self, left, right, options):
+        if self.calls is None: return
+        self.visit()
+        assert self.used < len(self.calls) and self.calls[self.used] == (left, right, options), 'wrong nested comparison candidate'
+        self.used += 1
+
+    def single(self, left, right, options):
+        self.visit()
+        if not left or not right: return left == right
+        a, b = self.node(left), self.node(right)
+        if options & 4 and ('schema' not in a or 'schema' not in b): raise PrefixComparison
+        if not self.schema(a.get('schema_identity'), b.get('schema_identity'), True): return False
+        # Each frame saves the two physical positions independently of
+        # the winner. Only a completed frame can supply retained evidence.
+        stack = []
+        while True:
+            self.visit()
+            key = (left, right, options, self.calls is not None)
+            version = self.stamps.get(left), self.stamps.get(right)
+            prior = self.memo.get(key)
+            if prior and prior[0] == version and prior[1] in (None, self.epoch):
+                self.hits += 1
+                _, external, equal, trace, begin, end = prior
+                if external is not None: self.remote += 1
+                for at in range(begin, end): self.callback(*trace[at])
+                if not equal: return False
+            else:
+                a, b = self.node(left), self.node(right)
+                kind = a.get('nodetype')
+                equal = options & 4 or a['hash'] == b['hash']
+                if equal and not kind:
+                    if 3 in (a['prefix_format'], b['prefix_format']): raise PrefixComparison
+                    equal = self.same(a['opaque_value'], b['opaque_value'])
+                if equal and kind in (4, 8):
+                    if options & 2 and (a['flags'] ^ b['flags']) & 1: equal = False
+                    else: equal = self.same(a['value'], b['value'])
+                if left > 0 and right > 0:
+                    if equal and (not kind or kind & INNER_NODE_TYPES) and (options & 1 or kind == 16 and not self.kind(a)[0]):
+                        stack.append([key, version, self.remote, self.used, a['first'], b['first']])
+                    else:
+                        self.save(key, version, bool(equal), self.used)
+                elif equal and kind == 16:
+                    # Scratch keys are the only children of a typed target.
+                    stack.append([key, version, self.remote, self.used, a['first'], b['first']])
+                if not equal: return False
+            while stack:
+                self.visit()
+                frame = stack[-1]
+                key, version, remote, begin, x, y = frame
+                options = key[2]
+                if not options & 1 and (not x or not self.node(x)['key']): x = y = 0
+                if not x or not y:
+                    if bool(x) != bool(y): return False
+                    stack.pop()
+                    self.save(key, version, True, begin, self.remote != remote)
+                    continue
+                a, b = self.node(x), self.node(y)
+                if options & 4 and ('schema' not in a or 'schema' not in b): raise PrefixComparison
+                if not self.schema(a.get('schema_identity'), b.get('schema_identity'), False): return False
+                frame[4], frame[5] = a['next'], b['next']
+                if options & 1 and self.kind(a)[1]:
+                    y = self.find(y, x)
+                    if not y: return False
+                left, right = x, y
+                break
+            else: return True
+
+    def save(self, key, version, equal, begin, external=False):
+        if key[0] < 0 or key[1] < 0: return
+        self.visit()
+        if len(self.memo) >= 4096: self.memo.popitem()
+        # A range into the immutable callback sequence avoids copying a
+        # nested subtree's trace at every level of its ancestry.
+        # A detached candidate can change without either compared subtree
+        # changing. Reuse its enclosing trace only in the same forest.
+        self.memo[key] = version, self.epoch if external else None, equal, self.calls, begin, self.used
+
+    def find(self, start, target):
+        if not start: return 0
+        n, t = self.node(start), self.node(target)
+        a, b = n.get('schema_identity'), t.get('schema_identity')
+        if a and b and not self.schema(self.data_parent(a), self.data_parent(b), True): return 0
+        owner = n['parent']
+        if owner:
+            parent = self.node(owner)
+            first, table = parent['first'], parent.get('table', {})
+        else:
+            first, count = cursor_first(self.nodes, start)
+            self.visit(count)
+            table = {}
+        duplicate, _ = self.kind(t)
+        if b and table.get('present'):
+            assert t['hash'], 'zero indexed target'
+            if duplicate:
+                g = cursor_selection(dict(event='read.selection.schema', start_generation=first,
+                                          target_generation=self.handle if target < 0 else target), self.nodes, self.schemas, self)
+                while g:
+                    candidate = self.node(g)
+                    if not self.schema(candidate.get('schema_identity'), b, False): break
+                    if self.single(target, g, 1): return g
+                    g = candidate['next']
+                return 0
+            records = table['chains']
+            bucket = t['hash'] & (table['size'] - 1)
+            def group(item):
+                self.visit()
+                return item['bucket']
+            for i in range(bisect_left(records, bucket, key=group), len(records)):
+                item = records[i]
+                if group(item) != bucket: break
+                if item['hash'] != t['hash']: continue
+                g = item['generation']
+                candidate = self.node(g)
+                # Rejected foreign candidates are dependencies too.
+                if candidate['parent'] != owner: self.remote += 1
+                if t['nodetype'] in (8, 16):
+                    self.callback(target, g, 0)
+                    if self.single(target, g, 0): return g
+                elif self.schema(b, candidate['schema_identity'], True): return g
+        else:
+            g = first
+            while g:
+                self.callback(g, target, int(duplicate))
+                if self.single(g, target, int(duplicate)): return g
+                g = self.node(g)['next']
+        return 0
+
+    def selection(self, row):
+        start, target = row['start_generation'], row['target_generation']
+        self.handle = target
+        n = self.node(target)
+        value = row['event'] == 'read.selection.value'
+        typed = bool(start and value and row['value'] is not None and n.get('nodetype') in (8, 16))
+        assert ('typed' in row) == typed, 'wrong typed construction boundary'
+        if not start: return 0, 5
+        if typed:
+            scratch = row['typed']
+            if scratch['rc']: return 0, scratch['rc']
+            # Reuse the validated schema handle's key *layout*, never its
+            # current values, stored instance hash or non-key descendants.
+            values = scratch['values']
+            temp = self.scratch[-1] = dict(n, hash=scratch['hash'], parent=0, next=0, flags=0)
+            if n['nodetype'] == 8:
+                assert len(values) == 1, 'typed leaf-list arity'
+                temp['value'] = values[0]
+            else:
+                g = n['first']
+                temp['first'] = -2 if values else 0
+                for i, value in enumerate(values):
+                    assert g and self.node(g).get('key'), 'extra typed key'
+                    k = self.node(g)
+                    self.scratch[-2-i] = dict(k, value=value, flags=0, parent=-1,
+                                               next=-3-i if i+1 < len(values) else 0)
+                    g = k['next']
+                assert not g or not self.node(g).get('key'), 'missing typed key'
+            target = -1
+        elif value:
+            g = cursor_selection(row, self.nodes, self.schemas, self)
+            return g, 0 if g else 5
+        g = self.find(start, target)
+        return g, 0 if g else 5
+
+
 def nested_comparisons(nodes, left, right, calls):
     """Bind recursive equal callbacks to the preceding snapshot's lookup runs."""
     call = next(calls, None)
@@ -475,7 +711,7 @@ def cursor_first(nodes, current):
     raise AssertionError('cursor rewind limit')
 
 
-def cursor_selection(row, nodes, schemas):
+def cursor_selection(row, nodes, schemas, comparison=None):
     start, target = row['start_generation'], row['target_generation']
     opaque = row['event'] == 'read.selection.opaque'
     schema = nodes[target].get('schema_identity')
@@ -509,16 +745,20 @@ def cursor_selection(row, nodes, schemas):
     table = nodes[owner]['table'] if owner else {'present': False}
     wanted = schemas[schema]
     if table['present']:
+        if comparison: comparison.visit((len(wanted['module']) + len(wanted['name'])) // 2)
         full_hash = cursor_schema_hash(wanted)
         size = table['size']
         assert 8 <= size < 65536 and not size & (size - 1), 'invalid cursor table'
         bucket = full_hash & (size - 1)
         records = table['chains']
-        first = bisect_left(records, bucket, key=lambda x: x['bucket'])
+        def group(item):
+            if comparison: comparison.visit()
+            return item['bucket']
+        first = bisect_left(records, bucket, key=group)
         slot = table['buckets'][bucket]['first']
         for index in range(first, len(records)):
             record = records[index]
-            if record['bucket'] != bucket: break
+            if group(record) != bucket: break
             assert record['slot'] == slot and record['ordinal'] == index - first, 'wrong cursor bucket order'
             assert record['hash'] & (size - 1) == bucket, 'misplaced cursor occurrence'
             stored = table['slots'][slot]
@@ -527,6 +767,9 @@ def cursor_selection(row, nodes, schemas):
             if record['hash'] != full_hash: continue
             current = record['generation']
             left, right = schema, nodes[current]['schema_identity']
+            if comparison:
+                if comparison.schema(left, right, True): return current
+                continue
             if schemas[right]['context'] == wanted['context']:
                 if left == right: return current
                 continue
@@ -538,11 +781,17 @@ def cursor_selection(row, nodes, schemas):
         assert slot == 0xffffffff, 'incomplete cursor bucket'
         return 0
 
-    current, _ = cursor_first(nodes, start)
+    current, visits = cursor_first(nodes, start)
+    if comparison: comparison.visit(visits)
     for _ in range(4096):
+        if comparison: comparison.visit()
         if not current or 'schema_identity' not in nodes[current]: return 0
         candidate = nodes[current]['schema_identity']
         actual = schemas[candidate]
+        if comparison and actual['context'] != wanted['context']:
+            if all(comparison.same(actual[k], wanted[k]) for k in ('name', 'module')): return current
+            current = nodes[current]['next']
+            continue
         if candidate == schema or (actual['context'] != wanted['context'] and
                 (actual['name'], actual['module']) == (wanted['name'], wanted['module'])):
             return current
@@ -597,7 +846,7 @@ def cursor_step(row, action, position, nodes):
     return selection, result, row['next_generation'], schema, safe
 
 
-def validate(script, rows, refs=None, *, project=True, read_context=None):
+def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
     for fields in req: request_contract(fields)
@@ -641,6 +890,8 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
     instrumented = rows[0]['allocation_scope'] == 'every-allocation'
     verbose = any('nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
     compared = {}
+    replay = comparison or Comparison()
+    checking = any(f[0] in ('equal', 'read-instance', 'read-value') for f in req)
     previous, provenance, labels, retired, table_owners, serials = {}, {}, {}, set(), {}, {}
     previous_tables, bindings, keys, indexes, creations = {}, {}, {}, Counter(), {}
     normalized, last_nodes, completed_nodes, completed_bindings = {}, {}, {}, {}
@@ -715,6 +966,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 if safe and expected and completed_nodes[expected].get('schema_identity') != schema:
                     expected = 0
                 assert (winner, row['rc']) == (expected, 0 if expected else 5), 'wrong cursor selection'
+            else:
+                replay.start(completed_nodes, schemas)
+                try:
+                    assert (winner, row['rc']) == replay.selection(row), 'wrong instance selection'
+                except PrefixComparison:
+                    pass  # G2b compares opaque XML and mixed values separately.
             position = operation, winner, row['next_generation'], schema, safe
             if not start:
                 assert (row['rc'], winner) == (5, 0), 'null sibling must return ENOTFOUND'
@@ -834,16 +1091,25 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                 fields = req[operation - 1]
                 assert (operation in compared) == instrumented, 'missing native comparison entry'
                 assert fields[0] == 'equal' and row['options'] == int(fields[3]), 'wrong comparison request'
-                if instrumented and compared[operation] + 1 < row_index:
-                    start = compared[operation]
-                    calls = (rows[i] for i in range(start + 1, row_index) if rows[i]['event'] == 'read.compare')
-                    nested_comparisons(completed_nodes, rows[start]['left'], rows[start]['right'], calls)
                 operands = []
                 for field, handle in zip(('left_generation', 'right_generation'), map(int, fields[1:3]), strict=True):
                     g = row[field]
                     assert type(g) is int and g == (bindings[handle]['generation'] if handle else 0), 'wrong comparison operand binding'
                     assert not g or (g in last_nodes and last_nodes[g]['alive'] and g in keys), 'invalid comparison operand'
                     operands.append(keys[g] if g else 0)
+                calls = None
+                if instrumented:
+                    calls = [(r['left'], r['right'], r['options']) for r in rows[compared[operation]+1:row_index]
+                             if r['event'] == 'read.compare']
+                replay.start(completed_nodes, schemas, calls)
+                try:
+                    equal = replay.single(row['left_generation'], row['right_generation'], row['options'])
+                    assert replay.used == len(calls or ()), 'extra nested comparison'
+                    assert row['rc'] == (0 if equal else 11), 'wrong incremental equality'
+                except PrefixComparison:
+                    if calls:
+                        nested_comparisons(completed_nodes, row['left_generation'], row['right_generation'],
+                                           (dict(left=a, right=b) for a, b, _ in calls))
                 normalized[operation, event] = (operation, row['rc'], *operands, row['options'])
             if event in ('read.schema', 'read.first-sibling'):
 
@@ -965,11 +1231,15 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
             assert record['module'] and record['name'] and record['nodetype'] > 0, 'incomplete schema descriptor'
             parent = record['parent']
             assert type(parent) is int and 0 <= parent < s, 'invalid compiled schema ancestry'
+            if 'dispatch' in record:
+                assert read_context_evidence and record['nodetype'] in (8, 16) and not record['dispatch'] & ~0x281, 'invalid dispatch'
+            elif checking:
+                assert record['nodetype'] not in (8, 16), 'missing comparison dispatch'
             key = (record['context'], record['module'], record['name'], record['nodetype'], current_schema_keys.get(parent))
             assert key not in unique_schemas, 'split compiled schema identity'
             unique_schemas.add(key)
             assert s not in schemas or schemas[s] == record, 'schema registry drift'
-            current_schema_keys[s] = key
+            current_schema_keys[s] = (*key, record.get("dispatch"))
         schemas, schema_keys = registry_schemas, current_schema_keys
         for field in ('node_generation', 'source_generation', 'working_rb_root', 'output_generation'):
             ref = row.get(field, 0)
@@ -982,7 +1252,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
         assert len(seed) == 1, 'missing bootstrap root'
         seed_table = seed[0]['table']
         assert seed_table['present'] and seed_table['identity'] == 1 and seed_table['used'] == 5 and seed_table['size'] == 8, 'missing bootstrap table evidence'
+        updates = []
         for g, n in nodes.items():
+            if command and checking and event not in CURSOR_READS and event not in ('equal', 'read-value', 'child', 'rewind') and g in completed_nodes and completed_nodes[g] != n:
+                updates.append(g)
             assert type(g) is int and g > 0 and n['creation_ordinal'] > 0 and 0 <= n['creation_operation'] <= operation, 'invalid allocation provenance'
             creation = n['creation_operation'], n['creation_ordinal']
             assert creations.setdefault(creation, g) == g, 'ambiguous allocation provenance'
@@ -1154,7 +1427,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     copy_contract(row, fields, nodes, completed_nodes, completed_bindings, context_number, copies, verbose)
                 copies.clear()
             prefix_command(row, fields, nodes, completed_nodes, completed_bindings, context_number, case)
-            if event in ('child', 'rewind', 'equal'):
+            if event in ('child', 'rewind', 'equal', 'read-value'):
                 assert all(nodes[g] == n for g, n in completed_nodes.items()), 'read changed operand state'
                 assert all(g in completed_nodes or not n['alive'] for g, n in nodes.items()), 'read added live operand'
         if command or boundary_snapshot:
@@ -1268,6 +1541,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None):
                     normalized[operation, 'retained.storage'] = [
                         (ref(table_owners[t][1]) if isinstance(table_owners.get(t), tuple) else 'generic',
                          entry['alive'], storage(entry.get('storage'))) for t, entry in registry.items()]
+        if updates:
+            touched = replay.invalidate(operation, completed_nodes, nodes, updates)
+            if dirty is not None: dirty[operation] = touched
         if command or operation == 0: completed_row, completed_nodes, completed_bindings = row, nodes, bs
         previous, previous_tables, bindings, last_nodes = nodes, registry, bs, nodes
     if completed_operation < len(req):
@@ -1285,7 +1561,8 @@ if __name__ == '__main__':
     payload = decode_json(payload_bytes.decode('utf-8', 'strict'))
     refs = {} if payload.get('project') else None
     script = bytes.fromhex(payload['script_hex']).decode('utf-8', 'surrogateescape')
-    result = validate(script, payload['rows'], refs, project=bool(payload.get('project')), read_context=payload.get('read_context'))
+    dirty = {}
+    result = validate(script, payload['rows'], refs, project=bool(payload.get('project')), read_context=payload.get('read_context'), dirty=dirty)
     if refs is not None:
         def canonical(value):
             if isinstance(value, dict):
@@ -1293,4 +1570,4 @@ if __name__ == '__main__':
             if isinstance(value, (tuple, list)): return [canonical(x) for x in value]
             return value
         json.dump({'states': [[op, event, canonical(value)] for (op, event), value in result.items()],
-                   'refs': refs}, sys.stdout)
+                   'refs': refs, 'dirty': dirty}, sys.stdout)

@@ -7,6 +7,7 @@ package data
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,6 +85,10 @@ func (v nativeCursorView) observer(before, row nativeCursorRow) error {
 }
 
 func (c nativeCursor) observe(h *nativeHarness, before nativeCursorRow, row nativeDriverResult) (nativeCursor, error) {
+	return c.observeWith(h, before, row, &nativeMemo{})
+}
+
+func (c nativeCursor) observeWith(h *nativeHarness, before nativeCursorRow, row nativeDriverResult, memo *nativeMemo) (nativeCursor, error) {
 	v := nativeCursorView{h, nativeEvidenceArray(before["nodes"]), nativeEvidenceArray(before["schemas"])}
 	raw := row.raw
 	if row.Event != "read.cursor" {
@@ -92,6 +97,7 @@ func (c nativeCursor) observe(h *nativeHarness, before nativeCursorRow, row nati
 		}
 	}
 	winner := cursorNumber(raw, "winner")
+	rc := nativeNotFound
 	var result nativeCursor
 	var err error
 	switch row.Event {
@@ -133,12 +139,29 @@ func (c nativeCursor) observe(h *nativeHarness, before nativeCursorRow, row nati
 		if err != nil {
 			return c, err
 		}
+	case "read.selection.instance", "read.selection.value":
+		err = memo.touch(v, func(probe *nativeComparison) error {
+			var e error
+			result.current, rc, e = probe.selection(raw)
+			if e != nil {
+				return e
+			}
+			if rc != row.RC || result.current != winner {
+				return fmt.Errorf("wrong instance selection %d, want %d", winner, result.current)
+			}
+			return nil
+		})
+		if errors.Is(err, errPrefixEvidence) {
+			// The G2b XML value lane owns this representation.
+			return nativeCursor{selection: row.Operation, current: winner, saved: cursorNumber(raw, "next_generation")}, nil
+		}
+		if err != nil {
+			return c, err
+		}
 	default:
-		// Native instance and typed value results seed the cursor directly.
-		return nativeCursor{selection: row.Operation, current: winner, saved: cursorNumber(raw, "next_generation")}, nil
+		return c, fmt.Errorf("unknown cursor event %s", row.Event)
 	}
 	var parent, prev, next int
-	rc := nativeNotFound
 	if result.current != 0 {
 		n, err := v.node(result.current)
 		if err != nil {
@@ -231,4 +254,26 @@ func TestNativeCursorEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (m *nativeMemo) equality(h *nativeHarness, before, row nativeCursorRow) error {
+	v := nativeCursorView{h, nativeEvidenceArray(before["nodes"]), nativeEvidenceArray(before["schemas"])}
+	err := m.touch(v, func(c *nativeComparison) error {
+		equal, err := c.single(cursorNumber(row, "left_generation"), cursorNumber(row, "right_generation"), cursorNumber(row, "options"))
+		if err != nil {
+			return err
+		}
+		want := nativeUnequal
+		if equal {
+			want = nativeOK
+		}
+		if row["rc"] != float64(want) {
+			return fmt.Errorf("wrong incremental equality: want %d", want)
+		}
+		return nil
+	})
+	if errors.Is(err, errPrefixEvidence) {
+		return nil
+	}
+	return err
 }

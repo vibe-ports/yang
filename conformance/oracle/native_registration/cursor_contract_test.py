@@ -113,7 +113,12 @@ class CursorContracts(unittest.TestCase):
             for plain, raw in enumerate(self.captures(script, '--quiet')):
                 rows = decode_rows(raw)
                 counts = []
-                for consumer in (baseline.validate, validate):
+                # The earlier closed schema layout predates G2d dispatch.
+                old = copy.deepcopy(rows)
+                for row in old:
+                    for schema in row.get('schemas', []):
+                        schema.pop('dispatch', None)
+                for consumer, evidence in ((baseline.validate, old), (validate, rows)):
                     count = 0
                     def trace(frame, event, arg):
                         nonlocal count
@@ -122,7 +127,7 @@ class CursorContracts(unittest.TestCase):
                         return trace
                     sys.settrace(trace)
                     try:
-                        consumer(script, rows)
+                        consumer(script, evidence)
                     finally:
                         sys.settrace(None)
                     counts.append(count)

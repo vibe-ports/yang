@@ -102,6 +102,45 @@ CURSOR_RESULTS = {
 }
 
 
+# Ordered equality statuses and (status, current handle) selections.
+# Resolve handles at each read, including parsed children with script ID 0.
+INCREMENTAL = {
+    'changed': ((0, 0, 11, 11, 11, 0, 0, 11, 0, 11, 0), ()),
+    'nested': ((0, 0, 11, 11, 11, 11, 11, 0), ((0, 4), (0, 5), (0, 4))),
+    'remote': ((11, 0, 0, 11, 0, 0, 11), ((0, 4),)),
+    'options': ((0, 11, 11, 0, 11, 0, 0, 11), ()),
+    'foreign': ((11, 0, 11, 0, 0, 0), ((5, 0), (0, 4), (5, 0), (5, 0), (0, 2), (0, 12), (5, 0), (5, 0))),
+    'typed': ((), ((0, 2), (5, 0), (5, 0), (5, 0), (0, 2), (5, 0), (0, 4),
+                   (0, 3), (0, 3), (0, 5), (0, 11), (7, 0), (0, 12), (7, 0))),
+}
+
+
+def incremental_controls():
+    from identity import Comparison
+    for case, (statuses, selections) in INCREMENTAL.items():
+        name = 'incremental/' + case
+        for mode in ('--quiet', '--events'):
+            peers = [run(name, mode, unmodified=role) for role in (False, True)]
+            compare_control(name, *peers[0], *peers[1])
+            for _, rows in peers:
+                replay = Comparison()
+                validate(request_script(name), rows, comparison=replay)
+                assert 0 < replay.visits < 2048 and (replay.hits or case == 'typed'), (case, replay.visits, replay.hits)
+                assert tuple(r['rc'] for r in commands(rows, 'read.equal')) == statuses, case
+                snapshots = {r['operation']: r for r in rows if 'bindings' in r}
+                reads = (r for r in rows if r['event'] == 'read.cursor' or r['event'].startswith('read.selection.'))
+                for row, (rc, handle) in zip(reads, selections, strict=True):
+                    current = by_handle(snapshots[row['operation']])
+                    assert row['rc'] == rc and row['winner'] == (current[handle]['generation'] if handle else 0), case
+                if case == 'typed':
+                    targets = [r['typed'] for r in rows if 'typed' in r]
+                    assert [t.get('values') for t in targets] == [
+                        ['78'], ['79'], None, ['78'], ['79'], ['62'], ['37'], None, ['37', '78'], None]
+                    assert [t.get('hash') for t in targets] == [
+                        2251159287, 1416762240, None, 2251159287, 1416762240, 306499795, 3470772734, None, 2121571371, None]
+    print(json.dumps({'incremental_cases': len(INCREMENTAL), 'modes': 2, 'builds': 2}))
+
+
 def cursor_controls():
     for case, expected in CURSOR_RESULTS.items():
         name = 'cursor/' + case
@@ -1244,6 +1283,9 @@ def main():
         from cursor_work_test import verify as cursor_work
         cursor_work()
         cursor_controls()
+        incremental_controls()
+        from incremental_work_test import verify as incremental_work
+        incremental_work()
         prefix_scanner()
         for name in PREFIX_RESULTS:
             rc, rows = run(name, '--events')

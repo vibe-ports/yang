@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {container a {leaf p {type string;}leaf q {type string;}}container b {leaf p {type string;}leaf q {type string;}}}}
+parse 1 {"m:c":{"a":{"p":"P","q":"Q"},"b":{"p":"x","q":"y"}}}
+dup 2 1 0 1
+child 3 2 1
+child 4 3 1
+equal 1 2 1
+equal 1 2 1
+change 4 z
+equal 1 2 1
+equal 1 2 1
+equal 2 1 1
+equal 1 2 0
+change 4 y
+equal 1 2 1
+unlink 4
+equal 1 2 1
+attach 3 4
+equal 1 2 1
+free 4
+term 4 3 q other
+equal 1 2 1
+change 4 y
+equal 1 2 1

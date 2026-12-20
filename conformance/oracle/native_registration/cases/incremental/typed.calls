@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+list 2 1 i x
+term 3 1 ll a
+read-value 3 2 1 [k='x']
+read-value 3 2 1 [k='y']
+read-value 0 2 1 [bad='ignored']
+read-value 3 2 1 [bad='x']
+term 4 1 ll b
+term 5 1 p P
+read-value 3 2 1 [k='x']
+read-value 3 2 1 [k='y']
+read-value 2 3 1 b
+read-cursor prev
+read-value 2 3 1
+read-value 2 5 1 ignored
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf-list ll {type uint32;}list i {key "k t";leaf k {type uint32;}leaf t {type string;}}}}
+parse 10 {"m:c":{"ll":[7,8,9],"i":[{"k":7,"t":"x"}]}}
+child 11 10 0
+child 12 10 3
+read-value 11 11 10 007
+read-value 11 11 10 invalid
+read-value 11 12 10 [t='x'][k='007']
+read-value 11 12 10 [k='7']

@@ -636,6 +636,8 @@ static void snapshot(const char *event, const void *node, const struct ly_ht *ht
         const struct lysc_node *s=schemas[i];cJSON *r=cJSON_CreateObject();
         number(r,"identity",i);number(r,"context",context_identity(s->module->ctx));number(r,"parent",schema_identity(s->parent));
         number(r,"nodetype",s->nodetype);raw_bytes_or_null(r,"module",s->module->name);
+        if(read_schema_enabled && (s->nodetype & (LYS_LIST|LYS_LEAFLIST)))
+            number(r,"dispatch",s->flags & (LYS_CONFIG_W|LYS_ORDBY_SYSTEM|LYS_KEYLESS));
         raw_bytes_or_null(r,"name",s->name);cJSON_AddItemToArray(sr,r);
     }
     if(read_schema_enabled && ctx) {
@@ -1145,7 +1147,8 @@ static int comparison_inputs(const struct lyd_node *left, const struct lyd_node 
  * the same pinned constructors as lyd_find_sibling_val. Keep this scratch
  * allocation out of the replay and restore both observers before the real
  * request. Invalid text still goes to the public API for its diagnostics. */
-static int typed_hash(const struct lysc_node *schema, const char *value, unsigned *visits)
+static int typed_hash(const struct lysc_node *schema, const char *value, unsigned *visits,
+        int indexed, cJSON **evidence)
 {
     size_t len=strlen(value);
     if(len>4096-*visits)return 0;
@@ -1157,14 +1160,32 @@ static int typed_hash(const struct lysc_node *schema, const char *value, unsigne
     LY_ERR rc=schema->nodetype==LYS_LEAFLIST?
             lyd_create_term(schema,NULL,value,len*8,0,1,NULL,LY_VALUE_JSON,NULL,LYD_HINT_DATA,NULL,&temporary):
             lyd_create_list2(schema,value,len,1,&temporary);
-    int valid=rc?(rc!=LY_EMEM && rc!=LY_EINT):temporary && temporary->hash;
+    int valid=rc?(rc!=LY_EMEM && rc!=LY_EINT):temporary && (!indexed || temporary->hash);
+    if(valid && evidence) {
+        /* Copy canonical bytes before freeing scratch. The key prefix has
+         * already been checked on the schema handle. Never bind scratch. */
+        cJSON *j=cJSON_CreateObject();
+        number(j,"rc",rc);
+        if(!rc) {
+            number(j,"hash",temporary->hash);
+            cJSON *values=cJSON_AddArrayToObject(j,"values");
+            const struct lyd_node *term=schema->nodetype==LYS_LIST?lyd_child(temporary):temporary;
+            unsigned count=0;
+            for(;term;term=term->next) {
+                if(++count>4096 || !node_kind(term,LYD_NODE_TERM))exit(91);
+                const char *canonical=lyd_get_value(term);
+                if(!canonical || !cJSON_AddItemToArray(values,bytes_value(canonical)))exit(91);
+            }
+        }
+        *evidence=j;
+    }
     lyd_free_tree(temporary);
     enabled=observing;
     ly_temp_log_options(previous);
     return valid;
 }
 
-static int instance_inputs(const struct lyd_node *start, const struct lyd_node *target, const char *value)
+static int instance_inputs(const struct lyd_node *start, const struct lyd_node *target, const char *value, cJSON **evidence)
 {
     if(!start)return 1; /* native checks the target then returns ENOTFOUND */
     struct candidate_walk walk={.recursive=lysc_is_dup_inst_list(target->schema)};
@@ -1180,9 +1201,13 @@ static int instance_inputs(const struct lyd_node *start, const struct lyd_node *
     const struct lyd_node *parent=lyd_parent(start);
     const struct ly_ht *ht=node_kind(parent,LYD_NODE_INNER)?((const struct lyd_node_inner*)parent)->children_ht:NULL;
     if(!candidate_table(ht,parent,1,&walk) || (walk.indexed && walk.zero_member))return 0;
-    if(!ht || !target->schema || (start->schema &&
-            !lyd_compare_schema_equal(lysc_data_parent(start->schema),lysc_data_parent(target->schema),1)))return 1;
-    return value?typed_hash(target->schema,value,&walk.visits):target->hash!=0;
+    int indexed=ht && target->schema && (!start->schema ||
+            lyd_compare_schema_equal(lysc_data_parent(start->schema),lysc_data_parent(target->schema),1));
+    if(!value)return !indexed || target->hash!=0;
+    /* Only the indexed gate needs the extra admission debit. The linear
+     * observation has the same 255-byte request limit and no hash guard. */
+    unsigned text_visits=0;
+    return typed_hash(target->schema,value,indexed?&walk.visits:&text_visits,indexed,evidence);
 }
 
 static int acyclic_destination(const struct lyd_node *parent, const struct lyd_node *node, unsigned *visits)
@@ -2260,7 +2285,7 @@ int main(int argc, char **argv)
             if(instance) {
                 if(a>=4096||b>=4096||(a&&!require_handle(a))||!require_handle(b))return 4;
             } else if(a>=4096||(a&&!require_handle(a)))return 4;
-            if(instance && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
+            if(instance && !instance_inputs(nodes[a],nodes[b],NULL,NULL))return 4;
             if(!instance && !opaque_read_inputs(nodes[a],name))return 4;
             const struct lyd_node *start=nodes[a];
             const struct lyd_node *parent=start?lyd_parent(start):NULL;
@@ -2349,9 +2374,10 @@ int main(int argc, char **argv)
             if(!cursor_step(&position,name,&rc))return 4;
         }
         else if(selecting) {
+            cJSON *typed=NULL;
             int run=!strcmp(cmd,"read-run");
-            if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b],NULL))return 4;
-            if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b],value))return 4;
+            if(!strcmp(cmd,"read-instance") && !instance_inputs(nodes[a],nodes[b],NULL,NULL))return 4;
+            if(!strcmp(cmd,"read-value") && fields==4 && node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST) && !instance_inputs(nodes[a],nodes[b],value,&typed))return 4;
             if(!strcmp(cmd,"read-opaque") && !opaque_read_inputs(nodes[a],fields==4?value:"unknown"))return 4;
             const struct lyd_node *parent=c?nodes[c]:(a?(const struct lyd_node*)nodes[a]->parent:NULL);
             const struct ly_ht *queried=node_kind(parent,LYD_NODE_INNER)?((const struct lyd_node_inner*)parent)->children_ht:NULL;
@@ -2374,6 +2400,7 @@ int main(int argc, char **argv)
             number(j,"start_generation",identity(nodes[a]));number(j,"target_generation",identity(nodes[b]));number(j,"queried_parent",identity(parent));
             if(!strcmp(cmd,"read-value")) {
                 bytes_or_null(j,"value",fields==4?value:NULL);
+                if(typed && !cJSON_AddItemToObject(j,"typed",typed))exit(91);
             }
             if(!strcmp(cmd,"read-opaque"))bytes_or_null(j,"name",fields==4?value:"unknown");
             position=(struct read_position){op,identity(winner),identity(run?saved:winner?winner->next:NULL),

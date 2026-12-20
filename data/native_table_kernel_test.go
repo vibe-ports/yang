@@ -68,6 +68,7 @@ type nativeHarness struct {
 	ctx              context.Context
 	epoch            uint64
 	active           bool
+	unmeteredEqual   bool   // private, read-only Equal entry
 	maxSize, maxUsed uint32 // lowering these tests resource refusal, not native semantics
 }
 
@@ -88,6 +89,9 @@ func (h *nativeHarness) refuse(what string) error {
 // pay uses the governing operation's existing cumulative hash allowance. It never
 // opens a scope, resets a quota, or executes inside an existing prepaid suffix.
 func (h *nativeHarness) pay(n uint64) error {
+	if h.unmeteredEqual {
+		return nil
+	}
 	if h.work == nil || h.work.prepaid || h.work.journal != nil || h.work.held() {
 		return errInProgress // G3 supplies the paired production bridge, not G1
 	}
@@ -157,6 +161,11 @@ func (h *nativeHarness) edit(t *nativeTable, fn func() (nativeStatus, error)) (s
 }
 
 func (a nativeArray[T]) read(h *nativeHarness, index uint32) (T, error) {
+	return a.lookup(h, index, false)
+}
+
+// Only comparison memo pages are sparse. Missing table pages still fail.
+func (a nativeArray[T]) lookup(h *nativeHarness, index uint32, sparse bool) (T, error) {
 	var zero T
 	if index >= a.size {
 		return zero, h.refuse("read address")
@@ -167,12 +176,18 @@ func (a nativeArray[T]) read(h *nativeHarness, index uint32) (T, error) {
 			return zero, err
 		}
 		if p == nil {
+			if sparse {
+				return zero, nil
+			}
 			return zero, h.refuse("uninitialized directory")
 		}
 		p = p.child[(index>>shift)&31]
 	}
 	if err := h.pay(1); err != nil {
 		return zero, err
+	}
+	if sparse && p == nil {
+		return zero, nil
 	}
 	if p == nil || int(index&63) >= len(p.cells) {
 		return zero, h.refuse("uninitialized page")
