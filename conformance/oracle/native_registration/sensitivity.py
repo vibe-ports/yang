@@ -40,7 +40,12 @@ def go_result(result, selector, *, passing=False, diagnostic=None, expected_test
     output = ''.join(r.get('Output', '') for r in records)
     assert not any(failure in output for failure in SETUP_FAILURES), ('unrelated setup failure', output)
     assert not any(r.get('Action') == 'skip' for r in records), ('skipped sensitivity regression', output)
+    assert not any(r.get('Action') == 'build-fail' for r in records), 'build failure in sensitivity stream'
+    packages = [r['Action'] for r in records if not r.get('Test') and r.get('Action') in ('pass', 'fail')]
+    assert packages == ['pass' if passing else 'fail'], 'inconsistent package terminal'
     ran = selected_tests(records, selector)
+    assert all(any(name == r['Test'] or name.startswith(r['Test'] + '/') for name in ran)
+               for r in records if r.get('Test') and r.get('Action') == 'fail'), 'unrelated test failed'
     if expected_tests is not None and (passing or after_check is None):
         assert ran == expected_tests, ('changed intended test inventory', selector, ran, expected_tests)
     assert ran, ('selected sensitivity regression did not run', selector, output)
@@ -64,3 +69,48 @@ def go_result(result, selector, *, passing=False, diagnostic=None, expected_test
             reachable = expected_tests.difference(*(after_check[name] for name in leaves))
             assert ran == reachable, ('changed intended test inventory', selector, ran, reachable)
     return records
+
+
+def producer_leaves():
+    """Keep the caller's required inventory independent of the checker summary."""
+    live = 'anchor cleanup flags key-change keys path remove repeat sort value'.split()
+    return {f'{test}/{case}/{role}/{mode}'
+            for test, cases, verbose in (
+                ('TestNativeProducerLive', live, True),
+                ('TestNativeProducerRefusals', range(1, 18), False),
+                ('TestNativeProducerGuards', range(1, 10), False),
+                ('TestNativeProducerGuards', ('identifiers', 'comments'), True))
+            for case in cases for role in ('instrumented', 'unmodified')
+            for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
+
+
+def producer_results(records):
+    """Check one successful, unskipped data package and the exact replay leaves."""
+    pending, passed = set(), set()
+    terminal = False
+    for event in records:
+        assert not terminal and event.get('Package') == 'github.com/vibe-ports/yang/data', 'unexpected Go package'
+        action, name = event['Action'], event.get('Test')
+        assert action not in ('fail', 'skip', 'build-fail'), ('unsuccessful Go evidence', name)
+        if action == 'run':
+            assert name and name not in pending and name not in passed, ('duplicate Go test', name)
+            pending.add(name)
+        if action == 'pass':
+            if not name:
+                terminal = True
+                continue
+            assert name in pending, ('missing Go run', name)
+            pending.remove(name)
+            passed.add(name)
+    assert terminal and not pending, ('unfinished Go evidence', pending)
+    expected = producer_leaves()
+    roots = {n.split('/')[0] for n in expected}
+    actual = {n for n in passed if n.split('/')[0] in roots and n.count('/') >= 3}
+    assert actual == expected, ('wrong producer leaves', expected ^ actual)
+    return len(actual)
+
+
+if __name__ == '__main__':
+    import sys
+    count = producer_results(decode_json(line) for line in sys.stdin)
+    print(f'{count} producer leaves passed, zero skips')

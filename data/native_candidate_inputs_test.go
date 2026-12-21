@@ -5,10 +5,12 @@
 package data
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -265,7 +267,83 @@ func TestNativeCandidateWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("candidate admission work: %v\n%s", err, out)
 	}
+	if err := candidateMatrix(out); err != nil {
+		t.Fatal(err)
+	}
+	for _, altered := range []string{
+		string(out) + string(out),
+		strings.Replace(string(out), `"reverse": 0`, `"reverse": 1`, 1),
+		strings.Replace(string(out), `"aliases": 0`, `"aliases": false`, 1),
+		strings.Replace(string(out), `"allocations":`, `"omitted":`, 1),
+	} {
+		if candidateMatrix([]byte(altered)) == nil {
+			t.Fatal("accepted substituted work report")
+		}
+	}
 	t.Log(string(out))
+}
+
+func candidateMatrix(out []byte) error {
+	lines, err := nativeJSONLines(out)
+	if err != nil || len(lines) != 1 || nativeUniqueJSON(lines[0]) != nil {
+		return fmt.Errorf("invalid work report")
+	}
+	var report map[string][]map[string]json.RawMessage
+	if err := json.Unmarshal(lines[0], &report); err != nil || len(report) != 1 {
+		return fmt.Errorf("invalid work envelope")
+	}
+	type coordinate struct {
+		revision                string
+		nodes, aliases, reverse int
+	}
+	want := map[coordinate]bool{}
+	for _, revision := range []string{"main", "producer-main", "head"} {
+		for _, n := range [][2]int{{16, 0}, {64, 0}, {256, 0}, {16, 32}, {64, 128}, {256, 508}, {256, 509}, {256, 510}, {256, 512}, {252, 516}, {253, 515}, {254, 514}, {256, 637}, {256, 638}, {1024, 0}} {
+			for reverse := range 2 {
+				want[coordinate{revision, n[0], n[1], reverse}] = true
+			}
+		}
+	}
+	fields := strings.Fields(`nodes aliases reverse buckets records path_visits
+numeric_fields mapped_ok mapped_visits mapped_allocations meta_ok meta_visits
+meta_allocations live_checks retired_checks validation_visits promotion_visits key_visits
+json_allocations canon_allocations typed_allocations typed_visits visits destination_visits
+detached_visits allocations accepted destination_ok duplicate_ok attach_ok
+change_ok unlink_ok detach_ok validate_ok`)
+	for _, row := range report["candidate_work"] {
+		var key coordinate
+		if len(row) != len(fields)+1 || json.Unmarshal(row["revision"], &key.revision) != nil {
+			return fmt.Errorf("invalid sample")
+		}
+		counts := map[string]int{}
+		for _, field := range fields {
+			n, err := strconv.Atoi(string(row[field]))
+			if err != nil || n < 0 {
+				return fmt.Errorf("invalid sample %s", field)
+			}
+			counts[field] = n
+		}
+		key.nodes, key.aliases, key.reverse = counts["nodes"], counts["aliases"], counts["reverse"]
+		if !want[key] {
+			return fmt.Errorf("unexpected work cell %+v", key)
+		}
+		delete(want, key)
+		records, size := key.nodes+key.aliases+1, 8
+		for records*4 >= size*3 {
+			size *= 2
+		}
+		path := 0
+		if key.revision == "head" {
+			path = min(4097, counts["destination_visits"]+3)
+		}
+		if counts["buckets"] != size || counts["records"] != records || counts["path_visits"] != path || counts["allocations"] != 0 {
+			return fmt.Errorf("invalid work cell %+v", key)
+		}
+	}
+	if len(want) != 0 {
+		return fmt.Errorf("missing %d work cells", len(want))
+	}
+	return nil
 }
 
 // Keep every retained-link schedule as an admission control. A matching error

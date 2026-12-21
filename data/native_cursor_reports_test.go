@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -99,7 +100,7 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 	controls := make(map[string]map[string]bool)
 	work := make(map[nativeWorkCase]bool)
 	inc := make(map[nativeWorkCase]bool)
-	sweep, summary := false, false
+	sweep, summary, producer := false, false, false
 	for _, line := range lines {
 		if err := nativeUniqueJSON(line); err != nil {
 			return nil, err
@@ -107,6 +108,15 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 		var row map[string]json.RawMessage
 		if err := json.Unmarshal(line, &row); err != nil || row == nil {
 			return nil, fmt.Errorf("expected observer report object")
+		}
+		if _, ok := row["producer_cases"]; ok {
+			var deletions map[string]int
+			want := map[string]int{"anchor": 67, "cleanup": 63, "flags": 17, "keys": 127, "repeat": 81, "path": 68, "remove": 134, "value": 129, "key-change": 150, "sort": 157}
+			if producer || len(row) != 6 || string(row["producer_cases"]) != "10" || string(row["refusals"]) != "17" || string(row["admission"]) != "9" || string(row["builds"]) != "2" || string(row["modes"]) != "2" || json.Unmarshal(row["deletions"], &deletions) != nil || !reflect.DeepEqual(deletions, want) {
+				return nil, fmt.Errorf("invalid producer coverage")
+			}
+			producer = true
+			continue
 		}
 		if _, ok := row["incremental_cases"]; ok {
 			if summary || len(row) != 3 || string(row["incremental_cases"]) != "6" || string(row["modes"]) != "2" || string(row["builds"]) != "2" {
@@ -154,6 +164,9 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 		}
 	}
 	// The only allowed keys are two sizes × two directions × two builds.
+	if !producer {
+		return nil, fmt.Errorf("missing producer coverage")
+	}
 	if !summary || len(inc) != 8 {
 		return nil, fmt.Errorf("incremental sweep=%t, distinct work reports=%d", summary, len(inc))
 	}
@@ -186,12 +199,18 @@ func TestNativeCursorReports(t *testing.T) {
 			}
 		}
 	}
-	good := bytes.Join([][]byte{summary, matrix.Bytes(), extra.Bytes()}, nil)
+	coverage := []byte(`{"producer_cases":10,"refusals":17,"admission":9,"modes":2,"builds":2,"deletions":{"anchor":67,"cleanup":63,"flags":17,"keys":127,"repeat":81,"path":68,"remove":134,"value":129,"key-change":150,"sort":157}}` + "\n")
+	good := bytes.Join([][]byte{summary, matrix.Bytes(), extra.Bytes(), coverage}, nil)
+	for _, bad := range [][]byte{good[:len(good)-len(coverage)], bytes.Join([][]byte{good, coverage}, nil)} {
+		if _, err := nativeObserverReports(bad); err == nil {
+			t.Fatal("missing or duplicate producer summary")
+		}
+	}
 	if _, err := nativeObserverReports(good); err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
-		{"16", "-1"}, {"16", "64"}, {"false", "null"}, {"true", "1"}, {"[3,4]", "[2]"},
+		{`"producer_cases":10`, `"producer_cases":0`}, {`"repeat":81`, `"repeat":81.0`}, {`"flags":17`, `"flags":0`}, {"16", "-1"}, {"16", "64"}, {"false", "null"}, {"true", "1"}, {"[3,4]", "[2]"},
 		{"[3,4]", "[1,4]"}, {"[2,4]", "[2,5]"}, {"[2,4]", "[2.0,4]"}, {"[0,1]", "[null,1]"},
 		{"[0,1]", "[0,65]"}, {"[0,1]", "[0,1,1]"}, {"step_max", "bogus"},
 		{`"incremental_cases":6`, `"incremental_cases":5`}, {`"incremental_work":16`, `"incremental_work":64`},

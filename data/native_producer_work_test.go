@@ -16,22 +16,27 @@ import (
 
 type producerProbe struct {
 	producerUnit
-	t        *testing.T
-	parent   *nativeChild
-	table    *nativeTable
-	bindings producerBindings
-	nodes    []*Node
+	t      *testing.T
+	parent *nativeChild
+	table  *nativeTable
+	nodes  []*Node
 }
 
 func newProducerProbe(t *testing.T, sn *schema.Node, n int) *producerProbe {
 	t.Helper()
 	h := newNativeHarness(&workCounter{visits: true})
-	return &producerProbe{producerUnit: producerUnit{h: h}, t: t, parent: &nativeChild{owner: h, node: &Node{schema: sn}}, table: &nativeTable{owner: h}, bindings: make(producerBindings, n), nodes: make([]*Node, n)}
+	return &producerProbe{producerUnit: producerUnit{h: h, bindings: make(producerBindings, n)}, t: t, parent: &nativeChild{owner: h, node: &Node{schema: sn, flags: FlagNew | FlagDefault}}, table: &nativeTable{owner: h}, nodes: make([]*Node, n)}
 }
 
 func (p *producerProbe) makeNode(id int, sn *schema.Node, text string) *nativeChild {
 	p.t.Helper()
 	c := nativeModelNode(p.t, p.h, sn, text)
+	if sn != nil {
+		c.node.flags = FlagNew
+		if sn.Kind == schema.Container && !sn.Presence {
+			c.node.flags |= FlagDefault
+		}
+	}
 	p.nodes[id-1], p.bindings[c.node] = c.node, c
 	return c
 }
@@ -152,6 +157,15 @@ func TestNativeProducerIncompleteKeys(t *testing.T) {
 				t.Fatal("premature completion")
 			}
 			add(list.Keys[1])
+			if kind != "complete" {
+				v := nativeModelNode(t, h, list.Keys[1], "changed").node.value
+				if err := u.run(func() error {
+					_, err := u.change(outer, l.first.prev, v, nil)
+					return err
+				}); !errors.Is(err, errInProgress) || l.first.prev.node.Value() != "x" {
+					t.Fatal("incomplete key change", err)
+				}
+			}
 			if (outer.used == 2 && l.node.hash != 0) != (kind == "complete") || kind != "complete" && (outer.used != 0 || l.node.hash != 0) {
 				t.Fatal("incorrect completion", outer.used, l.node.hash)
 			}
@@ -245,6 +259,7 @@ func TestNativeProducerWork(t *testing.T) {
 					run := func() {
 						*p.table = old
 						nativeModelLink(p.parent, values...)
+						p.parent.node.flags = FlagNew
 						p.h.work.hashUsed = 0
 						p.h.work.Store(0)
 						if main {
@@ -274,7 +289,7 @@ func TestNativeProducerWork(t *testing.T) {
 					t.Logf("main=%v visits=%d charges=%d allocations=%.0f", main, visits, charge, allocations)
 					if main {
 						mainVisits, mainCharge = visits, charge
-					} else if visits != mainVisits+int64(6*n+1) || charge <= mainCharge {
+					} else if visits != mainVisits+int64(10*n+1) || charge <= mainCharge {
 						t.Fatalf("unaccounted undo and link work: delta %d", visits-mainVisits)
 					}
 					if p.parent.first != nil || p.table.used != 0 || !p.table.present || p.table.size != 8 {
@@ -357,4 +372,95 @@ func TestNativeProducerSortBudget(t *testing.T) {
 		}
 	}
 	t.Logf("cold and retained charges %v", costs)
+}
+
+func TestNativeProducerAdmission(t *testing.T) {
+	_, _, root, s := nativeModel(t)
+	for _, kind := range []string{"alias", "schema", "sibling", "membership", "predecessor"} {
+		t.Run(kind, func(t *testing.T) {
+			p := newProducerProbe(t, root.node.schema, 6)
+			if kind == "alias" || kind == "schema" {
+				n := p.parent.node
+				if kind == "schema" {
+					n = &Node{schema: n.schema}
+				}
+				x := &nativeChild{owner: p.h, node: n}
+				if err := p.run(func() error { return p.insert(p.table, nil, p.parent, x, nil) }); !errors.Is(err, errInProgress) || p.parent.first != nil {
+					t.Fatal("invalid producer edge accepted", err)
+				}
+				return
+			}
+			a := p.add(1, s[3], "1")
+			if kind == "sibling" {
+				x := &nativeChild{owner: p.h, node: a.node}
+				if err := p.run(func() error { return p.insert(p.table, nil, p.parent, x, nil) }); !errors.Is(err, errInProgress) || a.next != nil {
+					t.Fatal("sibling alias accepted", err)
+				}
+				return
+			}
+			b := p.makeNode(2, s[3], "3")
+			tree, err := p.sorted(p.table, p.parent, b, p.bindings, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := "4"
+			if kind == "membership" {
+				if err := p.run(func() error { return p.unlink(p.table, b) }); err != nil {
+					t.Fatal(err)
+				}
+				v = "2"
+			} else {
+				p.bindings[b.node] = a
+			}
+			c := p.makeNode(3, s[3], v)
+			old := *p.table
+			if _, err := p.sorted(p.table, p.parent, c, p.bindings, tree); !errors.Is(err, errInProgress) || old != *p.table || c.parent != nil || len(tree.nodes) != 2 {
+				t.Fatal("stale placement accepted", err)
+			}
+		})
+	}
+}
+
+func TestNativeProducerDefaults(t *testing.T) {
+	root := opIndexModule(t, reviewDiffSet(t, `module m {yang-version 1.1;namespace urn:m;prefix m;container c {container n {leaf x {type string;default D;}}}}`)).Top[0]
+	p := newProducerProbe(t, root, 3)
+	n := p.add(1, root.Children[0], "")
+	x := p.makeNode(2, n.node.schema.Children[0], "D")
+	x.node.flags = FlagDefault
+	inner := &nativeTable{owner: p.h}
+	if err := p.run(func() error { return p.insert(inner, nil, n, x, nil) }); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want Flags) {
+		t.Helper()
+		if p.parent.node.flags != want || n.node.flags != want {
+			t.Fatalf("ancestor flags %d %d want %d", p.parent.node.flags, n.node.flags, want)
+		}
+	}
+	check(FlagDefault | FlagNew)
+	change := func() error {
+		rc, err := p.change(inner, x, x.node.value, nil)
+		if err == nil && rc != nativeExists {
+			t.Fatal(rc)
+		}
+		return err
+	}
+	if err := p.run(func() error {
+		if err := change(); err != nil {
+			return err
+		}
+		check(FlagNew)
+		return errInProgress
+	}); !errors.Is(err, errInProgress) || x.node.flags != FlagDefault {
+		t.Fatal(err)
+	}
+	check(FlagDefault | FlagNew)
+	if err := p.run(change); err != nil {
+		t.Fatal(err)
+	}
+	check(FlagNew)
+	if err := p.run(func() error { return p.unlink(inner, x) }); err != nil {
+		t.Fatal(err)
+	}
+	check(FlagDefault | FlagNew)
 }

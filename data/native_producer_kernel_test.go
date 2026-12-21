@@ -16,6 +16,7 @@ import (
 // copy-on-write semantics. Never build a frontier from a legacy siblings index.
 type producerUnit struct {
 	h                 *nativeHarness
+	bindings          producerBindings
 	undo              *producerUndo
 	running           bool
 	childRC, parentRC nativeStatus
@@ -95,14 +96,104 @@ func (u *producerUnit) run(apply func() error) error {
 	return nil
 }
 
+func (u *producerUnit) owned(x *nativeChild) bool {
+	if !u.h.frontierOwned(x) {
+		return false
+	}
+	if c := u.bindings[x.node]; c != nil && c != x {
+		return false
+	}
+	return true
+}
+
+// Only the new producer owns these frontiers. Verify both local edges before
+// following an ancestor or writing a neighbour, including the cyclic tail.
+func (u *producerUnit) member(p, x *nativeChild) bool {
+	if !u.owned(p) || !u.owned(x) || x.parent != p || x.node == p.node ||
+		!u.owned(p.first) || p.first.parent != p || !u.owned(x.prev) || x.prev.parent != p {
+		return false
+	}
+	if x == p.first {
+		if x.prev.next != nil {
+			return false
+		}
+	} else if x.prev.next != x {
+		return false
+	}
+	if x.next == nil {
+		return p.first.prev == x
+	}
+	return u.owned(x.next) && x.next.node != x.node && x.next.parent == p && x.next.prev == x
+}
+
+func (u *producerUnit) ancestry(x, excluded *nativeChild) error {
+	for depth := 0; x != nil; depth++ {
+		if err := u.h.pay(1); err != nil {
+			return err
+		}
+		if depth >= 4096 || !u.owned(x) || excluded != nil && x.node == excluded.node {
+			return errInProgress
+		}
+		if x.parent != nil && (!u.member(x.parent, x) || x.node.schema != nil && x.node.schema.Parent != x.parent.node.schema) {
+			return errInProgress
+		}
+		x = x.parent
+	}
+	return nil
+}
+
+// lyd_np_cont_dflt_set and lyd_np_cont_dflt_del (tree_data_common.c:1177-1213).
+func (u *producerUnit) defaults(p *nativeChild, set bool) error {
+	for ; p != nil; p = p.parent {
+		if err := u.h.pay(1); err != nil {
+			return err
+		}
+		if !u.h.frontierOwned(p) {
+			return errInProgress
+		}
+		if (p.node.flags&FlagDefault != 0) == set {
+			break
+		}
+		if set {
+			s := p.node.schema
+			if s == nil || s.Kind != schema.Container || s.Presence {
+				break
+			}
+			for c := p.first; c != nil; c = c.next {
+				if err := u.h.pay(1); err != nil {
+					return err
+				}
+				if !u.member(p, c) {
+					return errInProgress
+				}
+				if c.node.flags&FlagDefault == 0 {
+					return nil
+				}
+			}
+		}
+		if err := u.touch(nil, nil, p.node); err != nil {
+			return err
+		}
+		p.node.flags ^= FlagDefault
+	}
+	return nil
+}
+
 // Insert before the chosen anchor, or append. A first node's prev is the
 // cyclic tail. The actual sibling set must own both ends of a local write.
 func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
-	if p == c || !u.h.frontierOwned(p) || !u.h.frontierOwned(c) || c.parent != nil || c.next != nil || c.prev != nil && c.prev != c {
+	if t == nil || t.owner != u.h || !u.owned(p) || !u.owned(c) || c.parent != nil || c.next != nil || c.prev != nil && c.prev != c {
+		return errInProgress
+	}
+	if err := u.ancestry(p, c); err != nil {
+		return err
+	}
+	sn := p.node.schema
+	if sn == nil || sn.Kind != schema.Container && sn.Kind != schema.List || c.node.schema != nil && c.node.schema.Parent != sn {
 		return errInProgress
 	}
 	first := p.first
-	if before != nil && (before.parent != p || first == nil) {
+	if first != nil && (!u.member(p, first) || !u.member(p, first.prev)) || before != nil && !u.member(p, before) {
 		return errInProgress
 	}
 	var prev *nativeChild
@@ -124,6 +215,7 @@ func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
 	if err := u.touch(nil, t, nil); err != nil {
 		return err
 	}
+	p.retained = nil
 	c.parent, c.prev, c.next = p, prev, before
 	if first == nil {
 		c.prev = c
@@ -138,6 +230,11 @@ func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
 	} else if first != nil {
 		first.prev = c
 	}
+	if c.node.flags&FlagDefault == 0 {
+		if err := u.defaults(p, false); err != nil {
+			return err
+		}
+	}
 	rc, err := u.h.event(t, c, false)
 	u.childRC = rc
 	return err
@@ -148,6 +245,12 @@ func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
 func (u *producerUnit) unlink(t *nativeTable, c *nativeChild) error {
 	if !u.h.frontierOwned(c) || c.parent == nil || c.prev == nil {
 		return errInProgress
+	}
+	if t == nil || t.owner != u.h {
+		return errInProgress
+	}
+	if err := u.ancestry(c, nil); err != nil {
+		return err
 	}
 	p, prev, next := c.parent, c.prev, c.next
 	if p.first == nil || prev.parent != p || next != nil && next.parent != p {
@@ -178,8 +281,9 @@ func (u *producerUnit) unlink(t *nativeTable, c *nativeChild) error {
 	} else {
 		prev.next = next
 	}
+	p.retained = nil
 	c.prev, c.next, c.parent = c, nil, nil
-	return nil
+	return u.defaults(p, true)
 }
 
 // Probe operands are compiled primitive terms, bounded by the request token
@@ -302,6 +406,47 @@ func (u *producerUnit) change(t *nativeTable, term *nativeChild, v types.Value, 
 		v.Type() != term.node.schema.Type || v.Type() != term.node.value.Type() {
 		return nativeOK, errInProgress
 	}
+	if err := u.ancestry(term, nil); err != nil {
+		return nativeOK, err
+	}
+	if term.parent != nil {
+		key, err := u.key(term.node.schema)
+		if err != nil {
+			return nativeOK, err
+		}
+		if key {
+			// Incomplete construction is a separate setup operation. A
+			// subsequent key change needs the exact, complete physical prefix.
+			keys := term.parent.node.schema.Keys
+			i, found := 0, false
+			for x := term.parent.first; x != nil; x = x.next {
+				if err := u.h.pay(1); err != nil {
+					return nativeOK, err
+				}
+				if !u.member(term.parent, x) {
+					return nativeOK, errInProgress
+				}
+				if i < len(keys) {
+					if x.node.schema != keys[i] {
+						return nativeOK, errInProgress
+					}
+					found = found || x == term
+					i++
+				} else if x.node.schema != nil {
+					late, err := u.key(x.node.schema)
+					if err != nil {
+						return nativeOK, err
+					}
+					if late {
+						return nativeOK, errInProgress
+					}
+				}
+			}
+			if !found || i != len(keys) {
+				return nativeOK, errInProgress
+			}
+		}
+	}
 	switch v.Type().Base {
 	case schema.String, schema.Binary, schema.Uint32:
 	default:
@@ -322,14 +467,18 @@ func (u *producerUnit) change(t *nativeTable, term *nativeChild, v types.Value, 
 			return nativeOK, err
 		}
 		term.node.flags &^= FlagDefault
-		return nativeExists, nil
+		return nativeExists, u.defaults(term.parent, false)
 	}
 	rc, err := u.changeValue(t, term, v, place)
 	if err != nil || rc != nativeOK {
 		return rc, err
 	}
 	// changeValue has captured this term before its value replacement.
-	term.node.flags = term.node.flags&^FlagDefault | FlagNew
+	term.node.flags |= FlagNew
+	if term.node.flags&FlagDefault != 0 {
+		term.node.flags &^= FlagDefault
+		return nativeOK, u.defaults(term.parent, false)
+	}
 	return nativeOK, nil
 }
 
@@ -377,6 +526,12 @@ func (u *producerUnit) changeValue(t *nativeTable, term *nativeChild, v types.Va
 	}
 	if err := u.touch(nil, nil, term.node); err != nil {
 		return nativeOK, err
+	}
+	if target != nil && target.parent != nil && target.parent.retained != nil {
+		if err := u.touch(target.parent, nil, nil); err != nil {
+			return nativeOK, err
+		}
+		target.parent.retained = nil
 	}
 	term.node.value = v
 	if target == nil {
@@ -598,7 +753,7 @@ func (u *producerUnit) sorted(t *nativeTable, p, in *nativeChild, b producerBind
 			return err
 		}
 		if d.work != u.h.work || leader == nil || leader.parent != p || in.parent != nil || d.nodes[in.node] != nil ||
-			retained != nil && d.nodes[leader.node] == nil {
+			retained != nil && (p.retained != d || d.nodes[leader.node] == nil) {
 			return errInProgress
 		}
 		search := func(x *nativeChild) (*nativeChild, error) {
@@ -628,7 +783,7 @@ func (u *producerUnit) sorted(t *nativeTable, p, in *nativeChild, b producerBind
 				return nil, nil
 			}
 			prev := b[pred]
-			if !u.h.frontierOwned(prev) || prev.parent != p {
+			if !u.member(p, prev) || prev.node != pred || prev.node.schema != in.node.schema {
 				return nil, errInProgress
 			}
 			return prev, nil
@@ -674,7 +829,12 @@ func (u *producerUnit) sorted(t *nativeTable, p, in *nativeChild, b producerBind
 		if err != nil {
 			return err
 		}
-		return place(in, prev)
+		if err := place(in, prev); err != nil {
+			return err
+		}
+		// link has journalled p. Publish only the tree for this exact run.
+		p.retained = d
+		return nil
 	})
 	if err != nil {
 		return retained, err

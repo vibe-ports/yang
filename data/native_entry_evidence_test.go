@@ -18,7 +18,7 @@ func TestNativeEvidenceEntryContracts(t *testing.T) {
 	if os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER") == "" {
 		t.Skip("set native drivers after isolated build")
 	}
-	for _, name := range []string{"test_terminal_boundary", "test_boundary_event_types", "test_mutation_copy_work", "test_native_roles", "test_explicit_reuse_roles", "test_empty_cli", "test_sensitivity_attribution", "test_completion_work"} {
+	for _, name := range []string{"test_terminal_boundary", "test_boundary_event_types", "test_mutation_copy_work", "test_native_roles", "test_explicit_reuse_roles", "test_empty_cli", "test_sensitivity_attribution", "test_producer_invocation", "test_completion_work"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()

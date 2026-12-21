@@ -5,7 +5,7 @@ import pathlib
 
 
 def comparison_driver(driver=None, comparison=None):
-    selected = comparison or os.environ.get('YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER')
+    selected = comparison if comparison is not None else os.environ.get('YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER')
     if selected:
         return pathlib.Path(selected).absolute()
     driver = driver or os.environ.get('YANG_NATIVE_REGISTRATION_DRIVER')

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf p {type string;}leaf marker {type string;default D;}}}
+root 1 c
+term 2 1 p P
+validate 1
+child 3 1 1
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf marker {type string;}leaf p {type string;}leaf q {type string;}leaf z {type string;}}}
+root 4 c
+dup-to-context 5 3 4 0
+new-path 10 4 marker X
+
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf p {type string;}leaf marker {type string;default D;}}}
+root 1 c
+term 2 1 p P
+validate 1
+child 3 1 1
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf marker {type string;}leaf p {type string;}leaf q {type string;}leaf z {type string;}}}
+root 4 c
+dup-to-context 5 3 4 0
+term 7 4 p T
+term 8 4 q T
+term 9 4 z T
+new-path 10 4 marker X
+
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf p {type string;}leaf marker {type string;default D;}}}
+root 1 c
+term 2 1 p P
+validate 1
+child 3 1 1
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {container nested {leaf marker {type string;}leaf p {type string;}leaf q {type string;}leaf z {type string;}}leaf p {type string;}leaf q {type string;}leaf z {type string;}}}
+root 4 c
+new-path 6 4 nested/p P
+dup-to-context 5 3 6 0
+term 7 6 q T
+term 8 6 z T
+new-path 10 4 nested/marker X
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf p {type string;}leaf q {type string;}leaf z {type string;}}list i {key k;ordered-by user;leaf k {type string;}}}
+root 1 c
+list 2 0 i A
+term 3 1 p P
+term 4 1 q Q
+term 5 1 z Z
+frontier 1 2 3 4 5
+repeat-key 6 2 k B
+
+root 1 c
+free 1
+new-path 2 1 /m:c/p X
+
+new 8 0
+insert 1 7
+free 1
+new-path 2 0 p P
+
+root 1 c
+root 2 c
+free 1
+new-path 2 1 p P
+
+root 1 c
+term 2 1 p old
+free 2 2
+# reuse-next self
+new-path 3 1 q Q
+
+root 1 c
+term 2 1 p A
+free 2 2
+term 3 1 q B 0 2
+free 3 3
+term 4 1 p C 0 2

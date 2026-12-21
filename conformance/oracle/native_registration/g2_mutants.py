@@ -126,7 +126,24 @@ def go_mutant(name, file, before, after, test):
     else:
         replacement.write_text(text.replace(before, after))
     overlay = work / (name + ".json")
-    overlay.write_text(json.dumps({"Replace": {str(source): str(replacement)}}))
+    files = {str(source): str(replacement)}
+    # These four controls deliberately omit a projected node field. Remove
+    # the independent Go binding of just that field too, so the existing
+    # comparison regression still reaches its original assertion.
+    omitted = {'ignored-current-hash': ('hash',),
+               'dropped-terminal-value': ('value',),
+               'dropped-context-metadata': ('metadata',),
+               'dropped-opaque-state': ('opaque_name', 'opaque_module', 'opaque_prefix', 'opaque_value')}
+    if name in omitted:
+        projection = root / 'data/native_projection_test.go'
+        probe = work / (name + '-projection.go')
+        body = projection.read_text()
+        guard = 'if k != "" && !reflect.DeepEqual(payload[i], node[k])'
+        assert body.count(guard) == 1
+        skip = ' && '.join('k != "' + k + '"' for k in omitted[name])
+        probe.write_text(body.replace(guard, 'if ' + skip + ' && ' + guard[3:]))
+        files[str(projection)] = str(probe)
+    overlay.write_text(json.dumps({"Replace": files}))
     result = run(["go", "test", "-json", "-tags", "oracle", "-overlay", str(overlay),
                   "./data", "-run", test, "-count=1"])
     (work / (name + ".log")).write_text(result.stdout)
@@ -318,6 +335,7 @@ field_control.mkdir(exist_ok=True)
 (field_control / 'drivers.py').write_text((aux / 'drivers.py').read_text())
 (field_control / 'transport.py').write_text((aux / 'transport.py').read_text())
 (field_control / 'protocol.py').write_text((aux / 'protocol.py').read_text())
+(field_control / 'producer_contract.py').write_text((aux / 'producer_contract.py').read_text())
 (field_control / 'identity.py').write_text(identity.replace("if k != 'occurrence'", "if k not in ('occurrence', 'bucket')"))
 (field_control / 'evidence_test.py').write_text((aux / 'evidence_test.py').read_text().replace(
     'ROOT = pathlib.Path(__file__).resolve().parent', 'ROOT = pathlib.Path(' + repr(str(aux)) + ')'))

@@ -24,7 +24,7 @@ MANDATORY_INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I'
 MANDATORY_INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'null-reads', 'record')}
 MANDATORY_INPUTS |= {'record-as': (1, 2, 3), 'frontier': (1, 2, 3, 4, 5), 'child': (2,),
                      'dup': (2,), 'dup-to-context': (2,), 'instance': (2,)}
-MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
+MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key')}
 
 
 def timed_out(signum, frame):
@@ -299,7 +299,7 @@ def pin_exclusions():
     altered = copy.deepcopy(rows)
     for row in altered:
         for n in row.get('nodes', []): n['creation_ordinal'] += 100
-    assert validate(script, altered) == expected, 'observer birth order leaked into semantics'
+    assert invalid_contract(script, altered, False), 'invalid observer provenance accepted'
     altered = copy.deepcopy(rows)
     last = altered[-1]
     last['node_count'] += 1
@@ -307,7 +307,7 @@ def pin_exclusions():
                               creation_ordinal=1000, source=1, attempt=0, alive=False, current='unavailable'))
     last['table_count'] += 1
     last['tables'].append(dict(identity=last['table_count'], alive=False))
-    assert validate(script, altered) == expected, 'transient observer history leaked into semantics'
+    assert invalid_contract(script, altered, False), 'invalid observer provenance accepted'
     # Native intermediate callbacks differ by build; their schema remains strict.
     verbose = replay(script, '--events')
     assert validate(script, verbose) == expected, 'intermediate snapshots leaked into comparison'
@@ -391,7 +391,14 @@ def validation_work(prefixes=False, *, comparisons_per_read=None):
 
 # Every name/value-bearing request position, including raw parser payloads.
 # Invalid list names and surplus read arguments must preserve the prefix.
+KEY_SETUP = ('context module m {yang-version 1.1;namespace urn:m;prefix m;container c {'
+             'list i {key K;ordered-by user;leaf K {type string;}}}}\nroot 1 c\nlist 2 1 i A\n')
 BYTE_REQUESTS = (
+    ('path-name', 'root 1 c\nnew-path 2 1 @ A\n', 4),
+    ('path-value', 'root 1 c\nnew-path 2 1 p @\n', 0),
+    ('repeat-name', KEY_SETUP + 'repeat-key 3 2 @ B\n', 4),
+    ('repeat-value', KEY_SETUP + 'repeat-key 3 2 K @\n', 0),
+    ('cursor-action', 'root 1 c\nterm 2 1 p P\nread-run 2 2 1\nread-cursor @\n', 4),
     ('root-name', 'root 1 @\n', 0),
     ('term-name', 'root 1 c\nterm 2 1 @ A\n', 0),
     ('term-value', 'root 1 c\nterm 2 1 p @\n', 0),
@@ -434,7 +441,15 @@ def byte_arguments():
                         target = next(r['typed'] for r in rows if r['event'] == 'read.selection.value')
                         assert target['rc'] or target['values'] == [value.hex()]
                     prefix = script if not status else '\n'.join(script.split('\n')[:-2]) + '\n'
-                    peers.append(validate(prefix, rows, read_context=read))
+                    if status:
+                        setup = native_run(driver, instrumented=not plain, options=[mode, '--read-schema' if read else '--event-schema'],
+                                           input=prefix.encode(), capture_output=True, timeout=30, check=True)
+                        assert setup.stdout == result.stdout, 'changed rejected byte prefix'
+                        assert all(not r['rc'] for r in rows if r['event'] in ('root', 'term', 'list', 'context', 'read-run'))
+                    if label in ('path-value', 'repeat-value'):
+                        assert rows[-1]['rc'] == 7 and not rows[-1]['output_generation']
+                    completion(prefix, rows)
+                    peers.append(validate(prefix, rows, read_context=read, events=mode == '--events'))
             assert all(peer == peers[0] for peer in peers[1:]), ('non-UTF-8 peers differ', label, value)
             count += 1
     print(json.dumps({'non_utf8_request_positions': len(BYTE_REQUESTS), 'byte_controls_both': count, 'modes': 2, 'native_replays': 4 * count}), flush=True)

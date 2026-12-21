@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -174,7 +175,17 @@ func TestNativeSeparateDriverPaths(t *testing.T) {
 				//nolint:gosec // Fixed repository scripts and private test executables.
 				cmd := exec.CommandContext(ctx, "python3", args...)
 				out, err := nativeCommandOutput(cmd)
-				if (err != nil) != (mode == "missing-comparison") {
+				if mode == "missing-comparison" {
+					if err == nil || !strings.Contains(err.Error(), "FileNotFoundError") || !strings.Contains(err.Error(), selected) {
+						t.Fatalf("missing driver diagnostic: %v", err)
+					}
+					return
+				}
+				marker := []byte(`"retained_entries_checked": 2`)
+				if harness.file == "check.py" {
+					marker = []byte(`"case": "lifetime/recreate-lookup"`)
+				}
+				if err != nil || !bytes.Contains(out, marker) {
 					t.Fatalf("%s: %v\n%s", mode, err, out)
 				}
 			})

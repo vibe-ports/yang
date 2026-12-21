@@ -2348,7 +2348,7 @@ are live-oracle request cases with deterministic inputs and no random seeds.
 
 ### Request validation by driver command
 
-The table covers all 44 driver commands and their libyang v5.8.6 lookup paths.
+The table covers all 46 driver commands and their libyang v5.8.6 lookup paths.
 The driver has no explicit metadata commands. Native operations can still
 update the internal `lyds_tree` metadata.
 
@@ -2367,6 +2367,7 @@ update the internal `lyds_tree` metadata.
 | Validation | `validate` | `lyd_validate_all` checks duplicates across the validation tree. Implicit default leaf-list insertion can select a sorting leader and update its metadata. | `validation_inputs` checks the subtree of every top-level sibling under one allowance. |
 | Sorting metadata | `term`, `list`, `dup`, `dup-to-context`, `change`, `attach`, `unlink`, `detach-siblings`, `free`, `parse-xml`, `validate` | Native sorted insertion, movement and removal can change internal `lyds_tree` metadata. XML parsing builds its own tree. Validation can add sorted defaults to an existing tree. | The corresponding request rows describe each destination. |
 | Comparison and instance/value/next lookup | `equal`, `instance`, `read-instance`, `read-value` (value on list/leaf-list), `find-next-loop` | Recursive equality / instance lookup across sibling frontiers, `children_ht`, or `generic` buckets | Guarded (`comparison_inputs`, `instance_inputs`, `next_inputs`) |
+| Cursor selection and movement | `read-run`, `read-cursor` | Select a schema run with `lyd_find_sibling_val` and advance through physical links | Check the live selection and cursor before movement |
 | Schema-only and opaque/null reads | `schema`, `read-schema`, `read-value` (no list/leaf-list value), `opaq-find`, `read-opaque`, `null-reads` | Schema-only lookup (`lyd_find_sibling_schema`, intentionally admitted for retained foreign records), physical opaque tail scan (`opaque_read_inputs`), or `NULL` start short-circuit | Guarded / intentionally admitted (unchanged) |
 | Low-level table / link / utility commands | `record`, `record-as`, `insert`, `remove`, `I`, `U`, `frontier`, `new`, `context`, `context-keyless`, `child`, `rewind`, `print`, `check-handle`, `dump` | Pointer-equality (`mod=1`) table operations, `children_ht == NULL` synthetic frontier setup, context setup, physical traversal, JSON/SHRINK print, or snapshot only | No semantic candidate lookup (N/A) |
 
@@ -2512,7 +2513,7 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 | Both copy functions and later sorted operations | NO_LYDS selects last-by-schema insertion. An existing sorting tree must still represent its run when later used (`tree_data.h:1919-1922`, `tree_data.c:816-823,2461-2463`, `tree_data_sorted.c:1230-1247,1341-1355`). | `duplicate_inputs` identifies the NO_LYDS destination. `run_input` prevents bypass and checks leader ownership. `run_members` matches the in-order tree to the physical run. | `G12-no-lyds`, `G12-mapped`, `G12-members` |
 | `lyd_change_term`, same-parent `lyd_insert_child` | On reinsertion the winner must be the first remaining instance. Removing the old first instance changes its schema record (`tree_data_new.c:1161-1176`, `tree_data.c:1103-1105`, `tree_data_hash.c:225-244`). | `change_inputs` and `attachment_inputs` call `promoted_leader` to check the first surviving schema match after full and simple hash removal, including checked shrink. | `G13-promote`, `G13-move`, `G13-survivor` |
 | `lyd_new_term`, `lyd_new_list`, both copy functions, `lyd_insert_child`, `lyd_change_term`, `lyd_validate_all` | Schema-order insertion looks for the first instance of the nearest following schema, including user-ordered instances (`tree_data.c:522-535,720-730,784-795`). | `run_input` checks the first physical instance of each indexed schema with `sorted_leader_matches` and checks linear reachability across opaque barriers. | `G14-anchor`, `G14-missing` |
-| `ly_value_prefix_next` | Pass a readable start, an explicit end at the byte limit and writable length, flag and next slots. The decoder can read ahead on a truncated character (`ly_common.c:1259-1402`). | `value_prefix_scan` accepts exactly one lowercase hex argument of 0 through 511 bytes after decoding. It supplies four trailing zero bytes and checks forward progress. This option is separate from the 42 replay commands. | `prefix_scanner` refuses missing, extra, odd, nonhex, uppercase and oversized inputs with exit 4 before output. `TestValuePrefixNativeScanner` compares every offset and status, including a leading zero and an interior zero. |
+| `ly_value_prefix_next` | Pass a readable start, an explicit end at the byte limit and writable length, flag and next slots. The decoder can read ahead on a truncated character (`ly_common.c:1259-1402`). | `value_prefix_scan` accepts exactly one lowercase hex argument of 0 through 511 bytes after decoding. It supplies four trailing zero bytes and checks forward progress. This option is separate from the 46 replay commands. | `prefix_scanner` refuses missing, extra, odd, nonhex, uppercase and oversized inputs with exit 4 before output. `TestValuePrefixNativeScanner` compares every offset and status, including a leading zero and an interior zero. |
 | `lyd_compare_single` | Operands can alias or be NULL. Different contexts are supported. Foreign parent comparison needs compiled schemas. Nonempty anydata/anyxml comparisons depend on both payload representations (`tree_data.h:1858-1869`, `tree_data.c:1561-1567,1668-1688,1786-1808,1872-1882`). | `driver.c:877-897,919-937,953-958,1615-1619` preserves NULL dispatch and operand order, rejects foreign opaque combinations and requires empty any payloads throughout physical and table candidates. | `preconditions/equal-any-representation`, `preconditions/equal-any-representation-reverse`, `preconditions/equal-foreign-opaque`, `preconditions/equal-foreign-opaque-reverse`, `candidates/equal-retained-any`, `candidates/equal-retained-any-reverse`, `candidates/equal-retained-foreign-opaque`, `candidates/equal-retained-foreign-opaque-reverse`, `candidates/equal-candidate-cycle` G2b checks both operand orders in `read/read-empty-prefix`, `read/read-retained-diagnostics`, `read/read-prefix` and `read/read-prefix-binding`. See `lyd_compare_single_value` (`tree_data.c:1585-1650`) and `lyxml_value_compare` (`xml.c:1350-1445`). |
 | `lyd_find_sibling_first` | Live target, nullable start, no distinctness constraint. A compiled parent-schema mismatch is a miss. Indexed search needs a nonzero target hash. Indexed duplicate-instance lookup compares target first with full recursion. Linear lookup compares candidate first (`tree_data.c:3187-3249`). | `driver.c:960-971,1540-1552,1564-1576,1623-1632` checks the target, actual sibling set and parent table. The optional inner owner on `read-*` is for observation only. NULL start bypasses candidate checks. | `input/read-instance-parent-opaque`, `preconditions/instance-foreign-opaque`, `preconditions/instance-foreign-opaque-reverse`, `candidates/instance-transitive`, `candidates/instance-reverse-transitive`, `candidates/read-instance-transitive`, `candidates/read-instance-reverse-transitive`. Library guarantees NULL-start and parent-mismatch misses (`tree_data.c:3189-3204`). |
 | `lyd_find_sibling_schema`, `lyd_find_sibling_val` | A data schema is required even for NULL siblings. Choice and case are invalid. Schema-only lookup can observe foreign records without using their values (`tree_data_internal.h:119-130`, `tree_data_common.c:1074-1109,1126-1141`, `tree_data.c:3273-3280,3302-3305`). | `driver.c:1208-1212,1564-1579,1623-1633,1649-1653` checks the schema, requires an empty inner owner for NULL probes and requires an inner parent if the start has a parent. The direct schema call always has NULL siblings. | `input/null-reads-owner`, `input/null-reads-target`, `input/read-schema-parent`, `input/read-value-parent`, `input/schema-owner`, `input/schema-target`, `preconditions/read-schema-null-start-opaque-target`, `preconditions/read-value-opaque-target`, `preconditions/read-schema-opaque-parent`, `preconditions/read-value-opaque-parent` |
@@ -3054,9 +3055,17 @@ controlled registration events. They do not route production writes.
 | `sort` | Start with 4, 4, 2, 1. Move 2 and 1 before inserting 3. Insert 0 through the retained root. Keep both equal identities in order. |
 | `value`, `key-change`, `flags` | Separate ordinary replacement, equality, default clearing, hash-only insertion, sorted relocation and detached-key replacement. Check value and hash on each side of the write. |
 | `refuse` | Require exit 4 and byte-identical accepted prefixes for all 17 suffixes, both modes and both builds. |
+| `admission`, `identifiers` | Check nine more refusals, copied default winners, ancestor schemas, reuse generations, stop priority, uppercase identifiers, dots and trailing comments. |
 
-`producer_test.py` checks the native sequence and removes each scheduled step
-in turn to check sensitivity. `TestNativeProducerLive` compares physical links,
+`producer_test.py` requires each setup command to succeed before comparing
+the accepted prefix. Two prefixes deliberately hold an allocation at EOF.
+Those processes exit 100 after the last successful command. The corresponding
+refusals exit 4 before the allocator prepares the reservation.
+
+`producer_contract.py` binds each operation to previous handles, new generations
+and the exact native calls. `producer_mutations.py` challenges 47 substitutions
+and removes each of the 993 scheduled observations in turn. Both Go and Python
+compare all four complete projections. `TestNativeProducerLive` compares physical links,
 hashes, bucket order, record slots, resize mode and free chains.
 `TestNativeProducerIncompleteKeys` supplies incomplete frontiers privately.
 `TestNativeProducerRollback` interrupts each poll before commit, first by
@@ -3103,16 +3112,29 @@ All these admission walks allocate zero times. A count of 4097 means refusal.
 
 `TestNativeProducerWork` runs the unchanged G1 primitive with caller-supplied
 links and then the private G4 batch with undo. The batch charges for the
-parent, child, neighbours, table root and commit. Visits increase by
-`6*N + 1` for these removals. Each pair below gives G1 and G4 values.
+parent, child, neighbours, table root, ancestry, default propagation and commit.
+Visits increase by `10*N + 1` for these removals. Each pair below gives G1 and G4 values.
 The public cost matrix has separate ceilings.
 
 | Descending inputs | Visits | Hash charges | Allocations |
 | --- | ---: | ---: | ---: |
-| 64 distinct | 8187 / 8572 | 510471 / 706952 | 836 / 1219 |
-| 64 modulo 7 | 8808 / 9193 | 514734 / 711215 | 842 / 1225 |
-| 256 distinct | 34380 / 35917 | 2401358 / 3188815 | 3726 / 5261 |
-| 256 modulo 7 | 42099 / 43636 | 2419111 / 3206568 | 3740 / 5275 |
+| 64 distinct | 8187 / 8828 | 510471 / 707720 | 836 / 1220 |
+| 64 modulo 7 | 8808 / 9449 | 514734 / 711983 | 842 / 1226 |
+| 256 distinct | 34380 / 36941 | 2401358 / 3190351 | 3726 / 5262 |
+| 256 modulo 7 | 42099 / 44660 | 2419111 / 3208104 | 3740 / 5276 |
+
+The additional flag undo entry costs one allocation per batch compared with
+`da4f8123`. Cold and retained sort charges change from 47610 and 9655 to
+47624 and 9657. The private test model stays outside the frozen public cells.
+The baselines and ceilings are unchanged.
+
+### Check the live invocation
+
+1. Save the selected Go test output with `-json` for each driver configuration.
+2. Run `python3 -B sensitivity.py < run.jsonl` in this directory for each file.
+
+The checker requires one passing package, no skips and 152 passing replay leaves.
+These comprise 40 live, 68 refusal, 36 admission and eight positive controls.
 
 ### Replay the cost controls
 

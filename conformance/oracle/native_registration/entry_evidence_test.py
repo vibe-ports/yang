@@ -56,6 +56,7 @@ class EntryEvidence(unittest.TestCase):
         plain = comparison_driver()
         verify_pair(primary, plain)
         with patch.dict(os.environ, {'YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER': primary}):
+            self.assertEqual(comparison_driver('./driver', ''), pathlib.Path('driver-unmodified').absolute())
             evidence_test.replay('equal 0 0 1\n')
             with self.assertRaisesRegex(AssertionError, 'native ABI/role mismatch'):
                 evidence_test.replay('equal 0 0 1\n', plain=True)
@@ -204,6 +205,31 @@ class EntryEvidence(unittest.TestCase):
         self.assertLessEqual(b[3] * a[1] * 100, a[3] * b[1] * 110, measured)
         print(json.dumps({'completion_work_main_head': measured}), flush=True)
 
+    def test_producer_invocation(self):
+        from producer_test import setup
+        from sensitivity import producer_leaves, producer_results
+        script = 'root 1 c\n'
+        for plain in (True, False):
+            for mode in ('--events', '--quiet'):
+                rows = evidence_test.replay(script, mode, plain=plain)
+                setup(script, rows)
+                before, root = rows[0], rows[-1]
+                failed = dict(root, rc=7, output_generation=0, node_generation=0)
+                for key in ('nodes', 'node_count', 'schemas', 'bindings'):
+                    failed[key] = before[key]
+                with self.assertRaisesRegex(AssertionError, 'setup failed'):
+                    setup(script, [before, failed])
+        pkg = 'github.com/vibe-ports/yang/data'
+        records = [dict(Package=pkg, Action=action, Test=test)
+                   for test in sorted(producer_leaves()) for action in ('run', 'pass')]
+        records.append(dict(Package=pkg, Action='pass'))
+        self.assertEqual(producer_results(records), 152)
+        for missing in (records[2:], records[:-1], records[1:], records[:1] + records[2:],
+                        records[:2] + records, [dict(records[0], Action='build-fail')] + records,
+                        [records[0], dict(records[1], Action='skip')] + records[2:]):
+            with self.assertRaises(AssertionError):
+                producer_results(missing)
+
     def test_sensitivity_attribution(self):
         selector = '^TestControl$/intended$'
         def result(action='pass', text='', status=0, include_run=True):
@@ -213,6 +239,11 @@ class EntryEvidence(unittest.TestCase):
             events += [dict(Action=action, Test='TestControl/intended'), dict(Action=action)]
             return subprocess.CompletedProcess([], status, '\n'.join(map(json.dumps, events)))
         go_result(result(), selector, passing=True)
+        for action in ('build-fail', 'fail'):
+            extra = result()
+            extra.stdout += '\n' + json.dumps(dict(Action=action))
+            with self.assertRaises(AssertionError):
+                go_result(extra, selector, passing=True)
         with self.assertRaisesRegex(AssertionError, 'changed intended test inventory'):
             go_result(result(), selector, passing=True, expected_tests={'TestControl/intended', 'TestControl/missing'})
         go_result(result('fail', 'intended rejection', 1), selector, diagnostic='intended rejection')

@@ -382,11 +382,17 @@ func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose 
 		}
 		for i := range r.Table.Chains {
 			s := &r.Table.Chains[i]
+			if uint64(s.Slot) >= uint64(len(r.Table.Slots)) {
+				t.Fatal("missing generic slot")
+			}
 			s.Next = r.Table.Slots[s.Slot].Next
 		}
 		for j := range r.Nodes {
 			for i := range r.Nodes[j].Table.Chains {
 				s := &r.Nodes[j].Table.Chains[i]
+				if uint64(s.Slot) >= uint64(len(r.Nodes[j].Table.Slots)) {
+					t.Fatal("missing child slot")
+				}
 				s.Next = r.Nodes[j].Table.Slots[s.Slot].Next
 			}
 		}
@@ -429,7 +435,7 @@ func nativeIdentityEvidenceRunContext(script string, rows []json.RawMessage, pro
 	return nativeIdentityEvidenceRunMode(script, rows, project, readContext, "")
 }
 
-func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, project bool, readContext *bool, mode string) (nativeIdentityEvidence, error) {
+func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, project bool, readContext *bool, mode string, producer ...string) (nativeIdentityEvidence, error) {
 	var result nativeIdentityEvidence
 	payload, err := nativeEvidencePayload(script, rows, project, readContext, nativeStdoutBudget)
 	if err != nil {
@@ -441,6 +447,9 @@ func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, projec
 	cmd := exec.CommandContext(ctx, "python3", filepath.Join("..", "conformance", "oracle", "native_registration", "identity.py"))
 	if mode != "" {
 		cmd.Args = append(cmd.Args, mode)
+	}
+	if len(producer) > 0 {
+		cmd.Args = append(cmd.Args, "--producer="+producer[0])
 	}
 	cmd.Stdin = bytes.NewReader(payload)
 	out, err := nativeCommandOutput(cmd)

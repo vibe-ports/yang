@@ -66,7 +66,7 @@ func (p *nativeIdentityEvidence) check(script string, rows []json.RawMessage) er
 			if err != nil {
 				return err
 			}
-			if err := row.checkResult(complete); err != nil {
+			if err := row.checkResult(complete, raw); err != nil {
 				return err
 			}
 			switch event {
@@ -130,7 +130,7 @@ func (p *nativeIdentityEvidence) check(script string, rows []json.RawMessage) er
 }
 
 // The canonical dictionary is a sequence of unique [field, value] pairs.
-func (r nativeProjectionRow) checkResult(complete []any) error {
+func (r nativeProjectionRow) checkResult(complete []any, raw json.RawMessage) error {
 	fields := make(map[string]any, len(complete))
 	for _, item := range complete {
 		pair, ok := item.([]any)
@@ -142,6 +142,17 @@ func (r nativeProjectionRow) checkResult(complete []any) error {
 			return fmt.Errorf("invalid projected result field")
 		}
 		fields[name] = pair[1]
+	}
+	var original map[string]any
+	if err := json.Unmarshal(raw, &original); err != nil {
+		return err
+	}
+	for _, field := range []string{"request", "json", "value", "name"} {
+		got, exists := fields[field]
+		want, present := original[field]
+		if exists != present || !reflect.DeepEqual(got, want) {
+			return fmt.Errorf("wrong projected %s", field)
+		}
 	}
 	if fields["operation"] != float64(r.Operation) || fields["event"] != r.Event || fields["request"] == nil {
 		return fmt.Errorf("wrong projected result at %d", r.Operation)
@@ -158,7 +169,7 @@ func (r nativeProjectionRow) checkRefs(old, current map[int]any, live any) error
 		return fmt.Errorf("missing projected references at %d", r.Operation)
 	}
 	want := len(old)
-	keys := make(map[[2]int]bool, len(entries))
+	keys := make(map[[2]int]nativeCursorRow, len(entries))
 	for i, node := range r.Nodes {
 		g := i + 1
 		if cursorNumber(node, "generation") != g {
@@ -182,7 +193,7 @@ func (r nativeProjectionRow) checkRefs(old, current map[int]any, live any) error
 		if !ok || n < 1 || n > 65535 || n != float64(int(n)) {
 			return fmt.Errorf("wrong reference ordinal")
 		}
-		keys[[2]int{cursorNumber(node, "creation_operation"), int(n)}] = true
+		keys[[2]int{cursorNumber(node, "creation_operation"), int(n)}] = node
 	}
 	if len(current) != want || len(keys) != len(entries) {
 		return fmt.Errorf("incomplete projected references at %d", r.Operation)
@@ -204,8 +215,24 @@ func (r nativeProjectionRow) checkRefs(old, current map[int]any, live any) error
 			}
 			id[i] = int(x)
 		}
-		if !keys[id] {
+		if keys[id] == nil {
 			return fmt.Errorf("unbound projection key")
+		}
+		node := keys[id]
+		payload, ok := pair[1].([]any)
+		if node["current"] == "unsafe-native-links" {
+			if !ok || len(payload) != 1 || payload[0] != "unsafe-native-links" {
+				return fmt.Errorf("wrong unsafe state")
+			}
+		} else {
+			if !ok || len(payload) != 23 {
+				return fmt.Errorf("invalid projected allocation payload")
+			}
+			for i, k := range [...]string{"", "module", "schema", "value", "flags", "", "", "", "", "", "", "", "", "hash", "context", "metadata", "opaque_name", "opaque_module", "opaque_prefix", "opaque_value"} {
+				if k != "" && !reflect.DeepEqual(payload[i], node[k]) {
+					return fmt.Errorf("wrong projected node %s", k)
+				}
+			}
 		}
 		delete(keys, id)
 	}

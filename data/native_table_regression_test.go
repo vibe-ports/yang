@@ -271,7 +271,7 @@ func nativeModelNode(t *testing.T, h *nativeHarness, sn *schema.Node, text strin
 		n.hash = types.FinishHash32(schemaHash(sn))
 		if sn.Kind == schema.LeafList || sn.Kind == schema.Leaf {
 			hints := types.HintString
-			if sn.Type.Base == schema.Uint32 {
+			if sn.Type.Base == schema.Uint32 || sn.Type.Base == schema.Uint8 {
 				hints = types.HintDecNum
 			}
 			v, diag := types.Store(sn.Type, text, types.FormatJSON, hints, nil, sn)

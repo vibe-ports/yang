@@ -25,6 +25,9 @@ func nativeComparisonDriver() string {
 		return path
 	}
 	if driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"); driver != "" {
+		if filepath.Dir(driver) == "." {
+			return "." + string(filepath.Separator) + "driver-unmodified"
+		}
 		return filepath.Join(filepath.Dir(driver), "driver-unmodified")
 	}
 	return ""

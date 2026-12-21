@@ -1,92 +1,85 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Public producer requests and the intermediate native call sequence."""
-from collections import defaultdict
 import json
+import os
+from pathlib import Path
+import re
 
 from drivers import native_run
-from identity import completion, validate
-from protocol import COMMANDS
+from identity import (completion, requests, validate, MIN_ARGUMENTS, MAX_ARGUMENTS,
+                      UINT_ARGUMENTS, TOKEN_LIMITS)
+from producer_contract import children, schedule, SCHEDULE
+from protocol import COMMANDS, encoded
 from transport import replay_rows, split_refusal
 
 
-# Keep the call order independent of the two executables. Use the script
-# handle of the allocation, including child aliases for internal keys.
-STEPS = {
-    'lyd_unlink_hash.before': 'U', 'lyd_unlink_ignore_lyds.after': 'X',
-    'lyd_insert_before_node.after': 'L', 'lyd_insert_after_node.after': 'L',
-    'lyd_insert_only_child.after': 'L', 'lyd_insert_hash.after': 'I',
-    'producer.value.before': 'v', 'producer.value.after': 'V',
-    'producer.hash.before': 'h', 'producer.hash.after': 'H',
-    'producer.rb.select': 'R', 'lyds_move_meta.after': 'M',
-    'node.free': 'F', 'lyht_resize.after': 'S',
-}
-
-# Lowercase letters mark the state before replacement. Zero denotes an
-# internal, unbound allocation. R also names the selected metadata owner.
-SCHEDULE = {
-    'anchor': {4: 'L4 I4', 5: 'L5 I5', 6: 'L6 S0 I6', 7: 'L7 I7'},
-    'keys': {6: 'L0 I0 h5 H5 I5 L5 I5', 7: 'L6 I6', 8: 'L7 I7', 9: 'L8 I8', 11: 'L9 I9'},
-    'repeat': {8: 'L6 I6 h5 H5 S0 I5'},
-    'path': {6: 'L0 I0 F0 U0 X0 F0', 8: 'L5 I5 L0 I0', 9: '', 10: 'L7 I7'},
-    'value': {6: 'v2 V2', 7: '', 8: 'U3 v3 V3 h3 H3 I3',
-              9: 'R4/5 U4 X4 v4 V4 h4 H4 L4 M4 I4',
-              10: 'R4/4 M5 U4 X4 v4 V4 h4 H4 L4 I4'},
-    'key-change': {9: 'R2/2 M3 U2 X2 v6 V6 h2 H2 L2 I2',
-                   10: 'U4 v7 V7 h4 H4 I4', 14: 'v8 V8'},
-    'flags': {6: '', 7: ''},
-    'remove': {8: 'R5/6 U5 X5', 9: 'R6/6 M4 U6 S0 X6 F6', 11: 'U2 X2',
-               12: 'U3 X3 F3', 13: 'U7 X7', 14: 'R4/4 U4 X4'},
-    'sort': {12: 'U7 X7 L7 M7 I7 U8 X8 L8 M8 I8 L9 I9', 13: 'L10 M10 I10'},
-    'cleanup': {14: 'S0'},
-}
-STATUS = {'path': {6: 7, 9: 4}, 'value': {7: 11}, 'flags': {6: 4, 7: 11}}
-VISITS = {'keys': [8], 'repeat': [42], 'path': [8, 29, 37, 38]}
+def inventory():
+    root = Path(__file__).parent
+    text = (root/'driver.c').read_text().split('command_formats[] = {')[1].split('};')[0]
+    formats = re.findall(r'\{"([^"]+)",(\d+),"([^"]*)"\}', text)
+    doc = (root/'README.md').read_text().split('| Command family | Driver command(s) |')[1].split('\n\n')[0]
+    commands = {c for row in doc.splitlines()[2:] for c in re.findall(r'`([\w-]+)`', row.split('|')[2])}
+    assert len(formats) == 46 and {c for c, _, _ in formats} == commands == COMMANDS
+    from evidence_test import BYTE_REQUESTS
+    covered = {(f[0], i) for _, script, _ in BYTE_REQUESTS for f in requests(script)
+               for i, arg in enumerate(f) if '@' in arg}
+    required = {(cmd, i) for cmd, _, types in formats for i, t in enumerate(types, 1) if t in 'nvp'}
+    assert required <= covered, ('missing byte positions', required - covered)
+    for cmd, minimum, types in formats:
+        assert (int(minimum), len(types)) == (MIN_ARGUMENTS[cmd], MAX_ARGUMENTS[cmd])
+        assert tuple(i for i, t in enumerate(types, 1) if t == 'u') == UINT_ARGUMENTS.get(cmd, ())
+        assert {i: 79 if t == 'n' else 255 for i, t in enumerate(types, 1) if t in 'nv'} == TOKEN_LIMITS.get(cmd, {})
 
 
-def schedule(case, rows, hooks):
-    commands = {r['operation']: r for r in rows if r['event'] in COMMANDS}
-    handles = {b['generation']: b['handle'] for b in rows[-1]['bindings'] if b['generation']}
-    assert {op: r['rc'] for op, r in commands.items() if r['rc']} == STATUS.get(case, {})
-    assert [r['visits'] for r in commands.values() if 'visits' in r] == VISITS.get(case, [])
-    actual = defaultdict(list)
-    for r in rows:
-        event, op = r['event'], r['operation']
-        if event.startswith('producer.'):
-            assert hooks and event in STEPS and r['rc'] == 0
-        if op not in SCHEDULE[case] or event not in STEPS:
-            continue
-        assert hooks, 'intermediate producer observation in control'
-        g = r['node_generation']
-        step = STEPS[event] + str(handles.get(g, 0))
-        if event == 'producer.rb.select':
-            step += '/' + str(handles[r['source_generation']])
-        if event == 'lyd_insert_hash.after':
-            assert r['rc'] == (6 if case == 'repeat' and g != commands[op]['output_generation'] else 0)
-        if event.startswith(('producer.hash.', 'producer.value.')):
-            before = commands[op-1]['nodes']
-            n = r['nodes'][g-1]
-            assert n['generation'] == g and n['alive']
-            if event.startswith('producer.value.'):
-                expected = before if event.endswith('before') else commands[op]['nodes']
-                assert n['value'] == expected[g-1]['value'] and n['hash'] == before[g-1]['hash']
-            else:
-                source = r['source_generation']
-                assert source and (source == g or r['nodes'][source-1]['parent'] == g)
-                if event.endswith('after'):
-                    assert n['hash'] == commands[op]['nodes'][g-1]['hash']
-                elif g <= len(before):
-                    assert n['hash'] == before[g-1]['hash']
-        actual[op].append(step)
-    for op, expected in SCHEDULE[case].items():
-        assert op in commands and ' '.join(actual[op]) == (expected if hooks else ''), (case, op, actual[op])
+def setup(script, rows):
+    bound = {}
+    for fields, row in zip(requests(script), (r for r in rows if r['event'] in COMMANDS), strict=True):
+        assert row['rc'] == 0, 'producer refusal setup failed'
+        nodes = {n['generation']: n for n in row['nodes']}
+        event = fields[0]
+        g = row['output_generation']
+        if event in ('root', 'term', 'list', 'opaque', 'repeat-key', 'child', 'dup-to-context', 'validate', 'new-path'):
+            assert g and nodes[g]['alive']
+            n = nodes[g]
+            if event == 'root':
+                assert n['nodetype'] == 1 and n['schema'] == encoded(fields[2]) and not n['parent']
+            if event in ('term', 'list', 'opaque', 'repeat-key'):
+                assert n['parent'] == bound.get(int(fields[2]), 0)
+                assert n.get('schema', n.get('opaque_name')) == encoded(fields[3])
+                if event == 'list':
+                    key, = children(nodes, g)
+                    assert nodes[key]['key'] and nodes[key]['value'] == encoded(fields[4])
+                else:
+                    assert n.get('value', n.get('opaque_value')) == encoded(fields[4])
+            if event == 'child':
+                assert children(nodes, bound[int(fields[2])])[int(fields[3])] == g
+            if event == 'dup-to-context':
+                assert n['flags'] & 1 and n['parent'] == bound[int(fields[3])] and n['value'] == encoded('D')
+        if event == 'free':
+            assert not nodes[bound[int(fields[1])]]['alive']
+        if event == 'frontier':
+            assert children(nodes, bound[int(fields[1])]) == [bound[int(x)] for x in fields[2:]]
+        if event == 'U':
+            target = bound[int(fields[1])]
+            table = nodes[nodes[target]['parent']]['table']
+            assert table['present'] and all(x['generation'] != target for x in table['chains'])
+        bound = {b['handle']: b['generation'] for b in row['bindings']}
+        if event == 'insert':
+            assert row['table']['chains'][0]['generation'] == bound[int(fields[1])]
 
 
 def verify(binary, plain, request_script, replay):
+    from evidence_test import request_substitutions
+    from producer_mutations import challenge
+    inventory()
+    limits(binary, plain)
+    coverage = {}
     for case in SCHEDULE:
         name = 'producer/' + case
         script = request_script(name)
         expected = None
         for mode in ('--quiet', '--events'):
+            peers = []
             for instrumented in (True, False):
                 rc, rows = replay(name, mode, not instrumented)
                 assert rc == 0, (case, mode, instrumented, rc)
@@ -95,31 +88,72 @@ def verify(binary, plain, request_script, replay):
                 assert expected is None or expected == result, (case, mode, instrumented)
                 expected = result
                 hooks = instrumented and mode == '--events'
-                schedule(case, rows, hooks)
+                schedule(case, rows, hooks, mode == '--events')
+                peers.append(rows)
                 if hooks:
-                    for index, row in enumerate(rows):
-                        if row['event'] not in STEPS or row['operation'] not in SCHEDULE[case]:
-                            continue
-                        try:
-                            schedule(case, rows[:index] + rows[index+1:], True)
-                        except AssertionError:
-                            continue
-                        raise AssertionError((case, 'accepted missing step', row['event']))
+                    coverage[case] = challenge(case, script, rows)
+            assert request_substitutions(script, *peers)
     refusals = request_script('producer/refuse').rstrip('\n').split('\n\n')
-    assert len(refusals) == 17
-    for script in refusals:
+    admission = request_script('producer/admission').rstrip('\n').split('\n\n')
+    assert (len(refusals), len(admission)) == (17, 9)
+    for index, script in enumerate(refusals + admission):
         prefix, _ = split_refusal(script)
         expected = None
         for mode in ('--quiet', '--events'):
+            peers = []
             for driver, role in ((binary, True), (plain, False)):
                 def run(data):
-                    return native_run(driver, instrumented=role, options=[mode, '--read-schema'], input=data)
+                    return native_run(driver, instrumented=role, options=[mode, '--read-schema'], input=data,
+                                      env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7'))
                 before, refused = run(prefix), run(script + '\n')
-                assert (before.returncode, refused.returncode) == (0, 4), script
+                # The last two controls end with a deliberately held reservation.
+                assert (before.returncode, refused.returncode) == (100 if index >= 24 else 0, 4), script
                 assert before.stdout == refused.stdout, 'changed producer prefix'
                 rows = replay_rows(before.stdout, role)
                 completion(prefix, rows)
                 result = validate(prefix, rows, read_context=True, events=mode == '--events')
+                setup(prefix, rows)
                 assert expected is None or expected == result, 'different producer prefixes'
                 expected = result
-    print(json.dumps(dict(producer_cases=len(SCHEDULE), refusals=len(refusals), modes=2, builds=2)))
+                peers.append(rows)
+            assert request_substitutions(prefix, *peers)
+    print(json.dumps(dict(producer_cases=len(coverage), deletions=coverage, refusals=len(refusals),
+                          admission=len(admission), modes=2, builds=2)))
+
+
+def limits(binary, plain):
+    """Use a real maximum-length schema name so the positive control reaches creation."""
+    from evidence_test import KEY_SETUP
+    for cmd in ('new-path', 'repeat-key'):
+        name = 'K' * 79
+        if cmd == 'new-path':
+            prefix = ('context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf ' +
+                      name+' {type string;}}}\nroot 1 c\n')
+            start = cmd+' 2 1 '
+        else:
+            prefix = KEY_SETUP.replace('K', name)
+            start = cmd+' 3 2 '
+        for mode in ('--quiet', '--events'):
+            expected = {}
+            for driver, role in ((binary, True), (plain, False)):
+                def run(s):
+                    return native_run(driver, instrumented=role, options=[mode, '--read-schema'], input=s.encode())
+                before = run(prefix)
+                assert before.returncode == 0
+                setup(prefix, replay_rows(before.stdout, role))
+                for i, (key, value, status) in enumerate(((name, 'X'*255, 0), (name, '\x01', 7),
+                        (name+'a', 'X', None), (name, 'X'*256, None), ('.K', 'X', None),
+                        ('1K', 'X', None), ('K\x01', 'X', None), ('K\x00', 'X', None), (name, 'X\x00', None))):
+                    script = prefix + start + key + ' ' + value + '\n'
+                    result = run(script)
+                    if status is None:
+                        assert result.returncode == 4 and result.stdout == before.stdout, (cmd, i)
+                        continue
+                    assert result.returncode == 0
+                    rows = replay_rows(result.stdout, role)
+                    completion(script, rows)
+                    assert rows[-1]['rc'] == status
+                    if not status:
+                        assert rows[-1]['nodes'][-1]['value'] == encoded(value)
+                    state = validate(script, rows, events=mode == '--events')
+                    assert expected.setdefault(i, state) == state

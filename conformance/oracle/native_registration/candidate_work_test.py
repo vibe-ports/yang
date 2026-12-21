@@ -12,6 +12,27 @@ BASELINE = 'a10a82a567a1fc79cb8c01e3479522be4afef932'
 PRODUCER_BASELINE = 'c7e1c2f3a7683753705aeeb98fcc1315b0ab9923'
 
 
+FIELDS = frozenset("""nodes aliases reverse buckets records path_visits
+numeric_fields mapped_ok mapped_visits mapped_allocations meta_ok meta_visits
+meta_allocations live_checks retired_checks validation_visits promotion_visits key_visits
+json_allocations canon_allocations typed_allocations typed_visits visits destination_visits
+detached_visits allocations accepted destination_ok duplicate_ok attach_ok
+change_ok unlink_ok detach_ok validate_ok""".split())
+
+
+def measurement(output, n, aliases, reverse):
+    rows = decode_rows(output)
+    assert len(rows) == 1, 'expected exactly one probe record'
+    sample = rows[0]
+    assert sample.keys() == FIELDS and all(type(x) is int and x >= 0 for x in sample.values()), 'invalid work fields'
+    assert (sample['nodes'], sample['aliases'], sample['reverse']) == (n, aliases, reverse), 'wrong work coordinates'
+    records, size = n + aliases + 1, 8
+    while 4*records >= 3*size:
+        size *= 2
+    assert (sample['records'], sample['buckets']) == (records, size), 'wrong native table dimensions'
+    return sample
+
+
 def verify():
     producer_main = run(['git', 'show', PRODUCER_BASELINE + ':conformance/oracle/native_registration/driver.c'],
                         check=True, capture_output=True, text=True).stdout
@@ -216,7 +237,7 @@ int main(int argc,char **argv) {
     }
 ''' if guarded else '/* Main has no candidate-admission traversal. */\n') + r'''
     admitting=0;
-    printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
+    if(printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
            "\"path_visits\":%u,\"numeric_fields\":%u,\"mapped_ok\":%d,\"mapped_visits\":%u,\"mapped_allocations\":%u,"
            "\"meta_ok\":%d,\"meta_visits\":%u,\"meta_allocations\":%u,\"live_checks\":%u,\"retired_checks\":%u,"
            "\"validation_visits\":%u,\"promotion_visits\":%u,\"key_visits\":%u,\"json_allocations\":%u,\"canon_allocations\":%u,\"typed_allocations\":%u,\"typed_visits\":%u,"
@@ -226,7 +247,7 @@ int main(int argc,char **argv) {
            meta_ok,meta_visits,meta_allocations,live_checks,retired_checks,
            validation_visits,promotion_visits,key_visits,json_allocations,canon_allocations,typed_allocations,typed_visits,
            visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations-mapped_allocations-meta_allocations,accepted,destination_ok,
-           duplicate_ok,attach_ok,change_ok,unlink_ok,detach_ok,validate_ok);
+           duplicate_ok,attach_ok,change_ok,unlink_ok,detach_ok,validate_ok)<0 || fflush(stdout) || ferror(stdout))return 135;
     return 0;
 }
 ''')
@@ -248,7 +269,16 @@ int main(int argc,char **argv) {
                                (252, 516), (253, 515), (254, 514), (256, 637), (256, 638), (1024, 0)):
                 for reverse in (0, 1):
                     result = run([binary, str(n), str(aliases), str(reverse)], check=True, capture_output=True, text=True)
-                    sample = decode_rows(result.stdout)[0]
+                    sample = measurement(result.stdout, n, aliases, reverse)
+                    if not samples:
+                        for changed in (dict(reverse=1), dict(nodes=True), dict(records=n), dict(buckets=8),
+                                        dict(other=0), dict(aliases=False), None):
+                            altered = json.dumps(sample | changed) + '\n' if changed else result.stdout*2
+                            try:
+                                measurement(altered, n, aliases, reverse)
+                            except AssertionError:
+                                continue
+                            raise AssertionError(('accepted wrong measurement', changed))
                     assert sample['allocations'] == 0, sample
                     assert sample['numeric_fields'] == 4*(n+aliases), sample
                     assert sample['live_checks'] == n+aliases, sample

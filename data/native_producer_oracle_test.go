@@ -5,6 +5,8 @@
 package data
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -33,7 +35,9 @@ func TestNativeProducerRefusals(t *testing.T) {
 		t.Fatal("incomplete producer refusal inventory")
 	}
 	for i, request := range requests {
-		t.Run(fmt.Sprint(i+1), func(t *testing.T) { nativePreconditionRequest(t, request+"\n") })
+		t.Run(fmt.Sprint(i+1), func(t *testing.T) {
+			nativeRefusalContract(t, request+"\n", nativeRefusalPrefix(request+"\n"), 0, true, "--read-schema")
+		})
 	}
 }
 
@@ -63,11 +67,20 @@ func (p *producerProbe) check(row nativeDriverResult, rc nativeStatus) {
 		}
 	}
 	live := nativeCandidateNodes(row)
+	if cursorNumber(live[1], "flags") != int(p.parent.node.flags) {
+		t.Fatalf("operation %d: parent flags", row.Operation)
+	}
 	var ids []int
 	for _, n := range p.order() {
 		id := slices.Index(p.nodes, n) + 1
 		if id == 0 || live[id] == nil || live[id]["hash"] != float64(n.hash) {
 			t.Fatalf("operation %d: child %d hash or liveness", row.Operation, id)
+		}
+		if cursorNumber(live[id], "flags") != int(n.flags) {
+			t.Fatalf("op %d flags for %d", row.Operation, id)
+		}
+		if n.schema != nil && (n.schema.Kind == schema.LeafList || n.schema.Kind == schema.Leaf) && live[id]["value"] != hex.EncodeToString([]byte(n.Value())) {
+			t.Fatalf("op %d value for %d", row.Operation, id)
 		}
 		ids = append(ids, id)
 	}
@@ -133,7 +146,20 @@ func TestNativeProducerLive(t *testing.T) {
 			}
 			root := opIndexModule(t, reviewDiffSet(t, module)).Top[0]
 			s := root.Children
+			var expected []any
 			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, hooks bool) {
+				raw := []json.RawMessage{rows[0].bootstrap}
+				for _, r := range rows {
+					raw = append(raw, r.Evidence)
+				}
+				result, err := nativeIdentityEvidenceRunMode(script, raw, true, nil, rows[0].mode, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if expected != nil && !reflect.DeepEqual(expected, result.States) {
+					t.Fatal("producer evidence differs across builds or modes")
+				}
+				expected = result.States
 				cmd := make(map[int]nativeDriverResult)
 				count := 0
 				for _, row := range rows {
@@ -142,6 +168,9 @@ func TestNativeProducerLive(t *testing.T) {
 					}
 					if strings.HasPrefix(row.Event, "producer.") {
 						count++
+						if strings.HasPrefix(row.Event, "producer.hash.") {
+							checkProducerHash(t, row, cmd[row.Operation-1])
+						}
 					}
 				}
 				if !hooks && count != 0 || hooks && count != extra {
@@ -193,7 +222,16 @@ func TestNativeProducerLive(t *testing.T) {
 							if err := p.unlink(p.table, p.bindings[p.nodes[id-1]]); err != nil {
 								return err
 							}
-							p.check(cmd[[]int{8, 9, 11, 12, 13, 14}[i]], nativeOK)
+							row := cmd[[]int{8, 9, 11, 12, 13, 14}[i]]
+							p.check(row, nativeOK)
+							n := nativeCandidateNodes(row)[id]
+							if row.Event == "free" {
+								if n != nil {
+									t.Fatal("freed allocation retained")
+								}
+							} else if n == nil || cursorNumber(n, "parent") != 0 || cursorNumber(n, "next") != 0 || n["prev"] != n["generation"] {
+								t.Fatal("not detached")
+							}
 						}
 						return nil
 					}); err != nil {
@@ -212,7 +250,8 @@ func TestNativeProducerLive(t *testing.T) {
 				case "flags":
 					p.add(2, s[0], "P")
 					m := p.add(3, s[1], "D")
-					m.node.flags = FlagDefault
+					p.validated(m.node)
+					p.check(cmd[5], nativeOK)
 					p.check(cmd[6], p.update(m, "D", nil))
 					p.check(cmd[7], p.update(m, "D", nil))
 				case "key-change":
@@ -223,9 +262,14 @@ func TestNativeProducerLive(t *testing.T) {
 						nativeModelLink(l, keys[i])
 					}
 					p.check(cmd[9], p.update(keys[0], "C", keys[2].parent))
+					checkProducerChildren(t, cmd[9], 2, "k", "C")
 					p.check(cmd[10], p.update(keys[2], "C", nil))
+					checkProducerChildren(t, cmd[10], 4, "k", "C")
 					k := p.makeNode(8, s[0].Keys[0], "C")
 					p.check(cmd[14], p.update(k, "D", nil))
+					if nativeCandidateNodes(cmd[14])[8]["value"] != "44" {
+						t.Fatal("detached key not replaced")
+					}
 				default:
 					p.add(2, s[0], "P")
 					p.add(3, s[1], "Q")
@@ -236,9 +280,21 @@ func TestNativeProducerLive(t *testing.T) {
 							t.Fatal(err)
 						}
 						p.check(cmd[6], 7)
-						p.add(5, s[2], "")
+						nested := p.add(5, s[2], "")
+						inner := &nativeTable{owner: p.h}
+						addLeaf := func(i int, value string) {
+							leaf := p.makeNode(6+i, s[2].Children[i], value)
+							if err := p.run(func() error { return p.insert(inner, p.table, nested, leaf, nil) }); err != nil {
+								t.Fatal(err)
+							}
+						}
+						addLeaf(0, "42")
 						p.check(cmd[8], nativeOK)
+						checkProducerChildren(t, cmd[8], 5, "n", "42")
+						checkProducerChildren(t, cmd[9], 5, "n", "42")
+						checkProducerChildren(t, cmd[10], 5, "n", "42", "other", "44")
 						p.check(cmd[9], nativeExists)
+						addLeaf(1, "44")
 						p.check(cmd[10], nativeOK)
 						return
 					}
@@ -258,19 +314,138 @@ func TestNativeProducerLive(t *testing.T) {
 							t.Fatal("lost semantic stop", p.parentRC)
 						}
 						p.check(cmd[8], nativeOK)
+						checkProducerChildren(t, cmd[8], 5, "k", "A", "k", "B")
 						return
 					}
 					for i, v := range []string{"one", "two", "three"} {
 						add(i+6, s[2].Children[i+1], v)
 						p.check(cmd[i+7], nativeOK)
 					}
+					p.validated(nil)
 					add(9, nil, "")
 					p.check(cmd[11], nativeOK)
-					if inner.used != 4 || cursorNumber(nativeCandidateNodes(cmd[11])[5]["table"].(map[string]any), "used") != 4 {
+					innerNodes := append([]*Node(nil), p.nodes...)
+					innerNodes = append(innerNodes, list.first.node)
+					want := nativeObserve(t, inner, innerNodes, nativeOK)
+					// The internal key has no public handle.
+					for i := range want.Chains {
+						if want.Chains[i].Node == len(innerNodes) {
+							want.Chains[i].Node = 0
+						}
+					}
+					if inner.used != 4 || !reflect.DeepEqual(want, cmd[11].Nodes[9].Table.nativeImage) {
 						t.Fatal("missing inner table")
 					}
 				}
 			})
 		})
+	}
+}
+
+func TestNativeProducerGuards(t *testing.T) {
+	requests := strings.Split(strings.TrimSuffix(nativeProducerInput(t, "admission"), "\n"), "\n\n")
+	if len(requests) != 9 {
+		t.Fatal("missing admission requests")
+	}
+	for i, request := range requests {
+		t.Run(fmt.Sprint(i+1), func(t *testing.T) {
+			status := 0
+			if i >= 7 {
+				status = 100
+			} // EOF with an outstanding allocation reservation.
+			script := request + "\n"
+			nativeRefusalContract(t, script, nativeRefusalPrefix(script), status, true, "--read-schema")
+		})
+	}
+	for name, script := range map[string]string{"identifiers": nativeProducerInput(t, "identifiers"), "comments": nativeProducerInput(t, "repeat") + "# end\n"} {
+		t.Run(name, func(t *testing.T) {
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				if last := rows[len(rows)-1]; last.Event != "repeat-key" || last.RC != nativeOK {
+					t.Fatal("missing repeated key")
+				}
+			})
+		})
+	}
+}
+
+// Validation clears LYD_NEW. Set up the private fixture independently of
+// the corresponding native snapshot.
+func (p *producerProbe) validated(implicit *Node) {
+	p.t.Helper()
+	if err := p.run(func() error {
+		for _, n := range append([]*Node{p.parent.node}, p.nodes...) {
+			if n == nil {
+				continue
+			}
+			if err := p.touch(nil, nil, n); err != nil {
+				return err
+			}
+			n.flags &^= FlagNew
+			if n == implicit {
+				n.flags |= FlagDefault
+			}
+		}
+		return nil
+	}); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func checkProducerChildren(t *testing.T, row nativeDriverResult, owner int, pairs ...string) {
+	t.Helper()
+	n := nativeCandidateNodes(row)[owner]
+	g := cursorNumber(n, "first")
+	if len(pairs)%2 != 0 {
+		t.Fatal("unpaired producer child")
+	}
+	for len(pairs) >= 2 {
+		if g < 1 || g > len(row.Nodes) {
+			t.Fatal("missing producer child")
+		}
+		child := nativeEvidenceArray(row.raw["nodes"])[g-1].(map[string]any)
+		if child["parent"] != n["generation"] || child["schema"] != hex.EncodeToString([]byte(pairs[0])) || child["value"] != hex.EncodeToString([]byte(pairs[1])) {
+			t.Fatalf("operation %d: wrong internal child", row.Operation)
+		}
+		pairs = pairs[2:]
+		g = cursorNumber(child, "next")
+	}
+	if g != 0 {
+		t.Fatal("extra producer child")
+	}
+}
+
+// Resolve the source through the previous completed handles for a change.
+// A constructor must hash the key it just allocated, including on setup.
+func checkProducerHash(t *testing.T, row, prev nativeDriverResult) {
+	t.Helper()
+	g, src := cursorNumber(row.raw, "node_generation"), cursorNumber(row.raw, "source_generation")
+	nodes := nativeEvidenceArray(row.raw["nodes"])
+	if g <= 0 || g > len(nodes) || src <= 0 || src > len(nodes) {
+		t.Fatal("unbound hash")
+	}
+	n := nodes[src-1].(map[string]any)
+	fields := nativeEvidenceArray(row.raw["request"])
+	token := func(i int) string {
+		b, err := hex.DecodeString(fields[i].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	value := fields[len(fields)-1]
+	if token(0) == "change" {
+		var handle int
+		if _, err := fmt.Sscan(token(1), &handle); err != nil {
+			t.Fatal(err)
+		}
+		if nativeCandidateNodes(prev)[handle]["generation"] != n["generation"] {
+			t.Fatal("wrong changed hash source")
+		}
+		value = fields[2]
+	} else if cursorNumber(n, "creation_operation") != row.Operation {
+		t.Fatal("wrong inserted hash source")
+	}
+	if n["value"] != value || (n["key"] == true && cursorNumber(n, "parent") != g) || (n["key"] != true && src != g) {
+		t.Fatal("wrong hash input")
 	}
 }

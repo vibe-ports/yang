@@ -36,6 +36,8 @@ def run(name, option="--quiet", unmodified=False):
     result = native_run(plain if unmodified else binary, instrumented=not unmodified, options=options, input=script,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25, check=False, env=env)
     suffix = (".events.unmodified" if option == "--events" else ".unmodified") if unmodified else (".first-sibling-control" if option == "--remote-watchdog" and name == "remote-last" else "")
+    if name.startswith('producer/') and not unmodified and option == '--quiet':
+        suffix = '.quiet'
     output = root / ".build" / (name + suffix + ".jsonl")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(result.stdout)
@@ -1259,7 +1261,7 @@ def main():
     parser.add_argument("--retained-reuse", action="store_true")
     args = parser.parse_args()
     if args.driver is None: parser.error('--driver or YANG_NATIVE_REGISTRATION_DRIVER is required')
-    binary = args.driver.resolve()
+    binary = args.driver.absolute()
     plain = comparison_driver(binary, args.comparison_driver)
     verify_pair(binary, plain)
     if not args.lifetime_case and not args.retained_reuse:

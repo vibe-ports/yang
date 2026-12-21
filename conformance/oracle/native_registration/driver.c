@@ -60,6 +60,7 @@ static unsigned pending_script, output_handle, output_generation;
 static unsigned producer_visits;
 static int unsafe_snapshot;
 static const struct lyd_node *reuse_target;
+static unsigned reuse_generation;
 static void *reuse_reserved, *reuse_held[LIMIT];
 static unsigned reuse_held_count;
 static uint16_t reuse_kind;
@@ -794,7 +795,7 @@ static void watchdog(int signal_number) { (void)signal_number; const char msg[]=
 static const struct lyd_node *prepare_node_reuse(void)
 {
     if(!reuse_target || !reuse_reserved || reuse_reserved!=(const void *)reuse_target ||
-            identities[identity(reuse_target)].alive)return NULL;
+            !reuse_generation || identities[reuse_generation].alive)return NULL;
     const struct lyd_node *target=reuse_target;
     void *fill[7];
     if(reuse_held_count+table_reuse_held_count>LIMIT-7)exit(100);
@@ -809,16 +810,16 @@ static const struct lyd_node *prepare_node_reuse(void)
         reuse_held[reuse_held_count++]=ptr;
     }
     reuse_target=NULL;
+    reuse_generation=0;
     __real_free(reuse_reserved);
     reuse_reserved=NULL;
     return target;
 }
 
-static const struct lyd_node *prepare_term_reuse(unsigned handle)
+static int historical_term(unsigned handle)
 {
-    unsigned generation=handle<4096?handle_generations[handle]:0;
-    if(!generation || identities[generation].ptr!=reuse_target || !(reuse_kind&LYD_NODE_TERM))return NULL;
-    return prepare_node_reuse();
+    return handle && handle<4096 && reuse_generation && handle_generations[handle]==reuse_generation &&
+            !identities[reuse_generation].alive && reuse_reserved && (reuse_kind&LYD_NODE_TERM);
 }
 
 /* Test setup directives do not bind aliases or change native call ordinals.
@@ -844,6 +845,7 @@ static void arm_node_reuse(const struct lyd_node *target)
     else exit(100);
     reuse_kind=target->schema->nodetype;
     reuse_target=target;
+    reuse_generation=identity(target);
 }
 
 static const struct lyd_node *begin_directed_reuse(void)
@@ -958,6 +960,9 @@ struct candidate_walk {
     int foreign, opaque, validating;
     int recursive, indexed, zero_member;
     const struct lysc_node *no_lyds;
+    /* Relative producer paths use the same physical and indexed walk. */
+    const struct lyd_node *path_parent;
+    const struct lysc_node *path_inner, *path_leaf;
 };
 
 static int candidate_tree(const struct lyd_node *, int, struct candidate_walk *);
@@ -1055,6 +1060,15 @@ static int run_input(struct run_state *state, const struct lyd_node *node, const
         struct candidate_walk *walk)
 {
     const struct lysc_node *schema=node->schema;
+    if(walk->path_leaf && schema) {
+        const struct lyd_node *owner=lyd_parent(node);
+        if(!owner || lysc_data_parent(schema)!=owner->schema)return 0;
+        /* sorted_leader_matches binds the indexed winner to the first
+         * physical instance. A later duplicate is not the path winner. */
+        if(schema==walk->path_leaf && schema!=state->previous && (node->flags&LYD_DEFAULT) &&
+                (walk->path_inner ? owner->schema==walk->path_inner && lyd_parent(owner)==walk->path_parent :
+                 owner==walk->path_parent))return 0;
+    }
     int first=schema!=state->previous;
     state->previous=schema;
     if(!schema) {state->opaque=1;return 1;}
@@ -1187,14 +1201,28 @@ static int destination_inputs(const struct lyd_node *parent)
 /* Restrict the producer probes to short direct data paths. Do not pass an
  * arbitrary expression to the path parser. Count schema steps, physical
  * children and retained candidates against one destination allowance. */
+static int producer_identifier(const char *name, size_t length)
+{
+    if(!length)return 0;
+    for(size_t i=0;i<length;++i) {
+        char c=name[i];
+        if((c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_')continue;
+        if(!i || !((c>='0' && c<='9') || c=='-' || c=='.'))return 0;
+    }
+    return 1;
+}
+
+static int producer_syntax(const char *path, int repeat)
+{
+    const char *slash=strchr(path,'/');
+    if(!slash)return producer_identifier(path,strlen(path));
+    return !repeat && producer_identifier(path,(size_t)(slash-path)) &&
+            producer_identifier(slash+1,strlen(slash+1));
+}
+
 static const struct lysc_node *producer_child(const struct lysc_node *parent,
         const char *name, size_t length, unsigned *visits)
 {
-    if(!length || !((name[0]>='a' && name[0]<='z') || name[0]=='_'))return NULL;
-    for(size_t i=1;i<length;++i) {
-        if(!((name[i]>='a' && name[i]<='z') || (name[i]>='0' && name[i]<='9') ||
-                name[i]=='_' || name[i]=='-'))return NULL;
-    }
     for(const struct lysc_node *s=lysc_node_child(parent);s;s=s->next) {
         if(++*visits>4096)return NULL;
         if(s->module==parent->module && !strncmp(name,s->name,length) && !s->name[length])return s;
@@ -1220,7 +1248,7 @@ static int producer_inputs(const struct lyd_node *parent, const char *path, int 
     if(repeat) {
         const struct lyd_node *owner=lyd_parent(parent);
         if(!node_kind(owner,LYS_CONTAINER) || LYD_CTX(owner)!=ctx ||
-                s->nodetype!=LYS_LIST || !(s->flags&LYS_ORDBY_USER) ||
+                s->nodetype!=LYS_LIST || lysc_data_parent(s)!=owner->schema || !(s->flags&LYS_ORDBY_USER) ||
                 leaf!=lysc_node_child(s) || !lysc_is_key(leaf) || lysc_is_key(leaf->next) ||
                 term->type->basetype!=LY_TYPE_STRING)return 0;
         /* Verify that the list is reached by the same destination walk. */
@@ -1231,7 +1259,10 @@ static int producer_inputs(const struct lyd_node *parent, const char *path, int 
         return 0;
     }
     if(lysc_is_key(leaf) || term->dflt.str)return 0;
-    return destination_tree(parent,visits);
+    struct candidate_walk walk={.visits=*visits,.path_parent=parent,.path_inner=slash?s:NULL,.path_leaf=leaf};
+    int valid=candidate_tree(parent,0,&walk);
+    *visits=walk.visits;
+    return valid;
 }
 
 static int comparison_inputs(const struct lyd_node *left, const struct lyd_node *right, uint32_t options)
@@ -1935,10 +1966,14 @@ static int retired_links_after_free(void)
     return 0;
 }
 
+static int available_output(unsigned handle)
+{
+    return handle && handle<4096 && (!handle_generations[handle] || !identities[handle_generations[handle]].alive);
+}
+
 static int prepare_output(unsigned handle)
 {
-    if(!handle || handle>=4096)return 0;
-    if(handle_generations[handle] && identities[handle_generations[handle]].alive)return 0;
+    if(!available_output(handle))return 0;
     nodes[handle]=NULL;
     return 1;
 }
@@ -2133,10 +2168,12 @@ static int command_arguments(const char *command, char *cursor, struct request *
 
 /* Directives are comments in the evidence stream. Validate all supplied
  * fields before looking up a handle or changing the next reuse action. */
-static int reuse_directive(char *cursor)
+static int reuse_comment(char *cursor, int terminal)
 {
     struct request request={0};
     const char *directive=request_word(&cursor);
+    if(terminal)return strcmp(directive,"reuse-free") && strcmp(directive,"reuse-next") &&
+            strcmp(directive,"reuse-table-free") && strcmp(directive,"reuse-table-next");
     if(!strcmp(directive,"reuse-table-free")) {
         if(!parse_arguments(cursor,"u",1,&request) || !live_handle(request.numbers[0]))return 0;
         arm_table_reuse(nodes[request.numbers[0]]);
@@ -2154,6 +2191,38 @@ static int reuse_directive(char *cursor)
         strcpy(reuse_next,request.name);
     }
     return 1;
+}
+
+static int reuse_directive(char *cursor)
+{
+    return reuse_comment(cursor,0);
+}
+
+/* Only constructors with a directed finish check can consume a reservation.
+ * Table forcing is the fourth-child control on the nominated live owner. */
+static int pending_inputs(const char *cmd, unsigned b, unsigned fields, unsigned d)
+{
+    int term=!strcmp(cmd,"term"), insert=!strcmp(cmd,"insert");
+    if((term && fields==6) || (insert && fields==4))
+        return !reuse_next[0] && !table_reuse_next && historical_term(d);
+    if(table_reuse_next) {
+        if(!term || reuse_next[0] || b>=4096 || !live_handle(b) || nodes[b]!=nodes[table_reuse_next] ||
+                !node_kind(nodes[b],LYD_NODE_INNER) || ((struct lyd_node_inner*)nodes[b])->children_ht ||
+                !table_reuse_reserved)return 0;
+        const struct lyd_node *n=lyd_child(nodes[b]);
+        for(unsigned i=0;i<3;++i) {
+            if(!n || !n->schema)return 0;
+            n=n->next;
+        }
+        if(n)return 0;
+    }
+    if(!reuse_next[0])return 1;
+    if(!reuse_generation || !reuse_reserved || identities[reuse_generation].alive)return 0;
+    if(term || !strcmp(cmd,"root"))return !strcmp(reuse_next,"self") &&
+            (term ? (reuse_kind&LYD_NODE_TERM) : (reuse_kind&LYD_NODE_INNER));
+    if(!strcmp(cmd,"list"))return (!strcmp(reuse_next,"self") && (reuse_kind&LYD_NODE_INNER)) ||
+            (!strcmp(reuse_next,"child") && (reuse_kind&LYD_NODE_TERM));
+    return !strcmp(cmd,"dup") || !strcmp(cmd,"parse") || !strcmp(cmd,"validate");
 }
 
 /* Conservatively refuse the whole merge2 dispatch before entering native code.
@@ -2270,12 +2339,11 @@ int main(int argc, char **argv)
         char *cursor=line;
         const char *cmd=request_word(&cursor);
         if(!*cmd)continue;
-        /* No later call may consume the deliberately repeated key. */
-        if(repeated)return 4;
         if(cmd[0]=='#') {
-            if(!cmd[1] && !reuse_directive(cursor))return 4;
+            if(!cmd[1] && !(repeated?reuse_comment(cursor,1):reuse_directive(cursor)))return 4;
             continue;
         }
+        if(repeated)return 4;
         struct request request={0};
         if(!command_arguments(cmd,cursor,&request))return 4;
         unsigned a=request.numbers[0], b=request.numbers[1], c=request.numbers[2], d=request.numbers[3];
@@ -2285,6 +2353,8 @@ int main(int argc, char **argv)
         const char *name=request.name, *value=request.value;
         int moving=!strcmp(cmd,"read-cursor");
         int repeat=!strcmp(cmd,"repeat-key"), path=!strcmp(cmd,"new-path");
+        if((path || repeat) && (!available_output(a) || !b || b>=4096 || !producer_syntax(name,repeat)))return 4;
+        if(!pending_inputs(cmd,b,fields,d))return 4;
         int selecting=!moving && !strncmp(cmd,"read-",5);
         unsigned retired=0;
         if(moving && !cursor_inputs(&position,name))return 4;
@@ -2297,7 +2367,6 @@ int main(int argc, char **argv)
             if(!item || !cJSON_AddItemToArray(request_arguments,item))exit(91);
         }
         const struct lyd_node *directed_reuse=NULL;
-        if(!retired)prepare_table_reuse();
         ++op; ordinal=0;pending_script=0;output_handle=output_generation=0; for(unsigned i=1;i<=read_context_count;++i)ly_err_clean((struct ly_ctx*)read_contexts[i],NULL);cJSON_Delete(log_messages);log_messages=NULL;
         rc=LY_SUCCESS;
         if(retired && !require_handle(retired))return 4;
@@ -2334,7 +2403,8 @@ int main(int argc, char **argv)
             if(!prepare_output(a))return 4;
             creating=1;pending_script=a;
             const struct lyd_node *reuse=NULL;
-            if(fields==6 && !(reuse=prepare_term_reuse(d)))return 4;
+            prepare_table_reuse();
+            if(fields==6 && !(reuse=prepare_node_reuse()))return 100;
             directed_reuse=begin_directed_reuse();rc=lyd_new_term(nodes[b],b&&nodes[b]->schema?nodes[b]->schema->module:mod,name,value,c,&nodes[a]);
             finish_node_reuse(reuse,nodes[a],rc);
         }
@@ -2586,7 +2656,7 @@ int main(int argc, char **argv)
             if(!nodes[a]) {
                 pending_script=a;
                 const struct lyd_node *reuse=NULL;
-                if(fields==4 && !(reuse=prepare_term_reuse(d)))return 4;
+                if(fields==4 && !(reuse=prepare_node_reuse()))return 100;
                 rc=lyd_dup_single(child,NULL,LYD_DUP_NO_META,&nodes[a]);
                 finish_node_reuse(reuse,nodes[a],rc);
                 if(rc)return 7;

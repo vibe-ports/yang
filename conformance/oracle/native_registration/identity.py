@@ -107,7 +107,7 @@ UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
     'child': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
     'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2),
     'free': (1, 2), 'free-root': (1, 2)}
-TOKEN_LIMITS = {'root': {2: 79}, 'term': {3: 79, 4: 255}, 'list': {3: 79, 4: 255},
+TOKEN_LIMITS = {'read-cursor': {1: 79}, 'root': {2: 79}, 'term': {3: 79, 4: 255}, 'list': {3: 79, 4: 255},
     'opaque': {3: 79, 4: 255}, 'change': {2: 255}, 'opaq-find': {2: 79}}
 TOKEN_LIMITS |= {k: {3: 79, 4: 255} for k in ('new-path', 'repeat-key')}
 TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
@@ -150,7 +150,7 @@ def request_contract(fields):
         if position < len(fields):
             assert len(fields[position].encode('utf-8', 'surrogateescape')) <= limit, 'truncated request argument'
     if command in ('new-path', 'repeat-key'):
-        assert re.fullmatch(r'[a-z_][a-z0-9_-]*(/[a-z_][a-z0-9_-]*)?', fields[3]), 'invalid producer name'
+        assert re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_.-]*(/[a-zA-Z_][a-zA-Z0-9_.-]*)?', fields[3]), 'invalid producer name'
         assert command == 'new-path' or '/' not in fields[3], 'invalid key'
     if command == 'equal': assert int(fields[3]) <= 7, 'unsupported comparison flags'
     if command == 'read-cursor':
@@ -933,9 +933,16 @@ def cursor_step(row, action, position, nodes):
 def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None, events=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
-    assert all(f[0] != 'repeat-key' for f in req[:-1]), 'request after repeated key'
-    for fields in req: request_contract(fields)
     boundary_policy(req, rows, allow_remote=True)
+    if rows and rows[-1]['event'] in BOUNDARIES:
+        # The driver never reads the suffix after a semantic stop.
+        req = req[:rows[-1]['operation']]
+    if any(r['event'] == 'repeat-key' for r in rows):
+        assert req[-1][0] == 'repeat-key' and all(f[0] != 'repeat-key' for f in req[:-1]), 'request after repeated key'
+        suffix = script.split('\n')
+        while suffix and not requests(suffix[-1]):
+            assert not re.match(r'^\s*#\s+reuse-(?:table-)?(?:free|next)(?:\s|$)', suffix.pop(), re.ASCII), 'reuse after repeated key'
+    for fields in req: request_contract(fields)
     expected_requests = [[]] + [request_evidence(fields) for fields in req]
     inferred_context = any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in req)
     assert read_context is None or type(read_context) is bool, 'invalid read-context mode'
@@ -951,11 +958,16 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         assert 0 <= operation <= len(req), 'invalid request operation'
         assert operation or event == 'driver.ready.actual-children-callback', 'record without executing request'
         assert row['request'] == expected_requests[operation], 'wrong request arguments'
+    module_mode = None
     for row in rows:
         event, operation = row['event'], row.get('operation', 0)
         command = 0 < operation <= len(req) and event == req[operation - 1][0]
         assert event not in COMMANDS or command, 'command at wrong request'
         shape(row, command or event == 'driver.ready.actual-children-callback', read_context_evidence)
+        if 'nodes' in row:
+            if module_mode is None:
+                module_mode = read_context_evidence or any('module' in n for n in row['nodes'])
+            assert all(('module' in n) == module_mode for n in row['nodes'] if 'schema' in n), 'schema mode drift'
     # A reuse notice may precede discovery in a quiet native call, but its
     # first following snapshot must belong to this operation. Never borrow
     # allocation/retirement evidence from a later request.
@@ -987,6 +999,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
     schemas, schema_keys, schema_nodes = {}, {}, {}
     position = None
     retained = False
+    reserved = 0
+    ordinals = Counter()
+    hash_pair = None
     results, completed_operation, generic_present = {}, 0, False
     reuse_snapshot, reuse_nodes, reuse_tables = None, {}, {}
     for row_index, row in enumerate(rows):
@@ -996,9 +1011,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         if unsafe:
             assert row is rows[-1] and req[operation - 1][0] in ('free', 'free-root'), 'invalid unsafe boundary'
         command = 0 < operation <= len(req) and event == req[operation - 1][0]
-        assert operation in (completed_operation, completed_operation + 1), 'out-of-order operation'
+        assert operation == (completed_operation + 1 if operation else 0), 'out-of-order operation'
         if operation:
             fields = req[operation - 1]
+            if fields[0] in BOUNDARY_COMMANDS['boundary.tombstoned-semantic-probe'] - SELECTIONS:
+                assert retained == (event == 'boundary.tombstoned-semantic-probe'), 'wrong retained occurrence stop'
             if fields[0] in PREPARED_OUTPUTS:
                 old = completed_bindings.get(int(fields[1]))
                 assert not old or not old['generation'] or not completed_nodes[old['generation']]['alive'], 'occupied output handle'
@@ -1210,6 +1227,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     assert not winner or last_nodes[winner]['parent'] == row['current_parent'], 'wrong current parent'
                     # §2.1 preflight precedes table selection and target
                     # preparation. Storage evidence is still checked below.
+                    assert parent == completed_bindings[int(fields[1])]['generation'], 'wrong schema owner'
+                    target = completed_bindings[int(fields[2])]['generation']
+                    assert row['target'] == target, 'wrong schema operand'
+                    assert row['schema_hash'] == cursor_schema_hash(schemas[last_nodes[target]['schema_identity']]), 'wrong schema query hash'
                     first = last_nodes[parent]['first']
                     if not first:
                         assert (winner, row['rc'], row['current_parent']) == (0, 5, 0), 'null sibling must return ENOTFOUND'
@@ -1342,6 +1363,14 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             assert type(g) is int and g > 0 and n['creation_ordinal'] > 0 and 0 <= n['creation_operation'] <= operation, 'invalid allocation provenance'
             creation = n['creation_operation'], n['creation_ordinal']
             assert creations.setdefault(creation, g) == g, 'ambiguous allocation provenance'
+            if g not in provenance:
+                ordinals[operation] += 1
+                assert creation == (operation, ordinals[operation]), 'wrong allocation operation/ordinal'
+                creator = fields[0] if operation else None
+                if creator not in (*COPY_COMMANDS, 'insert', 'remove') or not instrumented:
+                    assert not n['source'], 'unexpected allocation source'
+                if creator in ('new-path', 'repeat-key', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
+                    assert n['attempt'] == int(fields[1]), 'wrong allocation attempt'
             origin = (*creation, n['source'], n['attempt'])
             assert provenance.setdefault(g, origin) == origin, 'mutable provenance'
             if n['source']: assert n['source'] in nodes and n['source'] < g, 'invalid source'
@@ -1476,7 +1505,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             reuse_index = 6 if event == 'term' else 4 if event == 'insert' else len(fields)
             if reuse_index < len(fields):
                 g = completed_bindings[int(fields[reuse_index])]['generation']
-                assert g and not completed_nodes[g]['alive'], 'invalid historical reuse binding'
+                assert g and g == reserved and not completed_nodes[g]['alive'], 'invalid historical reuse binding'
+                reserved = 0
+            if event in ('free', 'free-root') and len(fields) == 3:
+                reserved = completed_bindings[int(fields[2])]['generation']
             for h in inputs:
                 if h:
                     assert h in completed_bindings, 'missing input binding'
@@ -1515,31 +1547,38 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             if event.startswith('producer.value.'):
                 assert not src and nodes[g]['nodetype'] in (4, 8), 'invalid terminal replacement'
             elif event.startswith('producer.hash.'):
-                assert src and nodes[src]['alive'] and (src == g or
-                    (nodes[src]['key'] and nodes[src]['parent'] == g)), 'invalid hash source'
+                assert src and nodes[src]['alive'], 'invalid hash source'
+                if fields[0] == 'change':
+                    assert src == completed_bindings[int(fields[1])]['generation'], 'wrong changed terminal'
+                if fields[0] == 'repeat-key':
+                    assert src not in completed_nodes and g == completed_bindings[int(fields[2])]['generation'], 'wrong repeated key'
+                if nodes[g]['nodetype'] == 8:
+                    assert src == g, 'leaf-list hash operand'
+                    operands = [(g, nodes[g]['value'])]
+                else:
+                    assert nodes[g]['nodetype'] == 16 and nodes[src]['key'] and nodes[src]['parent'] == g, 'key hash operand'
+                    operands = []
+                    k = nodes[g]['first']
+                    while k and nodes[k].get('key'):
+                        assert len(operands) < 4096 and nodes[k]['parent'] == g, 'invalid hash prefix'
+                        operands.append((k, nodes[k]['value']))
+                        k = nodes[k]['next']
+                    assert any(k == src for k, _ in operands), 'key missing from hash prefix'
+                if event.endswith('.before'):
+                    assert hash_pair is None, 'duplicate hash entry'
+                    hash_pair = operation, g, src, operands
+                else:
+                    assert hash_pair == (operation, g, src, operands), 'changed hash input'
+                    hash_pair = None
             else:
                 assert src and nodes[src]['alive'] and nodes[src]['schema_identity'] == nodes[g]['schema_identity'], 'wrong RB owner'
         if command:
+            assert hash_pair is None, 'incomplete producer hash'
             if event in ('new-path', 'repeat-key'):
                 assert 0 < row['visits'] <= 4096, 'invalid producer visits'
                 if project: normalized[operation, 'producer.visits'] = [row['visits']]
-                g = row['output_generation']
-                if row['rc']:
-                    assert not g, 'failed creation bound a result'
-                else:
-                    n = nodes[g]
-                    parent = completed_bindings[int(fields[2])]['generation']
-                    parts = fields[3].split('/')
-                    if len(parts) == 2 and n['nodetype'] == 4:
-                        # The container already existed. Return its new leaf.
-                        inner = completed_nodes[n['parent']]
-                        assert inner['alive'] and inner['parent'] == parent and inner['nodetype'] == 1
-                        assert inner['schema'] == argument(parts.pop(0)), 'wrong intermediate container'
-                        parent = n['parent']
-                    assert n['parent'] == parent, 'wrong producer parent'
-                    assert n['schema'] == argument(parts[0]), 'wrong created schema'
-                    assert n['key'] == (event == 'repeat-key'), 'wrong producer key flag'
-                    assert n['nodetype'] == (1 if len(parts) == 2 else 4), 'wrong created kind'
+                from producer_contract import path_effect
+                path_effect(fields, row, completed_nodes, completed_bindings, nodes, schemas)
             if event in PREPARED_OUTPUTS - {'child'} and row['output_generation'] and not row['rc']:
                 out = nodes[row['output_generation']]
                 if out['creation_operation'] == operation:
@@ -1690,8 +1729,18 @@ if __name__ == '__main__':
     script = bytes.fromhex(payload['script_hex']).decode('utf-8', 'surrogateescape')
     dirty = {}
     modes = {(): None, ('--events',): True, ('--quiet',): False}
+    options = sys.argv[1:]
+    case = options.pop()[len('--producer='):] if options and options[-1].startswith('--producer=') else None
+    events = modes[tuple(options)]
     result = validate(script, payload['rows'], refs, project=bool(payload.get('project')),
-                      read_context=payload.get('read_context'), dirty=dirty, events=modes[tuple(sys.argv[1:])])
+                      read_context=payload.get('read_context'), dirty=dirty, events=events)
+    if case == 'refusal':
+        from producer_test import setup
+        setup(script, payload['rows'])
+    elif case is not None:
+        from producer_contract import schedule
+        rows = payload['rows']
+        schedule(case, rows, events and rows[0]['allocation_scope'] == 'every-allocation', events)
     if refs is not None:
         def canonical(value):
             if isinstance(value, dict):

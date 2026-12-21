@@ -216,6 +216,8 @@ class IdentitySweep(unittest.TestCase):
                         for field, value in (('winner', nodes[2]['generation'] if not winner else 0),
                                              ('rc', 0 if expected[1] else 5)):
                             self.rejects(script, rows, lambda trace: check.commands(trace, 'read.schema')[0].update({field: value}))
+        print(json.dumps({'retained_entries_checked': 2}), flush=True)
+
 
     def test_entry_dispatch_controls(self):
         controls = {
@@ -583,7 +585,7 @@ if __name__ == '__main__':
     parser.add_argument('--comparison-driver')
     args, rest = parser.parse_known_args()
     if args.driver is None: parser.error('--driver or YANG_NATIVE_REGISTRATION_DRIVER is required')
-    DRIVER = args.driver.resolve()
+    DRIVER = args.driver.absolute()
     COMPARISON_DRIVER = comparison_driver(DRIVER, args.comparison_driver)
     verify_pair(DRIVER, COMPARISON_DRIVER)
     unittest.main(argv=[sys.argv[0], *rest])

@@ -15,12 +15,15 @@ import (
 )
 
 func TestNativeComparisonDriverResolution(t *testing.T) {
-	for _, setting := range []string{"unset", "empty", "explicit", "unconfigured"} {
+	for _, setting := range []string{"unset", "empty", "explicit", "unconfigured", "relative"} {
 		t.Run(setting, func(t *testing.T) {
 			t.Setenv("YANG_NATIVE_REGISTRATION_DRIVER", filepath.Join("selected", "driver"))
 			t.Setenv("YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER", "")
 			want := filepath.Join("selected", "driver-unmodified")
 			switch setting {
+			case "relative":
+				t.Setenv("YANG_NATIVE_REGISTRATION_DRIVER", "./driver")
+				want = "./driver-unmodified"
 			case "unset":
 				if err := os.Unsetenv("YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER"); err != nil {
 					t.Fatal(err)
