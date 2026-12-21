@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+new 8 0
+root 1 c
+term 2 1 q Q
+# reuse-free 1 child
+term 3 1 p P
+free-root 1
+insert 4 7 0 2

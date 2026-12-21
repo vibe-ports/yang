@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 from drivers import native_run
 from identity import (completion, requests, validate, MIN_ARGUMENTS, MAX_ARGUMENTS,
@@ -68,11 +69,91 @@ def setup(script, rows):
             assert row['table']['chains'][0]['generation'] == bound[int(fields[1])]
 
 
+def reservations(request_script, replay):
+    checked = 0
+    for case in ('reuse', 'reuse-child', 'reuse-parent'):
+        name = 'producer/' + case
+        script = request_script(name)
+        expected = None
+        for mode in ('--quiet', '--events'):
+            for plain in (False, True):
+                rc, rows = replay(name, mode, plain)
+                assert rc == 0 and all(r['rc'] == 0 for r in rows if r['event'] in COMMANDS)
+                completion(script, rows)
+                result = validate(script, rows, events=mode == '--events')
+                assert expected is None or expected == result, (case, mode, plain)
+                expected = result
+                # Directives have no request row. Change only the selection
+                # and require rejection even with the original reuse notice.
+                if case == 'reuse':
+                    bad = script.replace('# reuse-free 2 self', '#reuse-free 2 self')
+                elif case == 'reuse-child':
+                    # Inserting p changes the first child from q to p.
+                    bad = script.replace('# reuse-free 1 child\nterm 3 1 p P', 'term 3 1 p P\n# reuse-free 1 child')
+                else:
+                    bad = script.replace('2 parent', '2 self')
+                try:
+                    validate(bad, rows, project=False, events=mode == '--events')
+                except AssertionError as err:
+                    assert str(err) in ('invalid historical reuse binding', 'missing reserved address reuse'), err
+                else:
+                    raise AssertionError((case, 'accepted unarmed or misdirected reuse'))
+                checked += 1
+    return checked
+
+
+def validation_work(binary):
+    """Measure the common prefix on main and head. Only G4 accepts repeat-key."""
+    from candidate_work_test import PRODUCER_BASELINE
+    from cursor_work_test import historical_validator
+    from evidence_test import paths
+
+    def measure(validator, script, rows):
+        files = {validator.__code__.co_filename, children.__code__.co_filename}
+        lines = 0
+        def count(frame, event, arg):
+            nonlocal lines
+            if event == 'line' and frame.f_code.co_filename in files:
+                lines += 1
+            return count
+        sys.settrace(count)
+        try:
+            result = validator(script, rows)
+        finally:
+            sys.settrace(None)
+        return result, lines
+
+    main = historical_validator(PRODUCER_BASELINE)
+    for n in (4, 16):
+        prefix = ('context module m {yang-version 1.1;namespace urn:m;prefix m;container c {'
+                  'list i {key k;ordered-by user;leaf k {type string;}leaf-list v {config false;type uint32;}}}}\n'
+                  'root 1 c\nlist 2 1 i A\n')
+        # Reverse handles, duplicate values, and reuse each handle as its own output.
+        for i in reversed(range(n)):
+            h = i+4
+            prefix += f'term {h} 2 v {i%3}\n# reuse-free {h} self\nfree {h}\nterm {h} 2 v {i%3} 0 {h}\n'
+        script = prefix + 'repeat-key 3 2 k B\n'
+        proc = native_run(binary, instrumented=True, options=['--quiet', '--read-schema'], input=script,
+                          env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7'), check=True)
+        rows = replay_rows(proc.stdout, True)
+        completion(script, rows)
+        assert all(r['rc'] == 0 for r in rows if r['event'] in COMMANDS)
+        baseline, before = measure(main, prefix, rows[:-1])
+        candidate, after = measure(validate, prefix, rows[:-1])
+        assert baseline == candidate and 0 < after <= 2*before
+        _, full = measure(validate, script, rows)
+        fields = sum(1 for _ in paths(rows[-1]))
+        assert 0 < full-after < 64*fields, 'repeat-key evidence work exceeds linear field allowance'
+        print(json.dumps(dict(producer_work=n, main=before, head=after, repeat=full-after,
+                              fields=fields, visits=rows[-1]['visits'])))
+
+
 def verify(binary, plain, request_script, replay):
     from evidence_test import request_substitutions
     from producer_mutations import challenge
     inventory()
     limits(binary, plain)
+    reuse = reservations(request_script, replay)
     coverage = {}
     for case in SCHEDULE:
         name = 'producer/' + case
@@ -118,7 +199,7 @@ def verify(binary, plain, request_script, replay):
                 peers.append(rows)
             assert request_substitutions(prefix, *peers)
     print(json.dumps(dict(producer_cases=len(coverage), deletions=coverage, refusals=len(refusals),
-                          admission=len(admission), modes=2, builds=2)))
+                          admission=len(admission), reuse=reuse, modes=2, builds=2)))
 
 
 def limits(binary, plain):

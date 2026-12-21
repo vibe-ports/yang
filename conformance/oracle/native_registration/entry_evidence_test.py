@@ -206,8 +206,9 @@ class EntryEvidence(unittest.TestCase):
         print(json.dumps({'completion_work_main_head': measured}), flush=True)
 
     def test_producer_invocation(self):
-        from producer_test import setup
+        from producer_test import setup, validation_work
         from sensitivity import producer_leaves, producer_results
+        validation_work(os.environ['YANG_NATIVE_REGISTRATION_DRIVER'])
         script = 'root 1 c\n'
         for plain in (True, False):
             for mode in ('--events', '--quiet'):
@@ -223,7 +224,7 @@ class EntryEvidence(unittest.TestCase):
         records = [dict(Package=pkg, Action=action, Test=test)
                    for test in sorted(producer_leaves()) for action in ('run', 'pass')]
         records.append(dict(Package=pkg, Action='pass'))
-        self.assertEqual(producer_results(records), 152)
+        self.assertEqual(producer_results(records), 164)
         for missing in (records[2:], records[:-1], records[1:], records[:1] + records[2:],
                         records[:2] + records, [dict(records[0], Action='build-fail')] + records,
                         [records[0], dict(records[1], Action='skip')] + records[2:]):

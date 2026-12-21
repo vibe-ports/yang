@@ -12,13 +12,22 @@ from collections import Counter
 from protocol import BOUNDARIES, COMMANDS, INNER_NODE_TYPES, TERM_NODE_TYPES, shape, messages
 
 
-def requests(script):
+REUSE_DIRECTIVES = frozenset(('reuse-free', 'reuse-next', 'reuse-table-free', 'reuse-table-next'))
+
+
+def requests(script, *, directives=None):
     result = []
     for line in script.split('\n'):
         assert '\x00' not in line and len(line.encode('utf-8', 'surrogateescape')) <= 1023, 'invalid physical request'
         line = line.lstrip(' \t\r\v\f')
         fields = re.findall(r'\S+', line, re.ASCII)
-        if not fields or fields[0].startswith('#'): continue
+        if not fields: continue
+        if fields[0].startswith('#'):
+            # Only a standalone '#' introduces a driver directive. It acts
+            # before the next request without taking an operation number.
+            if directives is not None and fields[0] == '#' and len(fields) > 1 and fields[1] in REUSE_DIRECTIVES:
+                directives.setdefault(len(result)+1, []).append(fields[1:])
+            continue
         # These native commands pass the remainder to a parser. Whitespace
         # inside a JSON/XML/YANG string is data, unlike token separators.
         limit = 2 if fields[0] in ('parse', 'parse-xml') else 1 if fields[0] in ('context', 'context-keyless') else -1
@@ -114,6 +123,7 @@ TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
 OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'new-path', 'repeat-key', 'opaque', 'opaque-invalid-xml', 'dup',
     'dup-to-context', 'parse', 'parse-xml', 'child', 'rewind', 'validate'))
 PREPARED_OUTPUTS = OUTPUT_COMMANDS - {'rewind', 'validate'}
+REUSE_OPERANDS = {'term': 6, 'insert': 4}
 
 
 def input_arguments(fields):
@@ -143,7 +153,7 @@ def request_contract(fields):
         assert handle or position in NULLABLE_INPUTS.get(command, ()), 'NULL mandatory input'
     if command in OUTPUT_COMMANDS:
         assert 0 < int(fields[1]) < 4096, 'invalid output handle'
-    reuse_position = 6 if command == 'term' else 4 if command == 'insert' else len(fields)
+    reuse_position = REUSE_OPERANDS.get(command, len(fields))
     if reuse_position < len(fields):
         assert 0 < int(fields[reuse_position]) < 4096, 'invalid historical handle'
     for position, limit in TOKEN_LIMITS.get(command, {}).items():
@@ -930,8 +940,63 @@ def cursor_step(row, action, position, nodes):
     return selection, result, row['next_generation'], schema, safe
 
 
+def reuse_target(nodes, generation, selector):
+    assert generation and nodes[generation]['alive'], 'invalid reuse source'
+    assert selector in ('self', 'parent', 'child'), 'invalid reuse selector'
+    if selector != 'self':
+        generation = nodes[generation].get('first' if selector == 'child' else 'parent')
+    assert generation and nodes[generation]['alive'], 'invalid reuse target'
+    return generation
+
+
+def node_reservation(reserved, directives, fields, old, bindings, nodes, current, replacement):
+    """Keep the selected incarnation and layout after retirement drops its schema."""
+    def arm(handle, selector):
+        assert handle in bindings and not reserved, 'invalid reuse reservation'
+        g = reuse_target(old, bindings[handle]['generation'], selector)
+        kind = old[g].get('nodetype', 0)
+        assert kind & (INNER_NODE_TYPES | TERM_NODE_TYPES), 'invalid reuse layout'
+        return g, kind
+
+    event = fields[0]
+    directed = None
+    table_next = False
+    for directive, *args in directives:
+        if directive == 'reuse-next':
+            assert len(args) == 1 and not directed, 'invalid reuse-next'
+            directed = args[0]
+        elif directive == 'reuse-table-next':
+            # Table reservations are independent. Only a pending table
+            # constructor conflicts with consumption of a node reservation.
+            table_next = True
+        elif directive == 'reuse-free':
+            assert len(args) == 2 and re.fullmatch(r'\+?[0-9]+', args[0]), 'invalid reuse-free'
+            reserved = arm(int(args[0]), args[1])
+
+    if event in ('free', 'free-root') and len(fields) == 3:
+        reserved = arm(int(fields[2]), 'self')
+        assert not nodes[reserved[0]]['alive'], 'free did not release reuse target'
+
+    index = REUSE_OPERANDS.get(event, len(fields))
+    if index < len(fields):
+        h = int(fields[index])
+        assert not directed and not table_next and h in bindings, 'invalid historical reuse operand'
+        g = bindings[h]['generation']
+        assert reserved and g == reserved[0] and reserved[1] & TERM_NODE_TYPES, 'invalid historical reuse binding'
+        directed = 'self'
+    elif directed:
+        assert not table_next and event in ('root', 'term', 'list', 'dup', 'parse', 'validate'), 'invalid reuse constructor'
+    else:
+        return reserved
+    assert reserved and not old[reserved[0]]['alive'], 'reuse before release'
+    target = reuse_target(nodes, current[int(fields[1])]['generation'], directed)
+    assert replacement == target, 'missing reserved address reuse'
+    return None
+
+
 def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None, events=None):
-    req = requests(script)
+    directives = {}
+    req = requests(script, directives=directives)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
     boundary_policy(req, rows, allow_remote=True)
     if rows and rows[-1]['event'] in BOUNDARIES:
@@ -939,9 +1004,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         req = req[:rows[-1]['operation']]
     if any(r['event'] == 'repeat-key' for r in rows):
         assert req[-1][0] == 'repeat-key' and all(f[0] != 'repeat-key' for f in req[:-1]), 'request after repeated key'
-        suffix = script.split('\n')
-        while suffix and not requests(suffix[-1]):
-            assert not re.match(r'^\s*#\s+reuse-(?:table-)?(?:free|next)(?:\s|$)', suffix.pop(), re.ASCII), 'reuse after repeated key'
+        assert len(req)+1 not in directives, 'reuse after repeated key'
     for fields in req: request_contract(fields)
     expected_requests = [[]] + [request_evidence(fields) for fields in req]
     inferred_context = any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in req)
@@ -999,7 +1062,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
     schemas, schema_keys, schema_nodes = {}, {}, {}
     position = None
     retained = False
-    reserved = 0
+    reserved, replacement = None, None
     ordinals = Counter()
     hash_pair = None
     results, completed_operation, generic_present = {}, 0, False
@@ -1176,6 +1239,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 assert 0 < old < new and old in observed and new in observed and not observed[old]['alive'], 'invalid reuse identities'
                 assert new not in last_nodes and observed[new]['creation_operation'] == operation, 'reuse replacement not born in operation'
                 assert old in last_nodes or observed[old]['creation_operation'] == operation, 'reuse of unobserved past allocation'
+                if reserved and old == reserved[0]:
+                    assert not replacement, 'duplicate reserved address reuse'
+                    replacement = new
             if event == 'table.address-reuse':
                 old, new = row['old_identity'], row['new_identity']
                 observed = reuse_tables
@@ -1502,18 +1568,16 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             inputs = input_handles(fields)
             if event in ('insert', 'remove'):
                 inputs = [h for h in inputs if h in completed_bindings and (g := completed_bindings[h]['generation']) and completed_nodes[g]['alive']]
-            reuse_index = 6 if event == 'term' else 4 if event == 'insert' else len(fields)
-            if reuse_index < len(fields):
-                g = completed_bindings[int(fields[reuse_index])]['generation']
-                assert g and g == reserved and not completed_nodes[g]['alive'], 'invalid historical reuse binding'
-                reserved = 0
-            if event in ('free', 'free-root') and len(fields) == 3:
-                reserved = completed_bindings[int(fields[2])]['generation']
             for h in inputs:
                 if h:
                     assert h in completed_bindings, 'missing input binding'
                     g = completed_bindings[h]['generation']
                     assert g and g in completed_nodes and completed_nodes[g]['alive'], 'invalid input identity'
+            if operation in directives or event in ('free', 'free-root') or len(fields) > REUSE_OPERANDS.get(event, len(fields)):
+                reserved = node_reservation(reserved, directives.get(operation, ()), fields,
+                                            completed_nodes, completed_bindings, nodes, bs, replacement)
+            assert not (reserved and replacement), 'unrequested reserved address reuse'
+            replacement = None
             outputs = OUTPUT_COMMANDS
             changed = int(fields[1]) if event in outputs else 0
             lazy = int(fields[1]) if event in ('insert', 'remove') else 0

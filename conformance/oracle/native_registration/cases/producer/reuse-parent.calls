@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 p A
+# reuse-free 2 parent
+free 1
+# reuse-next self
+root 3 c
+term 4 3 q B
+free 4 4
+term 5 3 p C 0 4

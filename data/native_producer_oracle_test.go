@@ -137,7 +137,7 @@ func (p *producerProbe) sortNext(id int, sn *schema.Node, text string, d *dirtyO
 }
 
 func TestNativeProducerLive(t *testing.T) {
-	for name, extra := range map[string]int{"anchor": 0, "sort": 0, "remove": 3, "cleanup": 0, "path": 0, "keys": 2, "repeat": 4, "value": 16, "flags": 0, "key-change": 19} {
+	for name, extra := range map[string]int{"anchor": 0, "sort": 0, "remove": 3, "cleanup": 0, "path": 0, "keys": 2, "repeat": 4, "repeat-before": 4, "value": 16, "flags": 0, "key-change": 19} {
 		t.Run(name, func(t *testing.T) {
 			script := nativeProducerInput(t, name)
 			module := nativeBuildModule
@@ -308,13 +308,30 @@ func TestNativeProducerLive(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if name == "repeat" {
-						add(6, s[2].Keys[0], "B")
+					if name == "repeat" || name == "repeat-before" {
+						op := 8
+						want := []string{"k", "A", "k", "B"}
+						if name == "repeat-before" {
+							add(7, s[2].Children[1], "X")
+							checkProducerChildren(t, cmd[op], 5, "k", "A", "x", "X")
+							want = append(want, "x", "X")
+							op++
+						}
+						key := p.makeNode(6, s[2].Keys[0], "B")
+						if err := p.run(func() error {
+							before, err := p.anchor(inner, list, key, p.bindings)
+							if err != nil {
+								return err
+							}
+							return p.insert(inner, p.table, list, key, before)
+						}); err != nil {
+							t.Fatal(err)
+						}
 						if p.parentRC != nativeInternal {
 							t.Fatal("lost semantic stop", p.parentRC)
 						}
-						p.check(cmd[8], nativeOK)
-						checkProducerChildren(t, cmd[8], 5, "k", "A", "k", "B")
+						p.check(cmd[op], nativeOK)
+						checkProducerChildren(t, cmd[op], 5, want...)
 						return
 					}
 					for i, v := range []string{"one", "two", "three"} {
@@ -340,6 +357,24 @@ func TestNativeProducerLive(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestNativeProducerReuse(t *testing.T) {
+	t.Setenv("GLIBC_TUNABLES", "glibc.malloc.tcache_count=7")
+	script := nativeProducerInput(t, "reuse")
+	t.Run("self", func(t *testing.T) {
+		nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+			last := rows[len(rows)-1]
+			if last.Operation != 4 || last.Event != "term" || last.RC != nativeOK {
+				t.Fatal("missing positional reuse")
+			}
+			checkProducerChildren(t, last, 1, "q", "B")
+		})
+	})
+	t.Run("unarmed", func(t *testing.T) {
+		unarmed := strings.Replace(script, "# reuse-free 2 self\n", "", 1)
+		nativeRefusalContract(t, unarmed, nativeRefusalPrefix(unarmed), 0, true)
+	})
 }
 
 func TestNativeProducerGuards(t *testing.T) {

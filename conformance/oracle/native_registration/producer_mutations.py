@@ -23,6 +23,15 @@ def mutations(case, script, original):
         return '\n'.join(' '.join(f) for f in fields), [
             dict(r, request=request_evidence(fields[op-1])) if r['operation'] == op else r for r in original]
 
+    if case == 'repeat-before':
+        # A consistent sibling chain can still put the new key after x.
+        def append_key(row):
+            owner, first, leaf, repeated = row['nodes'][9:13]
+            owner['tail'] = 13
+            first.update(prev=13, next=12)
+            leaf.update(prev=11, next=13)
+            repeated.update(prev=12, next=0)
+        yield edit(9, 'repeat-key', append_key)
     if case == 'repeat':
         for src in (10, 11):
             yield script, [dict(r, source_generation=src) if r['operation'] == 8 and

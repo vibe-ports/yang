@@ -3050,7 +3050,8 @@ controlled registration events. They do not route production writes.
 | Live request in `cases/producer` | Required evidence |
 | --- | --- |
 | `anchor`, `path` | Compare linear and indexed placement before opaque nodes. Observe the first created container, cleanup on an invalid uint8, successful retry, an existing leaf and a new leaf under an existing container. |
-| `keys`, `repeat` | Separate construction of a key from ordinary term, path and opaque insertion. Check the outer table when the inner table appears. Preserve the repeated key, changed parent hash, old registrations and the helper's LY_EINT despite constructor success. |
+| `keys`, `repeat`, `repeat-before` | Separate key construction from ordinary term, path and opaque insertion. Check the outer table when the inner table appears. Check the repeated key at the tail and before an existing leaf. Preserve the changed parent hash, old registrations and the helper's LY_EINT despite constructor success. |
+| `reuse`, `reuse-child`, `reuse-parent` | Select a live generation with `# reuse-free`. Check consumption by `term`, `insert` and `# reuse-next`. Reject unarmed reuse and a different selection on the same trace. |
 | `remove`, `cleanup` | Compare each removal with its current neighbours and free chain. Observe RB selection, metadata movement and shrink. Compare D-0117 cleanup with ordinary checked removal of a live pair. Only Go applies that policy. |
 | `sort` | Start with 4, 4, 2, 1. Move 2 and 1 before inserting 3. Insert 0 through the retained root. Keep both equal identities in order. |
 | `value`, `key-change`, `flags` | Separate ordinary replacement, equality, default clearing, hash-only insertion, sorted relocation and detached-key replacement. Check value and hash on each side of the write. |
@@ -3063,8 +3064,8 @@ Those processes exit 100 after the last successful command. The corresponding
 refusals exit 4 before the allocator prepares the reservation.
 
 `producer_contract.py` binds each operation to previous handles, new generations
-and the exact native calls. `producer_mutations.py` challenges 47 substitutions
-and removes each of the 993 scheduled observations in turn. Both Go and Python
+and the exact native calls. `producer_mutations.py` challenges 48 substitutions
+and removes each of the 1078 scheduled observations in turn. Both Go and Python
 compare all four complete projections. `TestNativeProducerLive` compares physical links,
 hashes, bucket order, record slots, resize mode and free chains.
 `TestNativeProducerIncompleteKeys` supplies incomplete frontiers privately.
@@ -3073,6 +3074,19 @@ cancellation and then by panic. `TestNativeProducerSortBudget` checks the
 last debit on both cold and retained insertion. The cold tree is private
 until commit. The retained tree receives the incoming node after the last
 fallible step.
+
+For `repeat-key`, the driver admits one declared key at the start of the list.
+`lyd_insert_node_ordby_schema` skips the existing instance and places the new
+key before the next child. The checker verifies the original key, both
+generations and the order of every existing sibling. A control moves the
+new key behind `x` while keeping the links consistent.
+
+The checker resolves `self`, `parent` and the first `child` from the last
+completed snapshot at the directive. In `reuse-child`, inserting `p` changes
+the first child before `free-root` releases the selected generation.
+Two-argument `free` and `free-root` use the same node reservation. The
+checker requires the selected generation's address reuse notice for the
+constructor result. Table reservations remain independent.
 
 ### Boundary with G5 and G6
 
@@ -3128,13 +3142,42 @@ The additional flag undo entry costs one allocation per batch compared with
 47624 and 9657. The private test model stays outside the frozen public cells.
 The baselines and ceilings are unchanged.
 
+`EntryEvidence.test_producer_invocation` counts executed Python lines in
+`identity.py` and `producer_contract.py` on the same quiet trace. It reuses
+descending handles with values modulo three. The common prefix ends before
+`repeat-key`, which main (`c7e1c2f3`) does not implement. Both validators
+produce the same prefix projection. The final request stays below the existing
+64-line allowance per emitted field. These counts measure test driver
+validation outside the frozen public Go cost cells.
+
+| Reused handles | Main prefix | G4 prefix | Additional lines for repeat-key | Final fields | Native visits |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 34994 | 35906 | 3262 | 798 | 46 |
+| 16 | 191708 | 196052 | 6286 | 1454 | 110 |
+
+The PR #361 follow-up used the frozen 92-scenario harness twice with
+identical compiler inputs. Both runs matched every visit and charge count.
+Candidate `d32b161a2ef1` exceeded two of 1100 cells in `R-bulk/shrink`.
+The three-call batch used 1117416 bytes and 3425 allocations. The ceilings
+were 1117368 bytes and 3424 allocations. The repeat checked whether the
+overage persisted. Candidate `4ede4172b54a` met both ceilings exactly and
+passed all 1100 cells. Neither run changed the baseline.
+
+The separate primary-only Go suite exceeded the byte ceiling in
+`TestNativeOrdinaryWorkBaseline/256/true` on both attempts. It measured
+1425528 bytes against 1425512. The two-variable suite and isolated runs
+on main and the worktree measured 1425512 bytes. All measured 26608 visits,
+44994 charges and 4256 allocations. The cause of the 16-byte difference
+remains open.
+
 ### Check the live invocation
 
 1. Save the selected Go test output with `-json` for each driver configuration.
 2. Run `python3 -B sensitivity.py < run.jsonl` in this directory for each file.
 
-The checker requires one passing package, no skips and 152 passing replay leaves.
-These comprise 40 live, 68 refusal, 36 admission and eight positive controls.
+The checker requires one passing package, no skips and 164 passing replay leaves.
+These comprise 44 live, 68 refusal, 36 admission, eight identifier and comment
+controls, and eight reservation controls.
 
 ### Replay the cost controls
 

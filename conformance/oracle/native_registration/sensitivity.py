@@ -73,10 +73,12 @@ def go_result(result, selector, *, passing=False, diagnostic=None, expected_test
 
 def producer_leaves():
     """Keep the caller's required inventory independent of the checker summary."""
-    live = 'anchor cleanup flags key-change keys path remove repeat sort value'.split()
+    live = 'anchor cleanup flags key-change keys path remove repeat repeat-before sort value'.split()
     return {f'{test}/{case}/{role}/{mode}'
             for test, cases, verbose in (
                 ('TestNativeProducerLive', live, True),
+                ('TestNativeProducerReuse', ('self',), True),
+                ('TestNativeProducerReuse', ('unarmed',), False),
                 ('TestNativeProducerRefusals', range(1, 18), False),
                 ('TestNativeProducerGuards', range(1, 10), False),
                 ('TestNativeProducerGuards', ('identifiers', 'comments'), True))

@@ -37,12 +37,19 @@ def path_effect(fields, row, old, bindings, nodes, schemas):
         before = children(old, parent) if parent in old else []
         after = children(nodes, parent)
         assert [g for g in after if g in old] == before, 'lost or reordered sibling'
-        matches = [g for g in after if nodes[g].get('schema') == encoded(part)]
         if repeat:
-            assert len(matches) == 2 and matches[0] in before and matches[1] == out
-            assert after == before + [out] and nodes[matches[0]]['value'] == old[matches[0]]['value']
+            # producer_inputs admits one declared key, first in the list.
+            # lyd_insert_node_ordby_schema skips its instance and inserts
+            # before the next schema or opaque child, if one exists.
+            assert before and old[before[0]].get('key'), 'missing leading key'
+            key = before[0]
+            assert [g for g in after if nodes[g].get('key')] == [key, out], 'unexpected key instance'
+            assert old[key]['schema'] == encoded(part) and nodes[out]['schema_identity'] == old[key]['schema_identity']
+            assert nodes[key]['value'] == old[key]['value'], 'changed original key'
+            assert after[:2] == [key, out] and len(after) == len(before)+1, 'wrong repeated key placement'
             g = out
         else:
+            matches = [g for g in after if nodes[g].get('schema') == encoded(part)]
             assert matches, 'missing path segment'
             g = matches[0]
         n = nodes[g]
@@ -190,6 +197,7 @@ def schedules():
     pqz = {3: pq[2], 4: pq[3], 5: last(9, 6, 8)}
     build = allocate+add(7)+add(8)+add(10, two)+add(9)
     keyed = pqz | {6: list_key(10)+before(10, 9, build)}
+    reregister = register(10, add(10, grow+insert(rc=4), 6), 6)
     sorted_pair = pq | {4: last(9, 6, 8)}
     return {
         'anchor': pq | {4: before(9, 8), 5: before(10, 8),
@@ -203,7 +211,8 @@ def schedules():
             9: last(14, 10, 13, allocate+add(11)+add(12)+add(13)+add(14)),
             10: allocate+validate_node(6)+sum((validate_node(i, True) for i in (7, 8, 10, 9, 11, 12, 13, 14)), []),
             11: last(15, 10, 14)},
-        'repeat': keyed | {8: last(12, 10, 11)+call('producer.hash', 10, 12)+register(10, add(10, grow+insert(rc=4), 6), 6)},
+        'repeat': keyed | {8: last(12, 10, 11)+call('producer.hash', 10, 12)+reregister},
+        'repeat-before': keyed | {8: last(12, 10, 11), 9: before(13, 12)+call('producer.hash', 10, 13)+reregister},
         'path': pqz | {6: before(10, 9, allocate+add(7)+add(8)+add(10)+add(9))+
             [('node.free', 11, 0, 7)]+unlink(10, remove())+retire(10),
             8: before(12, 9, add(12))+last(13, 12), 10: last(14, 12, 13)},
@@ -238,7 +247,8 @@ def schedules():
 SCHEDULE = schedules()
 
 STATUS = {'path': {6: 7, 9: 4}, 'value': {7: 11}, 'flags': {6: 4, 7: 11}}
-VISITS = {'keys': [8], 'repeat': [42], 'path': [8, 29, 37, 38]}
+VISITS = {'keys': [8], 'repeat': [42], 'repeat-before': [48], 'path': [8, 29, 37, 38]}
+ERROR_OPS = {('path', 6), ('path', 9), ('repeat', 8), ('repeat-before', 9)}
 PRINT = {
     ('path', 7): '{"m:c":{"p":"P","q":"Q","z":"Z"}}',
     ('path', 11): '{"m:c":{"p":"P","q":"Q","nested":{"n":42,"other":44},"z":"Z"}}',
@@ -261,7 +271,7 @@ def diagnostics(case, op, row, active):
             message = 'Invalid type uint8 value "bad".' if op == 6 else 'Path "nested/n" already exists.'
             diag = [dict(code=7, msg=encoded(message), path=encoded('/m:c/nested/n'))]
         else:
-            assert case == 'repeat' and op == 8
+            assert (case, op) in ERROR_OPS
             assert len(row['diagnostics']) == 1, 'missing internal error'
             message = bytes.fromhex(row['diagnostics'][0]['msg'])
             line = b'160' if row['allocation_scope'] == 'every-allocation' else b'159'
@@ -378,7 +388,7 @@ def phases(case, op, old, final, rows):
             continue
         nodes = {n['generation']: n for n in r['nodes']}
         g, src = r['node_generation'], r['source_generation']
-        if (case, op) in (('path', 6), ('path', 9), ('repeat', 8)):
+        if (case, op) in ERROR_OPS:
             active |= event in ('node.free', 'lyd_insert_hash_add.after', 'new-path', 'repeat-key') and (case != 'path' or event != 'lyd_insert_hash_add.after')
         diagnostics(case, op, r, active)
         logs = r.get('logs', [])
@@ -456,6 +466,6 @@ def schedule(case, rows, hooks, events=True):
         if not hooks:
             from identity import table_records
             for _, t in table_records(row): storage(t)
-            diagnostics(case, op, row, (case, op) in (('path', 6), ('path', 9), ('repeat', 8)))
+            diagnostics(case, op, row, (case, op) in ERROR_OPS)
         old, bound = nodes, {b['handle']: b['generation'] for b in row['bindings']}
     assert index == len(rows) and visits == VISITS.get(case, []), 'producer visits or extra event'
