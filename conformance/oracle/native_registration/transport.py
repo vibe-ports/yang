@@ -81,7 +81,8 @@ def replay_rows(output, instrumented):
 
 
 def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
-        cwd=None, capture_output=False, stdout=None, stderr=None):
+        cwd=None, capture_output=False, stdout=None, stderr=None,
+        stdout_limit=None, stdout_digest=None):
     """Capture both pipes under budgets, killing a producer on exhaustion."""
     if isinstance(input, str):
         input = input.encode('utf-8', 'surrogateescape')
@@ -109,6 +110,8 @@ def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
     selector.register(process.stderr, selectors.EVENT_READ, 'stderr')
     buffers = {'stdout': bytearray(), 'stderr': bytearray()}
     record_size = records = 0
+    stdout_size = 0
+    limit = MAX_STDOUT if stdout_limit is None else min(MAX_STDOUT, stdout_limit)
     deadline = time.monotonic() + timeout
     try:
         while selector.get_map():
@@ -121,10 +124,16 @@ def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
                     selector.unregister(key.fileobj)
                     continue
                 name = key.data
-                budget = MAX_STDOUT if name == 'stdout' else MAX_STDERR
-                if len(buffers[name]) + len(chunk) > budget:
-                    raise TransportError(name + ' byte budget exceeded')
+                if name == 'stderr' and len(buffers[name]) + len(chunk) > MAX_STDERR:
+                    raise TransportError('stderr byte budget exceeded')
                 if name == 'stdout':
+                    stdout_size += len(chunk)
+                    if stdout_size > limit:
+                        raise TransportError('stdout byte budget exceeded')
+                    # A binary Git diff has no JSONL records. Hash it directly.
+                    if stdout_digest is not None:
+                        stdout_digest.update(chunk)
+                        continue
                     pieces = chunk.split(b'\n')
                     for index, part in enumerate(pieces):
                         record_size += len(part)

@@ -2863,8 +2863,11 @@ TZ=UTC python3 conformance/oracle/native_registration/cost_test.py
 TZ=UTC python3 conformance/oracle/native_registration/cost.py gate
 ```
 
-`measure` reports ordinary public Go calls and writes raw `.build/g3/candidate.json`
-and per-cell `.build/g3/cells.json` beside this README. Its exit status covers
+`measure` reports ordinary public Go calls and publishes a generation
+under `.build/g3/current` beside this README. Resolve this link once before
+reading `candidate.json` and `cells.json`. Check the candidate and baseline
+SHA-256 digests in `cells.json` against the corresponding report bytes.
+Older generations remain readable. Its exit status covers
 measurement and evidence validation. Inspect the cells for overages.
 `gate` runs the same comparison and **always exits nonzero at this stage**.
 The public calls still use legacy indexes. The private lifecycle A model has
@@ -2898,7 +2901,7 @@ observer, scenarios, design or environment. Update the manifest pin in
 comparing the candidate. Replace the digest line below with the launcher's
 output after checking the new report. Never edit individual measurements.
 
-Baseline SHA-256 `a182dd5a8b60516258edc77168ae4db00b0c32bba2bcbe6dae81f54d8ce4a96c`
+Baseline SHA-256 `68225715a3f16fbe48146394ea531fd45a2194b75c10163a28d1fcad7e6dcae6`
 
 This digest identifies the replay submitted for review. Approval of the
 scenario boundaries and survivor counts remains pending.
@@ -2943,8 +2946,8 @@ results alive through both memory samples. Check semantics after measurement.
   own rows before acceptance.
 
 Each raw batch records TotalAlloc, Mallocs and executed visits. Visits
-include workCounter.Add, the journal entries traversed on recovery or
-purge, XML token pairs and resolver probes. ExtraVisits identifies those
+include workCounter.Add, the extra structural walks listed below, journal
+recovery and purge, XML token pairs and resolver probes. ExtraVisits identifies those
 additional observations. HashUsed sums the post-refund balances across
 public calls and counters, including temporary probes. Each work counter
 has one ledger per operation, stored once after equality checks across
@@ -2961,6 +2964,45 @@ and `N * S` allocations for ownership. All other allowances are zero.
 One excess unit fails that cell. Savings cannot pay for other cells.
 The comparison rejects unknown digests, missing or skipped cases, missing
 counters, changed inputs and unknown tolerances.
+
+### Evidence controls
+
+The launcher uses the native transport limits for Go JSONL and a 900-second
+timeout. It admits only a completed data package, the accounting test and
+the measurement test with all manifest subtests in order. Only the measurement
+test supplies the single LF-terminated report. Git queries have a 60-second
+timeout and a 1 MiB output limit. The binary diff streams directly into SHA-256
+with a 64 MiB limit. Untracked inputs have a separate 64 MiB aggregate limit.
+The Docker build has a 900-second timeout and a 1 KiB image ID output limit.
+The stderr limit is 1 MiB. A diagnostic cannot supply evidence.
+
+The launcher verifies the cost model against the driver source and the Go
+version against the Dockerfile. It checks the closed report schema before
+freezing or comparing. The manifest binds the ordered input trees, values,
+flags, hashes, table and RB state together with the scenario arguments.
+Local identity checks use the pre-call trees. Pointer addresses never enter
+the manifest. The checks run outside the memory intervals.
+
+The following controls cover the evidence paths. The refusal column names
+examples admitted by the original harness.
+
+| Sites | Check | Refusal or missed observation | Exclusion |
+|---|---|---|---|
+| Go report write, JSONL, report and artifact decoding | Check write length and error, strict UTF-8, LF, unique decoded keys and finite numbers | Duplicate allocation or action, lost LF, UTF-16, embedded separator | Git binary diffs have no JSON framing |
+| Go event lifecycle and capture | Check package, active test, producer, terminal status, byte and record limits, deadline | Pass names without execution, split producer, oversized record | stderr supplies diagnostics only |
+| Freeze, compare, measurement and publication | Validate schemas, invocation, provenance and readback. Replace one pointer to the completed pair | Missing schema or tree, stale cells after version drift | Frozen baseline uses a separate atomic rename |
+| Ledger creation, reconciliation and comparison | Require one-based domain order and scenario roles, including empty inputs. Check targets, widths, credits and phase totals | Missing source or probe, reversed domains, excess refund, zero rollback visits | Read credit overlaps draws. Never count them twice |
+| Transaction charge and index entry payment | Observe successful direct charges and prepaid draws on the paying counter. Test image, cell, refusal, commit and rollback | Five consumed units with no journal charge | The fallback uses the direct charge hook |
+| Copy, merge, move, binding, release, journal, XML, lookup, trim and validation walks | Count structural iterations at the overlay sites. Check refusal and recovery counts independently | Recursive refusal omitted all 17 nodes | Existing index visits use Add. Extra observations never change Load or reserve credit |
+| Constructors, mutations, sorting, lookup, copying, equality and journal outcomes | Retain returned nodes. Check values, order, owner, records, stored indexes and source or rollback snapshots | Wrong created value, lost descendant, substituted collision value, nine bindings | Release source references before the weak pointer check |
+| Typed lookup, XML failure, path cleanup, rejected copy and partial validation | Check the exact error, diagnostic fields, cleanup or restoration and retained diff operation | Unrelated validation error, missing default status | Ordinary validation retains changes. Budget refusal restores state |
+
+The live operand controls compare both drivers. XML copy equality runs in
+both directions. The binary parse control preserves the input sequence.
+The sorted insertion scenarios check the two distinct binary values and
+their multiplicities after sorting. Native calls do not expose Go allocation
+or quota counters. The accounting test and corrupted reports cover those
+measurements.
 
 ### Five parameters awaiting maintainer review
 

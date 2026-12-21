@@ -2,14 +2,15 @@
   "commit": "ecb6fd1d0fd6367809b70f442a2a4eb5c7063cfc",
   "tree": "0ed98647158896d94a8f7d3bcc4b24b9fdfd537d",
   "driver": "data/native_registration_cost_test.go",
-  "version": 1,
+  "version": 2,
   "design": {
     "revision": "18373297ea975722f056b42837562b02e0ffe539",
     "sha256": "4b55ede488bd2df63dcb007e0c5a7682e83e1ed3e37e09589b4c9301d4b28d7c"
   },
   "harness": {
-    "data/native_registration_cost_test.go": "50ca22c8909729fdc90161d3eec42748a8db561f264cf77682ef22161cce7b53",
-    "conformance/oracle/native_registration/cost.py": "598c9f5f99bf57aa4b702e324acdf0ff12f267cb0287a363387098b71c321834"
+    "data/native_registration_cost_test.go": "f397238eb68cde09198dc7bd3437be1f206cc02e22565a3fb22b426eabedafdb",
+    "conformance/oracle/native_registration/cost.py": "480ada179b6fe57aa86944accaba5b29905c8ce2dfd3d7a2837fefbce12a5d97",
+    "conformance/oracle/native_registration/transport.py": "e59914f48cc137c862f00c424b4aa916062a71f3675b7ab9f2c19ebbbd59b4e3"
   },
   "dockerfile": "41b5259680aa576f2a93dffd389d295e3e5e2f3f33cb1196c525d40a59e37017",
   "mode": {
@@ -43,16 +44,25 @@
     "^TestNativeRegistrationCost"
   ],
   "overlays": [
+    "data/diff.go",
+    "data/dup.go",
     "data/edit.go",
+    "data/free_work.go",
     "data/hash_budget.go",
     "data/hash_transaction.go",
+    "data/insert.go",
     "data/lookup_work.go",
+    "data/move.go",
     "data/node.go",
+    "data/op_index.go",
     "data/opaque_compare.go",
-    "data/trim.go"
+    "data/parse_xml.go",
+    "data/trim.go",
+    "data/validate.go",
+    "data/validate_new.go"
   ],
   "go": "go1.27.5",
-  "manifest": "51fbef111ae0a50eabd98a41d848124defa23e1bf6516b3b61413f5d2645022a",
+  "manifest": "cba467803e530b664677911e2daa8aa372ec4ee101613ac26d850b28c500da5a",
   "rows": [
     {
       "ID": "C-table/reuse-empty",
@@ -62,12 +72,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "aea5ac2c71c3776ec13b05833b960df87ba1e0ca397304d9154662ab0648e53d",
+      "InputSHA256": "fba318a7ab2ed34fd0cdba19ac34571258c8c1bd4ec3ea8312c1486e255f4bb9",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 3, "ExtraVisits": 0, "HashUsed": 10, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 15, "Consumed": 2, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 3, "ExtraVisits": 0, "HashUsed": 10, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 15, "Consumed": 2, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -89,12 +99,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "aea8bc2b78eb4d9e1c511cd3ccaaf62e9a2eb2e70aeca01be24e525dae24ebc0",
+      "InputSHA256": "82a225d9c16a449396e85705a08e84b41f374f4699f6c8c76378b0ad129d3596",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -116,22 +126,22 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "5617de7471d74ade9ad8b7601add565d42123467d04aefadd9eafcb1c38230c4",
+      "InputSHA256": "4634e4d290edb3128c490cbcd26dc88f1eff6c9442edf3bb43d349a174970520",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 76, "ExtraVisits": 0, "HashUsed": 115, "Journal": 0, "ReadCredit": 24, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 176, "Consumed": 37, "Refund": 121, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 87, "ExtraVisits": 11, "HashUsed": 115, "Journal": 0, "ReadCredit": 24, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 176, "Consumed": 37, "Refund": 121, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 30840, "Mallocs": 348, "Visits": 228, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 30840, "Mallocs": 348, "Visits": 261, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 30840, "Mallocs": 348, "Visits": 228, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 30840, "Mallocs": 348, "Visits": 261, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 30840, "Mallocs": 348, "Visits": 228, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 30840, "Mallocs": 348, "Visits": 261, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -143,22 +153,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "6b9744d5a3f8b56def382c23a1511f6ee7a7ebfa2d29947d4ab5e69d62835916",
+      "InputSHA256": "a7ea228e08ec654891713ec016c88ccfd32c1547a451b5caf619b9a5eeaf95b5",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 75, "ExtraVisits": 0, "HashUsed": 115, "Journal": 0, "ReadCredit": 24, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 163, "Consumed": 37, "Refund": 108, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 86, "ExtraVisits": 11, "HashUsed": 115, "Journal": 0, "ReadCredit": 24, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 163, "Consumed": 37, "Refund": 108, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 24096, "Mallocs": 300, "Visits": 225, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 24096, "Mallocs": 300, "Visits": 258, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 24096, "Mallocs": 300, "Visits": 225, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 24096, "Mallocs": 300, "Visits": 258, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 24096, "Mallocs": 300, "Visits": 225, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 24096, "Mallocs": 300, "Visits": 258, "HashUsed": 345, "Journal": 0, "Consumed": 111, "ReadCredit": 72, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -170,12 +180,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "8db6f52f9bb2eb196425b1f0380638a3ea19ba800f7743989cac41f0c1a2c4dc",
+      "InputSHA256": "46c49c60b533529f2b1f2c434b382f3068f12415b3094c0c11920146901cd6d7",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 3, "ExtraVisits": 0, "HashUsed": 8, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 0, "Refund": 26, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 3, "ExtraVisits": 0, "HashUsed": 8, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 0, "Refund": 26, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -197,12 +207,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "69c7655089db843ae812b92eb9900505aed3bfdf73fb21fc2a4e0dcce3e8993d",
+      "InputSHA256": "737b52033050d4b582874c78fa2f3215006bc6274a16d94f8edb418bab6ce395",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 2, "ExtraVisits": 0, "HashUsed": 8, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 2, "ExtraVisits": 0, "HashUsed": 8, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -224,12 +234,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "c306cbf2bac180e4439f4f54c8e2064f4b04bfd6b90de1ab1413944365f35640",
+      "InputSHA256": "f73e610689273b3cc163631cb19a83d3769fe884af8a64a3a834ec212f123675",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 7, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 42, "Consumed": 1, "Refund": 41, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 7, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 42, "Consumed": 1, "Refund": 41, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -251,12 +261,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "50c4217a5dba6137fae4ee37a68709c7e44ae9b28ebc7d3a594ebc9fab5f06b4",
+      "InputSHA256": "beeea8060016bb9d496283a2376222c3e62ac788d10239cc7fffcf6681b9d35d",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 6, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 29, "Consumed": 1, "Refund": 28, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 6, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 29, "Consumed": 1, "Refund": 28, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -278,12 +288,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "db16a280abcc6f075941d92369f15093d3b19f0444a084f89f5da2de76bb1c30",
+      "InputSHA256": "1db2fd24e20945d8985fd0b5399c157e7c09b94df73ddd3800e728958978846a",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 16, "ExtraVisits": 0, "HashUsed": 28, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 61, "Consumed": 4, "Refund": 57, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 16, "ExtraVisits": 0, "HashUsed": 28, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 61, "Consumed": 4, "Refund": 57, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -305,12 +315,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "157d0e98509ec7246b4394ec6cc2c0c5451568a3fa696a4a6c4908d75cef52b1",
+      "InputSHA256": "520ecde234b593dd17dd3d295bbe2cd179875056b7fc77316d89f61171e1bc4b",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 15, "ExtraVisits": 0, "HashUsed": 28, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 48, "Consumed": 4, "Refund": 44, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 15, "ExtraVisits": 0, "HashUsed": 28, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 48, "Consumed": 4, "Refund": 44, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -332,12 +342,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "fb102e2120afb81291bb86157a643aaebbddd8181517747154ef2b5464abf601",
+      "InputSHA256": "1cf08ce5ac7fafbd6c821de5c0c2cbdf8c215102c4b7cebf0a94862309e1b389",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 20, "ExtraVisits": 0, "HashUsed": 38, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 67, "Consumed": 6, "Refund": 61, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 20, "ExtraVisits": 0, "HashUsed": 38, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 67, "Consumed": 6, "Refund": 61, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -359,12 +369,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "c1b895675ccf300d54836012f2f9968c7e31dfdcaa5deb7c811dd5ce5b7b624c",
+      "InputSHA256": "1f18c0d0f3a3005019e3ffa81c82df98b4df288a0a175d2a7e87ba4128e8068d",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 20, "ExtraVisits": 0, "HashUsed": 38, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 67, "Consumed": 6, "Refund": 61, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 20, "ExtraVisits": 0, "HashUsed": 38, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 67, "Consumed": 6, "Refund": 61, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -386,12 +396,12 @@
       "Expected": "success",
       "Survivor": "one independent detached node",
       "Accelerator": "none",
-      "InputSHA256": "0a2a7c23f74a481cb8dcb283f32eb5f668743c99488208599607fc855741ce4c",
+      "InputSHA256": "eda442dfd2c84bfe299c88cdd00ad9657dfedeb4375a02cd7317d1e489fb0b87",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 7, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 31, "Consumed": 4, "Refund": 23, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 7, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 31, "Consumed": 4, "Refund": 23, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -413,12 +423,12 @@
       "Expected": "success",
       "Survivor": "one independent detached node",
       "Accelerator": "none",
-      "InputSHA256": "06e0ed9d087f0b80e754c42df7a218a6dd764036e21f0f7f78abe3676589d2c6",
+      "InputSHA256": "770133da2dc53bf88b488096dce93395b194d6ae95c1fad99742b73196099ed1",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 8, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 44, "Consumed": 4, "Refund": 36, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 8, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 44, "Consumed": 4, "Refund": 36, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -440,12 +450,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "498ac277684c3b32d29a6d02c5c00e9e4e0624a68b87f841599ff072dcb04f19",
+      "InputSHA256": "b242d1744e9825fcff31c61d48c69dddbe2b208d2a408818ef6ccd0db000c27f",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 8, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 44, "Consumed": 4, "Refund": 36, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 8, "ExtraVisits": 0, "HashUsed": 17, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 44, "Consumed": 4, "Refund": 36, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -467,23 +477,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "bc809ecfbf6eed471254fdcf8b375ce86fad33ff5a610335d53f8c442c6401bb",
+      "InputSHA256": "81f4d8ec96086ca0cec96537907409e3b9323b052ebe04cf1722052626ab8b5d",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 2, "ExtraVisits": 0, "HashUsed": 141, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false},
-        {"Visits": 7, "ExtraVisits": 0, "HashUsed": 16, "Journal": 0, "ReadCredit": 10, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 23, "Consumed": 5, "Refund": 10, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 4, "ExtraVisits": 2, "HashUsed": 141, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 8, "ExtraVisits": 1, "HashUsed": 16, "Journal": 0, "ReadCredit": 10, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 23, "Consumed": 5, "Refund": 10, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 5184, "Mallocs": 84, "Visits": 27, "HashUsed": 471, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 5184, "Mallocs": 84, "Visits": 36, "HashUsed": 471, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 5184, "Mallocs": 84, "Visits": 27, "HashUsed": 471, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 5184, "Mallocs": 84, "Visits": 36, "HashUsed": 471, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 5184, "Mallocs": 84, "Visits": 27, "HashUsed": 471, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 5184, "Mallocs": 84, "Visits": 36, "HashUsed": 471, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -495,23 +505,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "609a98e6e66e64279c9358440063bcf7135f7b0c810f0051f2ccd6f9add292d8",
+      "InputSHA256": "37876cb2311401f460b571f98259f9eacef1b85d304baaa1623f8e68aeed3221",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 2, "ExtraVisits": 0, "HashUsed": 189, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false},
-        {"Visits": 7, "ExtraVisits": 0, "HashUsed": 24, "Journal": 0, "ReadCredit": 10, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 23, "Consumed": 5, "Refund": 10, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 12, "ExtraVisits": 10, "HashUsed": 189, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 12, "ExtraVisits": 5, "HashUsed": 24, "Journal": 0, "ReadCredit": 10, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 23, "Consumed": 5, "Refund": 10, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 6024, "Mallocs": 105, "Visits": 27, "HashUsed": 639, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6024, "Mallocs": 105, "Visits": 72, "HashUsed": 639, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 6024, "Mallocs": 105, "Visits": 27, "HashUsed": 639, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6024, "Mallocs": 105, "Visits": 72, "HashUsed": 639, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 6024, "Mallocs": 105, "Visits": 27, "HashUsed": 639, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6024, "Mallocs": 105, "Visits": 72, "HashUsed": 639, "Journal": 0, "Consumed": 15, "ReadCredit": 30, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -523,12 +533,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "14bc783b2aa6bbf16c7cfe669f46583027724823724fb20c6f22aae52f2c2b0d",
+      "InputSHA256": "b492e775d3eb389a81873d9eb65b178fd7ea466e430743dcd164b92618df2c63",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 2742, "ExtraVisits": 0, "HashUsed": 4299, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 2046, "Consumed": 937, "Refund": 1109, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 2742, "ExtraVisits": 0, "HashUsed": 4299, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 2046, "Consumed": 937, "Refund": 1109, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -550,12 +560,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "2ed42068c43e0d5e5e22831511816df71d87237b723f771914ac4b00736792bc",
+      "InputSHA256": "c1f0029366988e21968d9b5841626edcc05af641e70d636b86c12e3760528c41",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1261, "ExtraVisits": 0, "HashUsed": 3352, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 530, "Consumed": 239, "Refund": 291, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 1261, "ExtraVisits": 0, "HashUsed": 3352, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 530, "Consumed": 239, "Refund": 291, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -577,12 +587,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "7971b466b6cb5342ecb85e10ba0b9a5dce7cd685371e407a5061b9df4881d85f",
+      "InputSHA256": "e69feebc1367d4ebf219ae3e1a6e88370a6a8ecd510f7fbbea94a4ae3d52a32c",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 56, "ExtraVisits": 0, "HashUsed": 83, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 36, "Consumed": 17, "Refund": 19, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 56, "ExtraVisits": 0, "HashUsed": 83, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 36, "Consumed": 17, "Refund": 19, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -604,12 +614,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "50a6865acfb485277c369c7ae69c5bd4e8d381e957a43de8fb4f9a29d0e078f1",
+      "InputSHA256": "d0df8521eef439832722f4e957598c78474d8b663130cfa69d0bda5829015010",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 3369, "ExtraVisits": 0, "HashUsed": 4212, "Journal": 0, "ReadCredit": 528, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 2549, "Consumed": 1082, "Refund": 1169, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 3369, "ExtraVisits": 0, "HashUsed": 4212, "Journal": 0, "ReadCredit": 528, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 2549, "Consumed": 1082, "Refund": 1169, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -631,12 +641,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "c1ccd37ef7ab9d48c32d7e12e55157612f08ad487989d786be416fe4422c7cde",
+      "InputSHA256": "b839ac4b7524d4b6b00096068efe4d1f4db293aed06209ac90f0f7551863d79c",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1161, "ExtraVisits": 0, "HashUsed": 3181, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 530, "Consumed": 234, "Refund": 296, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 1161, "ExtraVisits": 0, "HashUsed": 3181, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 530, "Consumed": 234, "Refund": 296, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -658,12 +668,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "5255ad72be87f51cdd67f6b5a6f6b3789d716342d8198d53d5b60136627927df",
+      "InputSHA256": "12205c1f4b3c00d2982228790511702700318bce6661e52e14346fd6b5dd305f",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 90, "ExtraVisits": 0, "HashUsed": 86, "Journal": 0, "ReadCredit": 15, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 51, "Consumed": 23, "Refund": 19, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 90, "ExtraVisits": 0, "HashUsed": 86, "Journal": 0, "ReadCredit": 15, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 51, "Consumed": 23, "Refund": 19, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -685,12 +695,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "a00927aba5486c18cc4e25390c052c2f8230008524a2321763ab27994f133006",
+      "InputSHA256": "79c2b0f7ba808a804428c1a88c4f95b85970cb87b8237e9825704f27f635772d",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 3310, "ExtraVisits": 0, "HashUsed": 5777, "Journal": 0, "ReadCredit": 712, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 3288, "Consumed": 1483, "Refund": 1408, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 3310, "ExtraVisits": 0, "HashUsed": 5777, "Journal": 0, "ReadCredit": 712, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 3288, "Consumed": 1483, "Refund": 1408, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -712,12 +722,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "7e0eb0452593f04237a5270299ccd3d05d693b8828eaa9946fd3b0af7ff25d39",
+      "InputSHA256": "54d40eceb7d2cb2ce3345ad00987bd60bd0b011e37a6dc7c8a55ee0044224e84",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1148, "ExtraVisits": 0, "HashUsed": 5798, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 536, "Consumed": 237, "Refund": 299, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 1148, "ExtraVisits": 0, "HashUsed": 5798, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 536, "Consumed": 237, "Refund": 299, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -739,12 +749,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "992bfcd464017d64a692cba69560bb85bf1144d4965239a7d04399c9d9f3a717",
+      "InputSHA256": "16250a5ddd9c4eed95175dc4edc1e83aa6184c46b98e7bbc6f538d072c3fca2c",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 80, "ExtraVisits": 0, "HashUsed": 91, "Journal": 0, "ReadCredit": 15, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 57, "Consumed": 24, "Refund": 25, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 80, "ExtraVisits": 0, "HashUsed": 91, "Journal": 0, "ReadCredit": 15, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 57, "Consumed": 24, "Refund": 25, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -766,12 +776,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "4107213ccb025a523ce611a0f4fd79066249240766751d29b0f9b33946b05d85",
+      "InputSHA256": "a1c38fcdf5e3d3d5996ac80ca47e26f3fcdf049c5944ddd478624e42eaec3171",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 2701, "ExtraVisits": 0, "HashUsed": 4200, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1985, "Consumed": 930, "Refund": 1055, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 2701, "ExtraVisits": 0, "HashUsed": 4200, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1985, "Consumed": 930, "Refund": 1055, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -793,12 +803,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "a5d237fcfb655c9a091bcf174e5e8edee732a033a18b4cc5b5d998e6185f9728",
+      "InputSHA256": "cd525f09fb273a2ce933b4cb6768e8da71e4eb38ef153449f9128662dea9a829",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 49, "ExtraVisits": 0, "HashUsed": 75, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 15, "Refund": 18, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 49, "ExtraVisits": 0, "HashUsed": 75, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 15, "Refund": 18, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -820,22 +830,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "d24a68139496e50f2e026141314d36ed34fc2597655c27f73ca7fb40dc718220",
+      "InputSHA256": "51e3d25f5e9c87bc69df69b7985729bb0115e7af501f4d51ffadcea1f2da8a63",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1538, "ExtraVisits": 0, "HashUsed": 10235, "Journal": 0, "ReadCredit": 715, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 2294, "Consumed": 819, "Refund": 1004, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 1721, "ExtraVisits": 183, "HashUsed": 10235, "Journal": 0, "ReadCredit": 715, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 2294, "Consumed": 819, "Refund": 1004, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 32208, "Mallocs": 1647, "Visits": 4614, "HashUsed": 30705, "Journal": 0, "Consumed": 2457, "ReadCredit": 2145, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 32208, "Mallocs": 1647, "Visits": 5163, "HashUsed": 30705, "Journal": 0, "Consumed": 2457, "ReadCredit": 2145, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 32208, "Mallocs": 1647, "Visits": 4614, "HashUsed": 30705, "Journal": 0, "Consumed": 2457, "ReadCredit": 2145, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 32208, "Mallocs": 1647, "Visits": 5163, "HashUsed": 30705, "Journal": 0, "Consumed": 2457, "ReadCredit": 2145, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 32208, "Mallocs": 1647, "Visits": 4614, "HashUsed": 30705, "Journal": 0, "Consumed": 2457, "ReadCredit": 2145, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 32208, "Mallocs": 1647, "Visits": 5163, "HashUsed": 30705, "Journal": 0, "Consumed": 2457, "ReadCredit": 2145, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -847,22 +857,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "707e05a84da66b4caa0d0093f9114a0ea0d62e737c1ee32ef5980219fa4f0b60",
+      "InputSHA256": "fdc87efd4e584ba8fee427cade49a26d014122e1c567c3576720487138ef5d12",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 26, "ExtraVisits": 0, "HashUsed": 159, "Journal": 0, "ReadCredit": 11, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 13, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 29, "ExtraVisits": 3, "HashUsed": 159, "Journal": 0, "ReadCredit": 11, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 13, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 78, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 87, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 78, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 87, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 78, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 87, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -874,12 +884,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "abddb5fbf96694ac2a4707099aa4ba80f3cfaee1e97b84da33c4ae8db94c72ab",
+      "InputSHA256": "a0ce07c182aed44ca2c3388dac1a106e9324a6ca833e69eeb27f54e2d31fe254",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 14996, "ExtraVisits": 0, "HashUsed": 22427, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 10040, "Consumed": 5153, "Refund": 4887, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 14996, "ExtraVisits": 0, "HashUsed": 22427, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 10040, "Consumed": 5153, "Refund": 4887, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -901,12 +911,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "e49ded79252d54824de5090139ffd055b68c09677bd2a432ff6aaeb02ae28a9f",
+      "InputSHA256": "dc68513a9b3fcb3a3d2ecc03852db4dd44cb6ed7e04312ce628ce465b5986dc6",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5685, "ExtraVisits": 0, "HashUsed": 16908, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1530, "Consumed": 827, "Refund": 703, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 5685, "ExtraVisits": 0, "HashUsed": 16908, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1530, "Consumed": 827, "Refund": 703, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -928,12 +938,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "88f82a939faa1522d632148bcd45cb248febab0d22a7a983712f6d156b86f451",
+      "InputSHA256": "3872554a735fad1ea83313555819349db88689acafe34b2b2a13b84867546305",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 72, "ExtraVisits": 0, "HashUsed": 103, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 42, "Consumed": 21, "Refund": 21, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 72, "ExtraVisits": 0, "HashUsed": 103, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 42, "Consumed": 21, "Refund": 21, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -955,12 +965,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "abd4705400ad346905b4e7883802a5f77d2d031271a60dcd51b7ccfdd6e80c11",
+      "InputSHA256": "c4c13a97e9b68701831c6b9697d4699a90c8ceaab67a1979d98e6ae3dffc4433",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 22846, "ExtraVisits": 0, "HashUsed": 22020, "Journal": 0, "ReadCredit": 3608, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13128, "Consumed": 5591, "Refund": 5618, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 22846, "ExtraVisits": 0, "HashUsed": 22020, "Journal": 0, "ReadCredit": 3608, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13128, "Consumed": 5591, "Refund": 5618, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -982,12 +992,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "ac570da8c226009e4ab0b792adbb4aec1070fb7955a6802d411407ad97754dc4",
+      "InputSHA256": "bead3b517474563c762a98d2edcd7282218831339a80962195afcbfe7cb62822",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5171, "ExtraVisits": 0, "HashUsed": 16037, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1530, "Consumed": 820, "Refund": 710, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 5171, "ExtraVisits": 0, "HashUsed": 16037, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1530, "Consumed": 820, "Refund": 710, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1009,12 +1019,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "ddc1128d7153ccd178b4e42ebf3ca1269cf68a1042410813ece2c3c5bb45593d",
+      "InputSHA256": "c991f1827262afd36afccac41ed8e4b9fbfb570d476c85d94a2d15b565fd265f",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 120, "ExtraVisits": 0, "HashUsed": 105, "Journal": 0, "ReadCredit": 19, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 61, "Consumed": 25, "Refund": 26, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 120, "ExtraVisits": 0, "HashUsed": 105, "Journal": 0, "ReadCredit": 19, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 61, "Consumed": 25, "Refund": 26, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1036,12 +1046,12 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "f7d7759a78b8992981710a66826997c67dd259a8cc740cf0dcd09c114d0ad155",
+      "InputSHA256": "815a5ed4ebd000c8ceb03919a5c887a9cb2ab02530c582b0933f6df8691e64c3",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 18144, "ExtraVisits": 0, "HashUsed": 31615, "Journal": 0, "ReadCredit": 3852, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 15644, "Consumed": 7011, "Refund": 6566, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 18144, "ExtraVisits": 0, "HashUsed": 31615, "Journal": 0, "ReadCredit": 3852, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 15644, "Consumed": 7011, "Refund": 6566, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1063,12 +1073,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "9338eadebbff3a84ddde6f353d8e3c443277d2705b194f729c9490f0f1ce5e8c",
+      "InputSHA256": "c06ff2c98c39fd08377d614e04be91d3ac5372e32047cddddb8973591a8b0d03",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5190, "ExtraVisits": 0, "HashUsed": 29940, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1536, "Consumed": 823, "Refund": 713, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 5190, "ExtraVisits": 0, "HashUsed": 29940, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1536, "Consumed": 823, "Refund": 713, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1090,12 +1100,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "a653b9437d72d09ecf6dfa69de4e0f7ad0dd16d4bc9f5388489c2d383b036c73",
+      "InputSHA256": "6ff8c40fba677151ad0c66a4611fc230db2ac7dc9fb81845f75d10e7ac2ff297",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 102, "ExtraVisits": 0, "HashUsed": 117, "Journal": 0, "ReadCredit": 19, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 67, "Consumed": 28, "Refund": 29, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 102, "ExtraVisits": 0, "HashUsed": 117, "Journal": 0, "ReadCredit": 19, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 67, "Consumed": 28, "Refund": 29, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1117,12 +1127,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "2ce6a71354d7c0456026320f4c9bbe8b1284dd3f72fb2af839a4f3ef739f0d99",
+      "InputSHA256": "1e89b175a0ba223143d8f0434dab950d44269012bc3e35d7403ec8cb0bd0f798",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 14955, "ExtraVisits": 0, "HashUsed": 22328, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 9979, "Consumed": 5146, "Refund": 4833, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 14955, "ExtraVisits": 0, "HashUsed": 22328, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 9979, "Consumed": 5146, "Refund": 4833, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1144,12 +1154,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "1b9471ca424e415663e1e3c680648e49de0fd653afe68ad72c65e1282b588133",
+      "InputSHA256": "bd6cc976619dd94e3f7d60769ffc3423e9e71f5fe588140e542b6d711382e6a5",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 65, "ExtraVisits": 0, "HashUsed": 95, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 39, "Consumed": 19, "Refund": 20, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 65, "ExtraVisits": 0, "HashUsed": 95, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 39, "Consumed": 19, "Refund": 20, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1171,22 +1181,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "93b196857254d1a8e3797f72c668d48118ea0b6fdec7c10105a93d04cf990c89",
+      "InputSHA256": "98b2d1d8a899de0243f3dc3058cfa89bb5a858514ae5b4b8e355566ca655f719",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 7866, "ExtraVisits": 0, "HashUsed": 52053, "Journal": 0, "ReadCredit": 3859, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 11780, "Consumed": 4423, "Refund": 4848, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 8625, "ExtraVisits": 759, "HashUsed": 52053, "Journal": 0, "ReadCredit": 3859, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 11780, "Consumed": 4423, "Refund": 4848, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 133584, "Mallocs": 6831, "Visits": 23598, "HashUsed": 156159, "Journal": 0, "Consumed": 13269, "ReadCredit": 11577, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 133584, "Mallocs": 6831, "Visits": 25875, "HashUsed": 156159, "Journal": 0, "Consumed": 13269, "ReadCredit": 11577, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 133584, "Mallocs": 6831, "Visits": 23598, "HashUsed": 156159, "Journal": 0, "Consumed": 13269, "ReadCredit": 11577, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 133584, "Mallocs": 6831, "Visits": 25875, "HashUsed": 156159, "Journal": 0, "Consumed": 13269, "ReadCredit": 11577, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 133584, "Mallocs": 6831, "Visits": 23598, "HashUsed": 156159, "Journal": 0, "Consumed": 13269, "ReadCredit": 11577, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 133584, "Mallocs": 6831, "Visits": 25875, "HashUsed": 156159, "Journal": 0, "Consumed": 13269, "ReadCredit": 11577, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1198,22 +1208,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "ccf38397a25bdacb3a5378f0c0d30875090bf4d6b4de519f08675951a5d1e37d",
+      "InputSHA256": "19aaf5fcb3cbfb9a127bd472600d2ec4aa9dfac9ab24abe860200510c4627e50",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 36, "ExtraVisits": 0, "HashUsed": 203, "Journal": 0, "ReadCredit": 15, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 43, "Consumed": 19, "Refund": 15, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 39, "ExtraVisits": 3, "HashUsed": 203, "Journal": 0, "ReadCredit": 15, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 43, "Consumed": 19, "Refund": 15, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 108, "HashUsed": 609, "Journal": 0, "Consumed": 57, "ReadCredit": 45, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 117, "HashUsed": 609, "Journal": 0, "Consumed": 57, "ReadCredit": 45, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 108, "HashUsed": 609, "Journal": 0, "Consumed": 57, "ReadCredit": 45, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 117, "HashUsed": 609, "Journal": 0, "Consumed": 57, "ReadCredit": 45, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 108, "HashUsed": 609, "Journal": 0, "Consumed": 57, "ReadCredit": 45, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 117, "HashUsed": 609, "Journal": 0, "Consumed": 57, "ReadCredit": 45, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1225,22 +1235,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "516d344e1713cd514b6598aa09f89072a3d71bf7f1b500e22b1d0bf27436291f",
+      "InputSHA256": "06eaf4cef636d2bb0ed59a43151d6da8963a987c8e79d04390906bdfd2a3d4e1",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 26, "ExtraVisits": 0, "HashUsed": 159, "Journal": 0, "ReadCredit": 11, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 13, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 29, "ExtraVisits": 3, "HashUsed": 159, "Journal": 0, "ReadCredit": 11, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 13, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 78, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 87, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 78, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 87, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 78, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 528, "Mallocs": 27, "Visits": 87, "HashUsed": 477, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1252,22 +1262,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "86b3f811e749d316a95489a4a7954d96937ed34b2bb5805cc89bbab144d2f9f8",
+      "InputSHA256": "d5670bd1470736ce914f7f741add2dae2f8248ce2a7599dbf6f07bd953427068",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 24, "ExtraVisits": 0, "HashUsed": 153, "Journal": 0, "ReadCredit": 11, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 13, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 25, "ExtraVisits": 1, "HashUsed": 153, "Journal": 0, "ReadCredit": 11, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 33, "Consumed": 13, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 504, "Mallocs": 24, "Visits": 72, "HashUsed": 459, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 504, "Mallocs": 24, "Visits": 75, "HashUsed": 459, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 504, "Mallocs": 24, "Visits": 72, "HashUsed": 459, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 504, "Mallocs": 24, "Visits": 75, "HashUsed": 459, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 504, "Mallocs": 24, "Visits": 72, "HashUsed": 459, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 504, "Mallocs": 24, "Visits": 75, "HashUsed": 459, "Journal": 0, "Consumed": 39, "ReadCredit": 33, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1279,22 +1289,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "5b62f77bda9461033efb00a3e0bb0a9355e307300f6f7aadbe672e5d622af8f0",
+      "InputSHA256": "1058eee0a1c6d2f11e36244b572a968ae0175a10d1afa114a5155596ffd96a58",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 24, "ExtraVisits": 0, "HashUsed": 36, "Journal": 0, "ReadCredit": 7, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 56, "Consumed": 15, "Refund": 36, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 26, "ExtraVisits": 2, "HashUsed": 36, "Journal": 0, "ReadCredit": 7, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 56, "Consumed": 15, "Refund": 36, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 480, "Mallocs": 21, "Visits": 72, "HashUsed": 108, "Journal": 0, "Consumed": 45, "ReadCredit": 21, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 480, "Mallocs": 21, "Visits": 78, "HashUsed": 108, "Journal": 0, "Consumed": 45, "ReadCredit": 21, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 480, "Mallocs": 21, "Visits": 72, "HashUsed": 108, "Journal": 0, "Consumed": 45, "ReadCredit": 21, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 480, "Mallocs": 21, "Visits": 78, "HashUsed": 108, "Journal": 0, "Consumed": 45, "ReadCredit": 21, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 480, "Mallocs": 21, "Visits": 72, "HashUsed": 108, "Journal": 0, "Consumed": 45, "ReadCredit": 21, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 480, "Mallocs": 21, "Visits": 78, "HashUsed": 108, "Journal": 0, "Consumed": 45, "ReadCredit": 21, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1306,22 +1316,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "40eaadce9334edb105f94ec1d1ad0e3e0b688020f323cc4dba971273827d1f50",
+      "InputSHA256": "ca8fe105e77d0fd7cb1e2f1dd80004f54f8c4ff31ce11e3c84fd2acca7a3b89c",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 705, "ExtraVisits": 129, "HashUsed": 1742, "Journal": 843, "ReadCredit": 0, "LookupUsed": 0, "XPath": 450, "Trim": 389, "Prepaid": 514, "Consumed": 323, "Refund": 191, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 1283, "ExtraVisits": 707, "HashUsed": 1742, "Journal": 1101, "ReadCredit": 0, "LookupUsed": 0, "XPath": 450, "Trim": 389, "Prepaid": 514, "Consumed": 323, "Refund": 191, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 1117320, "Mallocs": 3423, "Visits": 2115, "HashUsed": 5226, "Journal": 2529, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
+          "Total": {"TotalAlloc": 1117320, "Mallocs": 3423, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
         },
         {
-          "Total": {"TotalAlloc": 1117368, "Mallocs": 3424, "Visits": 2115, "HashUsed": 5226, "Journal": 2529, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
+          "Total": {"TotalAlloc": 1117368, "Mallocs": 3424, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
         },
         {
-          "Total": {"TotalAlloc": 1117320, "Mallocs": 3423, "Visits": 2115, "HashUsed": 5226, "Journal": 2529, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
+          "Total": {"TotalAlloc": 1117416, "Mallocs": 3425, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
         }
       ]
     },
@@ -1333,12 +1343,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "0d11001d2d69a1651e288cb41949ab39d5aa807782e55d2034b49a1f59f657a6",
+      "InputSHA256": "708a502c9ff5d4f4503110669f4ec28c76369af1c5ea054ff127eac0c8c9203a",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 3, "ExtraVisits": 0, "HashUsed": 10, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 10, "Consumed": 10, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 3, "ExtraVisits": 0, "HashUsed": 10, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 10, "Consumed": 10, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1360,22 +1370,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "220b23b6e9bb1f920f2b40c4e079c5c41b12d44b668a66009618b69d7e60384c",
+      "InputSHA256": "553493746b536f0895b60a65edf136e8b84a679f5accd81c31adc42ccd17ba50",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 46, "ExtraVisits": 0, "HashUsed": 565, "Journal": 0, "ReadCredit": 28, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 68, "Consumed": 18, "Refund": 30, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 47, "ExtraVisits": 1, "HashUsed": 565, "Journal": 0, "ReadCredit": 28, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 68, "Consumed": 18, "Refund": 30, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 12896, "Mallocs": 162, "Visits": 138, "HashUsed": 1695, "Journal": 0, "Consumed": 54, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12896, "Mallocs": 162, "Visits": 141, "HashUsed": 1695, "Journal": 0, "Consumed": 54, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 12896, "Mallocs": 162, "Visits": 138, "HashUsed": 1695, "Journal": 0, "Consumed": 54, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12896, "Mallocs": 162, "Visits": 141, "HashUsed": 1695, "Journal": 0, "Consumed": 54, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 12896, "Mallocs": 162, "Visits": 138, "HashUsed": 1695, "Journal": 0, "Consumed": 54, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12896, "Mallocs": 162, "Visits": 141, "HashUsed": 1695, "Journal": 0, "Consumed": 54, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1387,22 +1397,22 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "a8dbacfb3b7e981aa57352ba6b4145bad966d96b85d96cc670e45be67eb80130",
+      "InputSHA256": "be22197dfdb2e77bc722f834a36d41265dc4bf225b763eec79aaeae6e67559f0",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 62, "ExtraVisits": 0, "HashUsed": 897, "Journal": 0, "ReadCredit": 28, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 116, "Consumed": 66, "Refund": 30, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 63, "ExtraVisits": 1, "HashUsed": 897, "Journal": 0, "ReadCredit": 28, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 116, "Consumed": 66, "Refund": 30, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 15264, "Mallocs": 189, "Visits": 186, "HashUsed": 2691, "Journal": 0, "Consumed": 198, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 15264, "Mallocs": 189, "Visits": 189, "HashUsed": 2691, "Journal": 0, "Consumed": 198, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 15264, "Mallocs": 189, "Visits": 186, "HashUsed": 2691, "Journal": 0, "Consumed": 198, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 15264, "Mallocs": 189, "Visits": 189, "HashUsed": 2691, "Journal": 0, "Consumed": 198, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 15264, "Mallocs": 189, "Visits": 186, "HashUsed": 2691, "Journal": 0, "Consumed": 198, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 15264, "Mallocs": 189, "Visits": 189, "HashUsed": 2691, "Journal": 0, "Consumed": 198, "ReadCredit": 84, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1414,12 +1424,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "24c61cfacf9922f0e0a9f08b1deeda6a1e1b579bd889348b924fd8553e5d2187",
+      "InputSHA256": "d65117b3ecf549d773f1f7eacdc46f859541d96d7a8aec08f9ee6b973530d42b",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 7, "ExtraVisits": 0, "HashUsed": 59, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 58, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 7, "ExtraVisits": 0, "HashUsed": 59, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 58, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -1441,23 +1451,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "b452824fd19eec45ee0a0277356deea4da96ad16d409b6d1b9eda656851ebbdb",
+      "InputSHA256": "b744e223e3e248355bfcc841fac4f70d415d050aab9b58e3d6c3cfd4e8c78f31",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 16, "ExtraVisits": 5, "HashUsed": 26, "Journal": 7, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 32, "Consumed": 11, "Refund": 21, "Targets": 0, "Probe": false},
-        {"Visits": 2, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 23, "ExtraVisits": 12, "HashUsed": 26, "Journal": 17, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 32, "Consumed": 11, "Refund": 21, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 2, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 38664, "Mallocs": 177, "Visits": 54, "HashUsed": 78, "Journal": 21, "Consumed": 33, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 38664, "Mallocs": 177, "Visits": 75, "HashUsed": 78, "Journal": 51, "Consumed": 33, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 38664, "Mallocs": 177, "Visits": 54, "HashUsed": 78, "Journal": 21, "Consumed": 33, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 38664, "Mallocs": 177, "Visits": 75, "HashUsed": 78, "Journal": 51, "Consumed": 33, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 38664, "Mallocs": 177, "Visits": 54, "HashUsed": 78, "Journal": 21, "Consumed": 33, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 38664, "Mallocs": 177, "Visits": 75, "HashUsed": 78, "Journal": 51, "Consumed": 33, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1469,23 +1479,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "c81da873116d018f6494b6328557211439327effd10e7d647b6127ec1b044bb4",
+      "InputSHA256": "06a7d8de9aa2172e9db6ca2cefa58cd9a72e7b4b869b1253e9a036f08f583809",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 2987, "ExtraVisits": 194, "HashUsed": 5482, "Journal": 70, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 3632, "Consumed": 774, "Refund": 2858, "Targets": 0, "Probe": false},
-        {"Visits": 128, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 3309, "ExtraVisits": 516, "HashUsed": 5482, "Journal": 458, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 3632, "Consumed": 774, "Refund": 2858, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 128, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 1072440, "Mallocs": 8415, "Visits": 9345, "HashUsed": 16446, "Journal": 210, "Consumed": 2322, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 1072440, "Mallocs": 8415, "Visits": 10311, "HashUsed": 16446, "Journal": 1374, "Consumed": 2322, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 1072440, "Mallocs": 8415, "Visits": 9345, "HashUsed": 16446, "Journal": 210, "Consumed": 2322, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 1072440, "Mallocs": 8415, "Visits": 10311, "HashUsed": 16446, "Journal": 1374, "Consumed": 2322, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 1072440, "Mallocs": 8415, "Visits": 9345, "HashUsed": 16446, "Journal": 210, "Consumed": 2322, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 1072440, "Mallocs": 8415, "Visits": 10311, "HashUsed": 16446, "Journal": 1374, "Consumed": 2322, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1497,23 +1507,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "5e9616ae4d77d44991c98c21f7a385dc3da52954c39b39595acff3a783ec8898",
+      "InputSHA256": "f413ee10ea1fbc479586afcf2f970b60a535f7400daa155af93b88acb0b790da",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 37003, "ExtraVisits": 770, "HashUsed": 72286, "Journal": 262, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 17468, "Consumed": 3590, "Refund": 13878, "Targets": 0, "Probe": false},
-        {"Visits": 512, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 38285, "ExtraVisits": 2052, "HashUsed": 72286, "Journal": 1802, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 17468, "Consumed": 3590, "Refund": 13878, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 512, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 6248952, "Mallocs": 106677, "Visits": 112545, "HashUsed": 216858, "Journal": 786, "Consumed": 10770, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6248952, "Mallocs": 106677, "Visits": 116391, "HashUsed": 216858, "Journal": 5406, "Consumed": 10770, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 6248952, "Mallocs": 106677, "Visits": 112545, "HashUsed": 216858, "Journal": 786, "Consumed": 10770, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6248952, "Mallocs": 106677, "Visits": 116391, "HashUsed": 216858, "Journal": 5406, "Consumed": 10770, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 6248952, "Mallocs": 106677, "Visits": 112545, "HashUsed": 216858, "Journal": 786, "Consumed": 10770, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6248952, "Mallocs": 106677, "Visits": 116391, "HashUsed": 216858, "Journal": 5406, "Consumed": 10770, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1525,23 +1535,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "6d344cf49b437781de7783599562350b55b79f0b820e52f7952ef89b39145619",
+      "InputSHA256": "325e689f806a07acf092dca0f77895c62e7cd4a32c8de4aeb3232ba9449fb67b",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 73, "ExtraVisits": 34, "HashUsed": 209, "Journal": 29, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 264, "Consumed": 70, "Refund": 194, "Targets": 0, "Probe": false},
-        {"Visits": 30, "ExtraVisits": 0, "HashUsed": 89, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 50, "Consumed": 34, "Refund": 16, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 125, "ExtraVisits": 86, "HashUsed": 209, "Journal": 69, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 264, "Consumed": 70, "Refund": 194, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 36, "ExtraVisits": 6, "HashUsed": 89, "Journal": 28, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 50, "Consumed": 34, "Refund": 16, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 80720, "Mallocs": 216, "Visits": 309, "HashUsed": 894, "Journal": 87, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 80720, "Mallocs": 216, "Visits": 483, "HashUsed": 894, "Journal": 291, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 80720, "Mallocs": 216, "Visits": 309, "HashUsed": 894, "Journal": 87, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 80720, "Mallocs": 216, "Visits": 483, "HashUsed": 894, "Journal": 291, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 80720, "Mallocs": 216, "Visits": 309, "HashUsed": 894, "Journal": 87, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 80720, "Mallocs": 216, "Visits": 483, "HashUsed": 894, "Journal": 291, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1553,23 +1563,23 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "6d344cf49b437781de7783599562350b55b79f0b820e52f7952ef89b39145619",
+      "InputSHA256": "2f09509edec2c1da696468eaad5d14a1cf26c696eb293dbabfe45f0b26051ead",
       "N": 3,
       "S": 0,
       "Limit": 238,
       "DomainsPerCall": [
-        {"Visits": 80, "ExtraVisits": 48, "HashUsed": 202, "Journal": 28, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 264, "Consumed": 70, "Refund": 194, "Targets": 0, "Probe": false},
-        {"Visits": 30, "ExtraVisits": 0, "HashUsed": 89, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 50, "Consumed": 34, "Refund": 16, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 132, "ExtraVisits": 100, "HashUsed": 202, "Journal": 68, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 264, "Consumed": 70, "Refund": 194, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 36, "ExtraVisits": 6, "HashUsed": 89, "Journal": 28, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 50, "Consumed": 34, "Refund": 16, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 81144, "Mallocs": 224, "Visits": 330, "HashUsed": 873, "Journal": 84, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81144, "Mallocs": 224, "Visits": 504, "HashUsed": 873, "Journal": 288, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 81144, "Mallocs": 224, "Visits": 330, "HashUsed": 873, "Journal": 84, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81144, "Mallocs": 224, "Visits": 504, "HashUsed": 873, "Journal": 288, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 81144, "Mallocs": 224, "Visits": 330, "HashUsed": 873, "Journal": 84, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81144, "Mallocs": 224, "Visits": 504, "HashUsed": 873, "Journal": 288, "Consumed": 312, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1581,23 +1591,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "e9a501469aa8be97260da96dd1f1058b256687c2e9519e634df9425f55943271",
+      "InputSHA256": "43cee4399cd1f8a6ba400db1c188d83b4281f5b2cac7b8847466129522f614f9",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 84, "ExtraVisits": 39, "HashUsed": 241, "Journal": 32, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 312, "Consumed": 81, "Refund": 231, "Targets": 0, "Probe": false},
-        {"Visits": 35, "ExtraVisits": 0, "HashUsed": 103, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 39, "Refund": 19, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 144, "ExtraVisits": 99, "HashUsed": 241, "Journal": 78, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 312, "Consumed": 81, "Refund": 231, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 42, "ExtraVisits": 7, "HashUsed": 103, "Journal": 32, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 39, "Refund": 19, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 81272, "Mallocs": 222, "Visits": 357, "HashUsed": 1032, "Journal": 96, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81272, "Mallocs": 222, "Visits": 558, "HashUsed": 1032, "Journal": 330, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 81272, "Mallocs": 222, "Visits": 357, "HashUsed": 1032, "Journal": 96, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81272, "Mallocs": 222, "Visits": 558, "HashUsed": 1032, "Journal": 330, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 81272, "Mallocs": 222, "Visits": 357, "HashUsed": 1032, "Journal": 96, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81272, "Mallocs": 222, "Visits": 558, "HashUsed": 1032, "Journal": 330, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1609,23 +1619,23 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "e9a501469aa8be97260da96dd1f1058b256687c2e9519e634df9425f55943271",
+      "InputSHA256": "1182432d14741fe8dd8e69bc6f977350a89a9e1575c52fd765b41b1c6d403d5d",
       "N": 3,
       "S": 0,
       "Limit": 270,
       "DomainsPerCall": [
-        {"Visits": 92, "ExtraVisits": 55, "HashUsed": 233, "Journal": 31, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 312, "Consumed": 81, "Refund": 231, "Targets": 0, "Probe": false},
-        {"Visits": 35, "ExtraVisits": 0, "HashUsed": 103, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 39, "Refund": 19, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 152, "ExtraVisits": 115, "HashUsed": 233, "Journal": 77, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 312, "Consumed": 81, "Refund": 231, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 42, "ExtraVisits": 7, "HashUsed": 103, "Journal": 32, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 39, "Refund": 19, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 81712, "Mallocs": 233, "Visits": 381, "HashUsed": 1008, "Journal": 93, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81712, "Mallocs": 233, "Visits": 582, "HashUsed": 1008, "Journal": 327, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 81712, "Mallocs": 233, "Visits": 381, "HashUsed": 1008, "Journal": 93, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81712, "Mallocs": 233, "Visits": 582, "HashUsed": 1008, "Journal": 327, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 81712, "Mallocs": 233, "Visits": 381, "HashUsed": 1008, "Journal": 93, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 81712, "Mallocs": 233, "Visits": 582, "HashUsed": 1008, "Journal": 327, "Consumed": 360, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1637,23 +1647,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "b2aee0f7fe835cef46076c4edb44c0b26a3ed612d2870be54c670461a02762dc",
+      "InputSHA256": "ed1c68b4d62b367d3fae4e52b5cb3099228734ed5402683042aa6e588154a2f8",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 97, "ExtraVisits": 44, "HashUsed": 275, "Journal": 35, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 366, "Consumed": 94, "Refund": 272, "Targets": 0, "Probe": false},
-        {"Visits": 40, "ExtraVisits": 0, "HashUsed": 117, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 66, "Consumed": 44, "Refund": 22, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 165, "ExtraVisits": 112, "HashUsed": 275, "Journal": 87, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 366, "Consumed": 94, "Refund": 272, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 48, "ExtraVisits": 8, "HashUsed": 117, "Journal": 36, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 66, "Consumed": 44, "Refund": 22, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 131912, "Mallocs": 240, "Visits": 411, "HashUsed": 1176, "Journal": 105, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 131912, "Mallocs": 240, "Visits": 639, "HashUsed": 1176, "Journal": 369, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 131912, "Mallocs": 240, "Visits": 411, "HashUsed": 1176, "Journal": 105, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 131912, "Mallocs": 240, "Visits": 639, "HashUsed": 1176, "Journal": 369, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 131912, "Mallocs": 240, "Visits": 411, "HashUsed": 1176, "Journal": 105, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 131912, "Mallocs": 240, "Visits": 639, "HashUsed": 1176, "Journal": 369, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1665,23 +1675,23 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "b2aee0f7fe835cef46076c4edb44c0b26a3ed612d2870be54c670461a02762dc",
+      "InputSHA256": "a38ea3809b9d4b34dc6e53d507f121e37d07bd0ed334b4231638efabd7700d23",
       "N": 3,
       "S": 0,
       "Limit": 307,
       "DomainsPerCall": [
-        {"Visits": 106, "ExtraVisits": 62, "HashUsed": 266, "Journal": 34, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 366, "Consumed": 94, "Refund": 272, "Targets": 0, "Probe": false},
-        {"Visits": 40, "ExtraVisits": 0, "HashUsed": 117, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 66, "Consumed": 44, "Refund": 22, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 174, "ExtraVisits": 130, "HashUsed": 266, "Journal": 86, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 366, "Consumed": 94, "Refund": 272, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 48, "ExtraVisits": 8, "HashUsed": 117, "Journal": 36, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 66, "Consumed": 44, "Refund": 22, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 438, "HashUsed": 1149, "Journal": 102, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 438, "HashUsed": 1149, "Journal": 102, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 438, "HashUsed": 1149, "Journal": 102, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1693,29 +1703,29 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "6baa899011a88223b3c09d391159f9eb2af3f0cc98f8f4f8e165e63956f880b8",
+      "InputSHA256": "caa3015d238732278fc4b5eee4442dbb5710d81e0469056fd8fee0b8b1eb0c46",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 304, "ExtraVisits": 56, "HashUsed": 1163, "Journal": 859, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1152, "Consumed": 304, "Refund": 848, "Targets": 0, "Probe": false},
-        {"Visits": 18, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 771, "ExtraVisits": 523, "HashUsed": 1163, "Journal": 971, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 1152, "Consumed": 304, "Refund": 848, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 18, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 771600, "Mallocs": 1326, "Visits": 966, "HashUsed": 3489, "Journal": 2577, "Consumed": 912, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 771600, "Mallocs": 1326, "Visits": 2367, "HashUsed": 3489, "Journal": 2913, "Consumed": 912, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 4320, "Mallocs": 45, "Visits": 0, "HashUsed": 24, "Journal": 24, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 168, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 171, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 771600, "Mallocs": 1326, "Visits": 966, "HashUsed": 3489, "Journal": 2577, "Consumed": 912, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 771600, "Mallocs": 1326, "Visits": 2367, "HashUsed": 3489, "Journal": 2913, "Consumed": 912, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 4320, "Mallocs": 45, "Visits": 0, "HashUsed": 24, "Journal": 24, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 168, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 171, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 771600, "Mallocs": 1326, "Visits": 966, "HashUsed": 3489, "Journal": 2577, "Consumed": 912, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 771600, "Mallocs": 1326, "Visits": 2367, "HashUsed": 3489, "Journal": 2913, "Consumed": 912, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 4320, "Mallocs": 45, "Visits": 0, "HashUsed": 24, "Journal": 24, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 168, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 171, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1727,29 +1737,29 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "9b79b8a26d3c00280057a855100b742d14d0a28ddfadb541d9a4b926e2779cff",
+      "InputSHA256": "ca43a19ac189b234616a158a7e00796e7f11be0209e4d7dffb2166895b411da5",
       "N": 3,
       "S": 0,
       "Limit": 1000,
       "DomainsPerCall": [
-        {"Visits": 287, "ExtraVisits": 217, "HashUsed": 935, "Journal": 847, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 288, "Consumed": 88, "Refund": 200, "Targets": 0, "Probe": false},
-        {"Visits": 18, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 710, "ExtraVisits": 640, "HashUsed": 935, "Journal": 887, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 288, "Consumed": 88, "Refund": 200, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 18, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 699928, "Mallocs": 896, "Visits": 915, "HashUsed": 2805, "Journal": 2541, "Consumed": 264, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 699928, "Mallocs": 896, "Visits": 2184, "HashUsed": 2805, "Journal": 2661, "Consumed": 264, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 4320, "Mallocs": 45, "Visits": 0, "HashUsed": 24, "Journal": 24, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 651, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 654, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 699928, "Mallocs": 896, "Visits": 915, "HashUsed": 2805, "Journal": 2541, "Consumed": 264, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 699928, "Mallocs": 896, "Visits": 2184, "HashUsed": 2805, "Journal": 2661, "Consumed": 264, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 4320, "Mallocs": 45, "Visits": 0, "HashUsed": 24, "Journal": 24, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 651, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 654, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 699992, "Mallocs": 897, "Visits": 915, "HashUsed": 2805, "Journal": 2541, "Consumed": 264, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 699928, "Mallocs": 896, "Visits": 2184, "HashUsed": 2805, "Journal": 2661, "Consumed": 264, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 4320, "Mallocs": 45, "Visits": 0, "HashUsed": 24, "Journal": 24, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 651, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 654, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1761,29 +1771,29 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "cedaade97a8b8ccd4afe42291ff37bbdc49e964f9db5c35d76b63dbd1a2716b8",
+      "InputSHA256": "2f93e83d992f3fe0fe46cf41157ac4d98a45ab7be82e775bf59ba4ab27d1cc05",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 88, "ExtraVisits": 18, "HashUsed": 137, "Journal": 32, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 184, "Consumed": 103, "Refund": 81, "Targets": 0, "Probe": false},
-        {"Visits": 8, "ExtraVisits": 0, "HashUsed": 60, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 92, "ExtraVisits": 22, "HashUsed": 137, "Journal": 68, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 184, "Consumed": 103, "Refund": 81, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 8, "ExtraVisits": 0, "HashUsed": 60, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 47784, "Mallocs": 306, "Visits": 288, "HashUsed": 591, "Journal": 96, "Consumed": 333, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 47784, "Mallocs": 306, "Visits": 300, "HashUsed": 591, "Journal": 204, "Consumed": 333, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 2160, "Mallocs": 6, "Visits": 0, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 54, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 60, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 47784, "Mallocs": 306, "Visits": 288, "HashUsed": 591, "Journal": 96, "Consumed": 333, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 47784, "Mallocs": 306, "Visits": 300, "HashUsed": 591, "Journal": 204, "Consumed": 333, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 2160, "Mallocs": 6, "Visits": 0, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 54, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 60, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 47784, "Mallocs": 306, "Visits": 288, "HashUsed": 591, "Journal": 96, "Consumed": 333, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 47784, "Mallocs": 306, "Visits": 300, "HashUsed": 591, "Journal": 204, "Consumed": 333, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 2160, "Mallocs": 6, "Visits": 0, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 54, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 60, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1795,29 +1805,29 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "a7d0a680ea830299ff4377e259553663720a86ebca4ca16b90cf2c3d280b29a6",
+      "InputSHA256": "a41293c0a2cfb691ad29831c67facb6fe0ba58a66e0b97c1cf2092f113decdc7",
       "N": 3,
       "S": 0,
       "Limit": 140,
       "DomainsPerCall": [
-        {"Visits": 63, "ExtraVisits": 8, "HashUsed": 26, "Journal": 8, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 34, "Consumed": 16, "Refund": 18, "Targets": 0, "Probe": false},
-        {"Visits": 8, "ExtraVisits": 0, "HashUsed": 60, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 66, "ExtraVisits": 11, "HashUsed": 26, "Journal": 16, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 34, "Consumed": 16, "Refund": 18, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 8, "ExtraVisits": 0, "HashUsed": 60, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 27976, "Mallocs": 215, "Visits": 213, "HashUsed": 258, "Journal": 24, "Consumed": 72, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 27976, "Mallocs": 215, "Visits": 222, "HashUsed": 258, "Journal": 48, "Consumed": 72, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 2160, "Mallocs": 6, "Visits": 0, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 24, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 27, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 27976, "Mallocs": 215, "Visits": 213, "HashUsed": 258, "Journal": 24, "Consumed": 72, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 27976, "Mallocs": 215, "Visits": 222, "HashUsed": 258, "Journal": 48, "Consumed": 72, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 2160, "Mallocs": 6, "Visits": 0, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 24, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 27, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 27976, "Mallocs": 215, "Visits": 213, "HashUsed": 258, "Journal": 24, "Consumed": 72, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
+          "Total": {"TotalAlloc": 27976, "Mallocs": 215, "Visits": 222, "HashUsed": 258, "Journal": 48, "Consumed": 72, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0},
           "Open": {"TotalAlloc": 2160, "Mallocs": 6, "Visits": 0, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0},
-          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 24, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "End": {"TotalAlloc": 0, "Mallocs": 0, "Visits": 27, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1829,23 +1839,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "bf81376c4bfd81018f2d527edcb367eac0793f09a8244230e002d9208fcb199f",
+      "InputSHA256": "ffa366d47152994647e0dc2b20285d707328a02329dc220d0700736994766f80",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 10, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 7, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 1, "ExtraVisits": 0, "HashUsed": 10, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 6888, "Mallocs": 72, "Visits": 18, "HashUsed": 30, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 30, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6888, "Mallocs": 72, "Visits": 24, "HashUsed": 30, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 30, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 6888, "Mallocs": 72, "Visits": 18, "HashUsed": 30, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 30, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6888, "Mallocs": 72, "Visits": 24, "HashUsed": 30, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 30, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 6888, "Mallocs": 72, "Visits": 18, "HashUsed": 30, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 30, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 6888, "Mallocs": 72, "Visits": 24, "HashUsed": 30, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 30, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1857,23 +1867,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "d155531926d0fcbd844662820749cfb1b98b40493830e6e8a4089185b2a98c4e",
+      "InputSHA256": "ddc6637902770d9469949bda0eaa27a3880e3419ef9cf1ce294fa75f47d9ffec",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 6, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 12, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 8, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 1, "ExtraVisits": 0, "HashUsed": 12, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 7080, "Mallocs": 87, "Visits": 21, "HashUsed": 36, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 36, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 7080, "Mallocs": 87, "Visits": 27, "HashUsed": 36, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 36, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 7080, "Mallocs": 87, "Visits": 21, "HashUsed": 36, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 36, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 7080, "Mallocs": 87, "Visits": 27, "HashUsed": 36, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 36, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 7080, "Mallocs": 87, "Visits": 21, "HashUsed": 36, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 36, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 7080, "Mallocs": 87, "Visits": 27, "HashUsed": 36, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 36, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1885,23 +1895,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "6a5b58210796b9dac149de3e35e98bb6f03cecaf689fb699e73b4479d6c09bde",
+      "InputSHA256": "a9af8a746057af4174ee5518a606de7550f9e1f860b643ad3fb6cef815e97f70",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 8, "ExtraVisits": 0, "HashUsed": 60, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 7, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 8, "ExtraVisits": 0, "HashUsed": 60, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 12200, "Mallocs": 114, "Visits": 39, "HashUsed": 180, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12200, "Mallocs": 114, "Visits": 45, "HashUsed": 180, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 12200, "Mallocs": 114, "Visits": 39, "HashUsed": 180, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12200, "Mallocs": 114, "Visits": 45, "HashUsed": 180, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 12200, "Mallocs": 114, "Visits": 39, "HashUsed": 180, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12200, "Mallocs": 114, "Visits": 45, "HashUsed": 180, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 180, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1913,23 +1923,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "157d8d397e7ef610b063f7a24bb61fc8af00aa166f66d877c70c2dfbe02c5cad",
+      "InputSHA256": "4a01971a50ed25afd77192b75b724122f46ef3663d3fbffcd13c04fe8a2829af",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 6, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 8, "ExtraVisits": 0, "HashUsed": 64, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 8, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 8, "ExtraVisits": 0, "HashUsed": 64, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 21, "Consumed": 8, "Refund": 13, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 12392, "Mallocs": 129, "Visits": 42, "HashUsed": 192, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 192, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12392, "Mallocs": 129, "Visits": 48, "HashUsed": 192, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 192, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 12392, "Mallocs": 129, "Visits": 42, "HashUsed": 192, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 192, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12392, "Mallocs": 129, "Visits": 48, "HashUsed": 192, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 192, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 12392, "Mallocs": 129, "Visits": 42, "HashUsed": 192, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 192, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 12392, "Mallocs": 129, "Visits": 48, "HashUsed": 192, "Journal": 0, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 192, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1941,23 +1951,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "cbb7866a6c9ad5552ee40218a460dbc7de81c2af4680a16ef8619b270168ae00",
+      "InputSHA256": "02109f3461622358abcf8fc3bbccb23f66222f6c21e82ae65764ecad5a39013b",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 70, "ExtraVisits": 0, "HashUsed": 255, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 99, "Consumed": 38, "Refund": 61, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 7, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 70, "ExtraVisits": 0, "HashUsed": 255, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 99, "Consumed": 38, "Refund": 61, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 34520, "Mallocs": 279, "Visits": 225, "HashUsed": 765, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 765, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 34520, "Mallocs": 279, "Visits": 231, "HashUsed": 765, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 765, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 34520, "Mallocs": 279, "Visits": 225, "HashUsed": 765, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 765, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 34520, "Mallocs": 279, "Visits": 231, "HashUsed": 765, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 765, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 34520, "Mallocs": 279, "Visits": 225, "HashUsed": 765, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 765, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 34520, "Mallocs": 279, "Visits": 231, "HashUsed": 765, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 765, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1969,23 +1979,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "06ac1db7400f1c72db97d3ab5b9dc22b7afd6ce521abb7fa7522aef279c40ed0",
+      "InputSHA256": "7209e45b77cdaf081ca4968ac84e73be07f17d4d067df52107752f3f1f240eca",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 6, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 70, "ExtraVisits": 0, "HashUsed": 265, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 99, "Consumed": 38, "Refund": 61, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 8, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 70, "ExtraVisits": 0, "HashUsed": 265, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 99, "Consumed": 38, "Refund": 61, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 35144, "Mallocs": 300, "Visits": 228, "HashUsed": 795, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 795, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 35144, "Mallocs": 300, "Visits": 234, "HashUsed": 795, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 795, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 35144, "Mallocs": 300, "Visits": 228, "HashUsed": 795, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 795, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 35144, "Mallocs": 300, "Visits": 234, "HashUsed": 795, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 795, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 35144, "Mallocs": 300, "Visits": 228, "HashUsed": 795, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 795, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 35144, "Mallocs": 300, "Visits": 234, "HashUsed": 795, "Journal": 0, "Consumed": 114, "ReadCredit": 0, "ProbeHash": 795, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -1997,12 +2007,12 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "b19ac7021de10410f9572c5cd2ba22994bc1580fa85562f2a315e903bb543dd8",
+      "InputSHA256": "09c13779cd0bc1f5dfa0f0338edfe71f5c27a8fdbefeb17470df4a2bf0409c6d",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -2024,23 +2034,23 @@
       "Expected": "typed failure",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "1a1a12e1e63fc0f37e8682d6944b3cb89773ea33f5fdcaf6e2cdd6887940480a",
+      "InputSHA256": "9527385c6472879af9b3c176d0026ef259258de3f6ab40963fcf8d052408c268",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 4, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 1, "Probe": true}
+        {"Domain": 1, "Role": "destination", "Visits": 6, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "probe", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 1, "Probe": true}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 15624, "Mallocs": 271, "Visits": 12, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 15624, "Mallocs": 271, "Visits": 18, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 15624, "Mallocs": 271, "Visits": 12, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 15624, "Mallocs": 271, "Visits": 18, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 15624, "Mallocs": 271, "Visits": 12, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 15624, "Mallocs": 271, "Visits": 18, "HashUsed": 0, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2052,23 +2062,23 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "6a1aed8964bf434265d79e8fd5f835177b46626668b467366daefa82ae1d4ea2",
+      "InputSHA256": "368a9cd123f0d9e7774496791cb457c1b1969ac30d44a462a816e397f73ebfdd",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 71, "ExtraVisits": 29, "HashUsed": 107, "Journal": 12, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 352, "Consumed": 95, "Refund": 257, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 110, "ExtraVisits": 68, "HashUsed": 107, "Journal": 70, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 352, "Consumed": 95, "Refund": 257, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 165632, "Mallocs": 366, "Visits": 240, "HashUsed": 321, "Journal": 36, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 165632, "Mallocs": 366, "Visits": 357, "HashUsed": 321, "Journal": 210, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 165632, "Mallocs": 366, "Visits": 240, "HashUsed": 321, "Journal": 36, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 165632, "Mallocs": 366, "Visits": 357, "HashUsed": 321, "Journal": 210, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 165632, "Mallocs": 366, "Visits": 240, "HashUsed": 321, "Journal": 36, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 165632, "Mallocs": 366, "Visits": 357, "HashUsed": 321, "Journal": 210, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2080,23 +2090,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "13d0081520d21383060f6330b5dc31f0cbf98a3559f3e4787962397f6b6f3c5c",
+      "InputSHA256": "ae9ae4b912614556123259e036de3c12b2993e93117ba18ae6af900b1955caa8",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 71, "ExtraVisits": 29, "HashUsed": 107, "Journal": 12, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 352, "Consumed": 95, "Refund": 257, "Targets": 0, "Probe": false},
-        {"Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 110, "ExtraVisits": 68, "HashUsed": 107, "Journal": 70, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 352, "Consumed": 95, "Refund": 257, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 163904, "Mallocs": 363, "Visits": 240, "HashUsed": 321, "Journal": 36, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 163904, "Mallocs": 363, "Visits": 357, "HashUsed": 321, "Journal": 210, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 163904, "Mallocs": 363, "Visits": 240, "HashUsed": 321, "Journal": 36, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 163904, "Mallocs": 363, "Visits": 357, "HashUsed": 321, "Journal": 210, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 163904, "Mallocs": 363, "Visits": 240, "HashUsed": 321, "Journal": 36, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 163904, "Mallocs": 363, "Visits": 357, "HashUsed": 321, "Journal": 210, "Consumed": 285, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2108,23 +2118,23 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "a92b2b0827a1fb61773456b001fd07197416bb5686f3650b336b25232fadba61",
+      "InputSHA256": "22e14443ef766fc79fa7f78c5755a30b145b8749445b5a91ee922c5600e10ee6",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 5, "ExtraVisits": 4, "HashUsed": 11, "Journal": 3, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 10, "ExtraVisits": 9, "HashUsed": 11, "Journal": 11, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 37280, "Mallocs": 111, "Visits": 42, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 37280, "Mallocs": 111, "Visits": 57, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 37280, "Mallocs": 111, "Visits": 42, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 37280, "Mallocs": 111, "Visits": 57, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 37280, "Mallocs": 111, "Visits": 42, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 37280, "Mallocs": 111, "Visits": 57, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2136,23 +2146,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "1e3085daa78c8896a9a7fe3efe0835ba2884d5001e544e73aca8bb2ae8543c0e",
+      "InputSHA256": "b3e69eb713b0b6ec7cfb832e0c74dbca31c83296b30929ad963db9b68ef7201a",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5, "ExtraVisits": 4, "HashUsed": 11, "Journal": 3, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false},
-        {"Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 10, "ExtraVisits": 9, "HashUsed": 11, "Journal": 11, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 9, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 35552, "Mallocs": 108, "Visits": 42, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 35552, "Mallocs": 108, "Visits": 57, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 35552, "Mallocs": 108, "Visits": 42, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 35552, "Mallocs": 108, "Visits": 57, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 35552, "Mallocs": 108, "Visits": 42, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 35552, "Mallocs": 108, "Visits": 57, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2164,23 +2174,23 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "6ffe73c00fe6771dd5e17cd908d6d2a63b798dc83ea2e4be1160603984146c83",
+      "InputSHA256": "430fbb6986b2c673f54bc0d77f2646cce315e8293dca807d45d18b90d429be6d",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 5, "ExtraVisits": 4, "HashUsed": 11, "Journal": 3, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 10, "ExtraVisits": 9, "HashUsed": 11, "Journal": 11, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 37760, "Mallocs": 114, "Visits": 18, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 37760, "Mallocs": 114, "Visits": 33, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 37760, "Mallocs": 114, "Visits": 18, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 37760, "Mallocs": 114, "Visits": 33, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 37760, "Mallocs": 114, "Visits": 18, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 37760, "Mallocs": 114, "Visits": 33, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2192,23 +2202,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "ae140dad559edb3c128aa9906e45ee5816a1b24bf9ca33625d4db14f18e095ab",
+      "InputSHA256": "1309db8f1b29f0a6dd2a5cbd90c4332987ca124f376b9d114980bea98c5fd7e7",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 5, "ExtraVisits": 4, "HashUsed": 11, "Journal": 3, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false},
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 10, "ExtraVisits": 9, "HashUsed": 11, "Journal": 11, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 8, "Refund": 18, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 36032, "Mallocs": 111, "Visits": 18, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 36032, "Mallocs": 111, "Visits": 33, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 36032, "Mallocs": 111, "Visits": 18, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 36032, "Mallocs": 111, "Visits": 33, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 36032, "Mallocs": 111, "Visits": 18, "HashUsed": 33, "Journal": 9, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 36032, "Mallocs": 111, "Visits": 33, "HashUsed": 33, "Journal": 33, "Consumed": 24, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2220,23 +2230,23 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "32ede516be30aba67baf5475786ae74fc44d5c2f4828262698cda8bbfc880246",
+      "InputSHA256": "8299f677c4cd2a413015b23ffbef3fdb6326b920bc7bac8008ff22c4059ee0ee",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 114, "ExtraVisits": 17, "HashUsed": 151, "Journal": 9, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 192, "Consumed": 72, "Refund": 120, "Targets": 0, "Probe": false},
-        {"Visits": 5, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 140, "ExtraVisits": 43, "HashUsed": 151, "Journal": 43, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 192, "Consumed": 72, "Refund": 120, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 5, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 68672, "Mallocs": 267, "Visits": 357, "HashUsed": 453, "Journal": 27, "Consumed": 216, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 68672, "Mallocs": 267, "Visits": 435, "HashUsed": 453, "Journal": 129, "Consumed": 216, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 68672, "Mallocs": 267, "Visits": 357, "HashUsed": 453, "Journal": 27, "Consumed": 216, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 68672, "Mallocs": 267, "Visits": 435, "HashUsed": 453, "Journal": 129, "Consumed": 216, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 68672, "Mallocs": 267, "Visits": 357, "HashUsed": 453, "Journal": 27, "Consumed": 216, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 68672, "Mallocs": 267, "Visits": 435, "HashUsed": 453, "Journal": 129, "Consumed": 216, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2248,23 +2258,23 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "1c57ff7878df7a8eff29eeb447b71e0815fa8963fb9645aa554ad49fb879db4e",
+      "InputSHA256": "2b414d34f30d57354c58e0141a9027acc1fe3c5a7ea94572f7a53f58bbd829e7",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 3, "ExtraVisits": 3, "HashUsed": 10, "Journal": 4, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 6, "Refund": 20, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 8, "ExtraVisits": 8, "HashUsed": 10, "Journal": 10, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 6, "Refund": 20, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 40592, "Mallocs": 105, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 40592, "Mallocs": 105, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 40592, "Mallocs": 105, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 40592, "Mallocs": 105, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 40592, "Mallocs": 105, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 40592, "Mallocs": 105, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2276,22 +2286,22 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "7974cf580f59be0742d156d426956aafd017a2734510297c77af47dad99d6c9e",
+      "InputSHA256": "81ed758d2e038f406864841b00fb3a6c1f320deab23246bef18fe7ed735a6936",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 4, "ExtraVisits": 0, "HashUsed": 4, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 8, "ExtraVisits": 4, "HashUsed": 4, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 13376, "Mallocs": 117, "Visits": 12, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 13376, "Mallocs": 117, "Visits": 24, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 13376, "Mallocs": 117, "Visits": 12, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 13376, "Mallocs": 117, "Visits": 24, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 13376, "Mallocs": 117, "Visits": 12, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 13376, "Mallocs": 117, "Visits": 24, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2303,23 +2313,23 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "18fdddd87495c127210fa2fd6eba4c36824ee5571aa78d9dc7b4582bef92e2f3",
+      "InputSHA256": "fb1971c02e98453ec756b5d22d1631c7459ef624e1acc92b129dabb60b47b7de",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 3, "ExtraVisits": 3, "HashUsed": 10, "Journal": 4, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 6, "Refund": 20, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 8, "ExtraVisits": 8, "HashUsed": 10, "Journal": 10, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 6, "Refund": 20, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 40880, "Mallocs": 111, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 40880, "Mallocs": 111, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 40880, "Mallocs": 111, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 40880, "Mallocs": 111, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 40880, "Mallocs": 111, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 40880, "Mallocs": 111, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2331,22 +2341,22 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "712dc9b6129c5d3382f4998e3fff7442c6321907066c232bef64be9d5fc1c94b",
+      "InputSHA256": "93c6bee53c50154de6989e2ad4491279ed19df8ac7d3e140b182547c080c0e6b",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 32, "ExtraVisits": 0, "HashUsed": 4, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 53, "ExtraVisits": 21, "HashUsed": 4, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 27720, "Mallocs": 267, "Visits": 96, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 27720, "Mallocs": 267, "Visits": 159, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 27720, "Mallocs": 267, "Visits": 96, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 27720, "Mallocs": 267, "Visits": 159, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 27720, "Mallocs": 267, "Visits": 96, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 27720, "Mallocs": 267, "Visits": 159, "HashUsed": 12, "Journal": 0, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2358,23 +2368,23 @@
       "Expected": "success",
       "Survivor": "one retained Tree",
       "Accelerator": "none",
-      "InputSHA256": "ed1341fd180356949ce93672e9b0b9ff2c8b9c8ca113c369885fd83040b76a0e",
+      "InputSHA256": "a67fddbedda31d9e4054d09d33d9abce469bfe7a1825a13024945b222cecfea3",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 3, "ExtraVisits": 3, "HashUsed": 10, "Journal": 4, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 6, "Refund": 20, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 1, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 8, "ExtraVisits": 8, "HashUsed": 10, "Journal": 10, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 6, "Refund": 20, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 43208, "Mallocs": 123, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 43208, "Mallocs": 123, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 43208, "Mallocs": 123, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 43208, "Mallocs": 123, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 43208, "Mallocs": 123, "Visits": 12, "HashUsed": 30, "Journal": 12, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 43208, "Mallocs": 123, "Visits": 27, "HashUsed": 30, "Journal": 30, "Consumed": 18, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2386,13 +2396,13 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "b09455dd7892acba8abf0d9c94f9236174926bbb203cea677b7c33355a499fbf",
+      "InputSHA256": "3c22b4d5276c6a251fc9c5c277336cd395b6aa344914e29b7a713384220933aa",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 54, "ExtraVisits": 54, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 54, "ExtraVisits": 54, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -2414,13 +2424,13 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "trie requested, unavailable on legacy route",
-      "InputSHA256": "b09455dd7892acba8abf0d9c94f9236174926bbb203cea677b7c33355a499fbf",
+      "InputSHA256": "6bfd1e1f2abfa7fea9b806382e9ba96358e5d4675df2a51b4eec77dc75d55ccd",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 54, "ExtraVisits": 54, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 54, "ExtraVisits": 54, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -2442,22 +2452,22 @@
       "Expected": "discarded error",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "f40cf0f203972c8f2eae4ccb4532b18e9dc1ca1687814997108c5ed86e166258",
+      "InputSHA256": "48475d21326ac855230fa2473f7e91fc3fb60e8fc2830ffcbf63d170cbfb521e",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 16, "ExtraVisits": 0, "HashUsed": 28, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 44, "Consumed": 4, "Refund": 36, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "created", "Visits": 23, "ExtraVisits": 7, "HashUsed": 28, "Journal": 0, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 44, "Consumed": 4, "Refund": 36, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 20656, "Mallocs": 191, "Visits": 48, "HashUsed": 84, "Journal": 0, "Consumed": 12, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 20656, "Mallocs": 191, "Visits": 69, "HashUsed": 84, "Journal": 0, "Consumed": 12, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 20720, "Mallocs": 192, "Visits": 48, "HashUsed": 84, "Journal": 0, "Consumed": 12, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 20656, "Mallocs": 191, "Visits": 69, "HashUsed": 84, "Journal": 0, "Consumed": 12, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 20656, "Mallocs": 191, "Visits": 48, "HashUsed": 84, "Journal": 0, "Consumed": 12, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 20656, "Mallocs": 191, "Visits": 69, "HashUsed": 84, "Journal": 0, "Consumed": 12, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2469,22 +2479,22 @@
       "Expected": "discarded error",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "ceb3f42df63dd553ab8222a717a1e810e9d732d54e376119f2bb777ae9cc5931",
+      "InputSHA256": "7d19a16229be3ab2ddf5433105ee7c5ab9b174f7e0d989ad7127c53d423aab0b",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 28, "ExtraVisits": 14, "HashUsed": 64, "Journal": 17, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 117, "Consumed": 40, "Refund": 73, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 31, "ExtraVisits": 17, "HashUsed": 64, "Journal": 45, "ReadCredit": 5, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 117, "Consumed": 40, "Refund": 73, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 84, "HashUsed": 192, "Journal": 51, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 47512, "Mallocs": 288, "Visits": 93, "HashUsed": 192, "Journal": 135, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 84, "HashUsed": 192, "Journal": 51, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 93, "HashUsed": 192, "Journal": 135, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 84, "HashUsed": 192, "Journal": 51, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 93, "HashUsed": 192, "Journal": 135, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2496,23 +2506,23 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "cd6f6338571be14bb70ebb5ef6490ce431d22ad57c08b151fb39fa315f96507f",
+      "InputSHA256": "3b8fad1f117141f68e800c20d9f3ecf655e1454695aea16aa765cde1b3516d10",
       "N": 3,
       "S": 0,
       "Limit": 10,
       "DomainsPerCall": [
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 1, "Journal": 1, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 17, "ExtraVisits": 17, "HashUsed": 1, "Journal": 1, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "source", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 5320, "Mallocs": 62, "Visits": 0, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 5320, "Mallocs": 62, "Visits": 51, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 5320, "Mallocs": 62, "Visits": 0, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 5320, "Mallocs": 62, "Visits": 51, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 5320, "Mallocs": 62, "Visits": 0, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 5320, "Mallocs": 62, "Visits": 51, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2524,23 +2534,23 @@
       "Expected": "rollback",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "cf234f78b77c4a29de4e16bd6e6a2ae13e5e63192b48ee4d153a1b5b479458b4",
+      "InputSHA256": "81e37ee302c0eba56338f151ae9df44a8ed0c3df4892734309cfbf45c447a443",
       "N": 3,
       "S": 0,
       "Limit": 10,
       "DomainsPerCall": [
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 1, "Journal": 1, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "source", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 17, "ExtraVisits": 17, "HashUsed": 1, "Journal": 1, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 7048, "Mallocs": 65, "Visits": 0, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 7048, "Mallocs": 65, "Visits": 51, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 7048, "Mallocs": 65, "Visits": 0, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 7048, "Mallocs": 65, "Visits": 51, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 7048, "Mallocs": 65, "Visits": 0, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 7048, "Mallocs": 65, "Visits": 51, "HashUsed": 3, "Journal": 3, "Consumed": 0, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     },
@@ -2552,13 +2562,13 @@
       "Expected": "success",
       "Survivor": "",
       "Accelerator": "none",
-      "InputSHA256": "c363e8a2b530f49e62c147b946514e8dd2ce0cb724e45493038e14275952ae92",
+      "InputSHA256": "17640cd8577860a60dbed6ba7456f48eb2397516692f83a0ff90c1d6808da772",
       "N": 3,
       "S": 0,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 1, "Journal": 1, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 0, "ExtraVisits": 0, "HashUsed": 1, "Journal": 1, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "diff", "Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 0, "Consumed": 0, "Refund": 0, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
@@ -2580,25 +2590,25 @@
       "Expected": "retained error",
       "Survivor": "one surviving partial diff",
       "Accelerator": "none",
-      "InputSHA256": "6a890bc83613374bb1b8046d27e242a97209d4ff29d7599ef8f45e4d1663d051",
+      "InputSHA256": "e91041d536326c905cbb612f2022bdef8781fc9299b8802886e7712f657541a7",
       "N": 3,
       "S": 1,
       "Limit": 0,
       "DomainsPerCall": [
-        {"Visits": 25, "ExtraVisits": 9, "HashUsed": 29, "Journal": 9, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 20, "Refund": 38, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false},
-        {"Visits": 9, "ExtraVisits": 0, "HashUsed": 1, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 42, "Consumed": 1, "Refund": 41, "Targets": 0, "Probe": false},
-        {"Visits": 0, "ExtraVisits": 0, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 0, "Refund": 26, "Targets": 0, "Probe": false}
+        {"Domain": 1, "Role": "destination", "Visits": 41, "ExtraVisits": 25, "HashUsed": 29, "Journal": 27, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 58, "Consumed": 20, "Refund": 38, "Targets": 0, "Probe": false},
+        {"Domain": 2, "Role": "created", "Visits": 2, "ExtraVisits": 2, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 13, "Consumed": 0, "Refund": 13, "Targets": 0, "Probe": false},
+        {"Domain": 3, "Role": "diff", "Visits": 16, "ExtraVisits": 7, "HashUsed": 1, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 42, "Consumed": 1, "Refund": 41, "Targets": 0, "Probe": false},
+        {"Domain": 4, "Role": "created", "Visits": 4, "ExtraVisits": 4, "HashUsed": 0, "Journal": 0, "ReadCredit": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0, "Prepaid": 26, "Consumed": 0, "Refund": 26, "Targets": 0, "Probe": false}
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 111624, "Mallocs": 872, "Visits": 102, "HashUsed": 90, "Journal": 27, "Consumed": 63, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 111624, "Mallocs": 872, "Visits": 189, "HashUsed": 90, "Journal": 81, "Consumed": 63, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 111624, "Mallocs": 872, "Visits": 102, "HashUsed": 90, "Journal": 27, "Consumed": 63, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 111624, "Mallocs": 872, "Visits": 189, "HashUsed": 90, "Journal": 81, "Consumed": 63, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 111624, "Mallocs": 872, "Visits": 102, "HashUsed": 90, "Journal": 27, "Consumed": 63, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 111624, "Mallocs": 872, "Visits": 189, "HashUsed": 90, "Journal": 81, "Consumed": 63, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         }
       ]
     }
