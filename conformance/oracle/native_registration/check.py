@@ -1283,6 +1283,8 @@ def main():
         from cursor_work_test import verify as cursor_work
         cursor_work()
         cursor_controls()
+        from producer_test import verify as producer_controls
+        producer_controls(binary, plain, request_script, run)
         incremental_controls()
         from incremental_work_test import verify as incremental_work
         incremental_work()

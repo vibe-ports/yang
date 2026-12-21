@@ -104,3 +104,24 @@ replace(path, "    ret = rb_insert(*leader_dst, rbt_src, dst_iter);", "    ret =
 replace(path, "        ret = rb_insert(node->next, rbt_src, &rbn);", "        ret = rb_insert(node->next, rbt_src, &rbn);\n        nr_working_rb(*rbt_src);")
 replace(path, "        for (iter = rb_next(rbn_prev); iter != rbn; iter = rb_next(iter)) {", "        for (iter = rb_next(rbn_prev); iter != rbn; iter = rb_next(iter)) {\n            if (!iter) nr_event(\"merge2.among.exhausted-forward\", node, NULL, 0, RBN_DNODE(rbn));")
 replace(path, "cleanup:\n    RBT_SET(root_meta_src, rbt_src);", "cleanup:\n    RBT_SET(root_meta_src, rbt_src);\n    nr_working_rb(NULL);")
+
+# G4. Limit hash observations to the two producer sites. Constructors also
+# compute initial hashes before a node is safe to inspect. Never take a
+# snapshot while a terminal has released its old value but lacks a new one.
+path = root / "src/tree_data.c"
+replace(path, "        lyd_hash(parent);\n\n        /* now we can insert",
+        '        nr_event("producer.hash.before", parent, NULL, 0, node);\n'
+        '        lyd_hash(parent);\n'
+        '        nr_event("producer.hash.after", parent, NULL, 0, node);\n\n        /* now we can insert')
+replace(path, "        lyds_unlink(&leader, node);",
+        '        nr_event("producer.rb.select", node, NULL, 0, leader);\n        lyds_unlink(&leader, node);')
+path = root / "src/tree_data_new.c"
+release = "        realtype_plg->free(LYD_CTX(term), &term->value);"
+replace(path, release, '        nr_event("producer.value.before", term, NULL, 0, NULL);\n' + release, count=3)
+leaf = "        /* leaf that is not a key, its value is not used for its hash so it does not change */"
+replace(path, leaf, '        if (!rc) nr_event("producer.value.after", term, NULL, 0, NULL);\n' + leaf)
+replace(path, "        lyd_hash(target);",
+        '        if (!rc) nr_event("producer.value.after", term, NULL, 0, NULL);\n'
+        '        nr_event("producer.hash.before", target, NULL, 0, term);\n'
+        '        lyd_hash(target);\n'
+        '        nr_event("producer.hash.after", target, NULL, 0, term);', count=2)

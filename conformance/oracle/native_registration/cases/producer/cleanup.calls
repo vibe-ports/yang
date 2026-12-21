@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Live primitive analogue of D-0117. Use 1 at 17 and a repeated 2 at 18.
+new 16 1
+insert 1 17
+insert 2 18
+insert 2 18
+insert 3 19
+insert 4 20
+insert 5 21
+insert 6 22
+insert 7 23
+remove 4 20
+remove 5 21
+remove 6 22
+remove 7 23
+remove 1 17

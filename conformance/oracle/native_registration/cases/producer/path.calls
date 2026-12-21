@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf p {type string;}leaf q {type string;}container nested {leaf n {type uint8;}leaf other {type uint8;}}leaf z {type string;}}}
+root 1 c
+term 2 1 p P
+term 3 1 q Q
+term 4 1 z Z
+new-path 5 1 nested/n bad
+print 1
+new-path 5 1 nested/n 42
+new-path 6 1 nested/n 43
+new-path 7 1 nested/other 44
+print 1

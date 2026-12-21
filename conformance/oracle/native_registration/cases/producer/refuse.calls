@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+new-path 2 0 p P
+
+root 1 c
+new-path 1 1 p P
+
+root 1 c
+term 2 1 p P
+new-path 3 2 q Q
+
+opaque 1 0 ext X
+new-path 2 1 p P
+
+root 1 c
+new-path 2 1 /m:c/p P
+
+root 1 c
+new-path 2 1 ll A
+
+root 1 c
+new-path 2 1 p/q A
+
+root 1 c
+new-path 2 1 i[k='A']/v A
+
+root 1 c
+list 2 1 i A
+new-path 3 2 k B
+
+root 1 c
+context
+new-path 2 1 q Q
+
+root 1 c
+new-path 2 1 p P extra
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf p {type string;default X;}}}
+root 1 c
+new-path 2 1 p P
+
+root 1 c
+list 2 1 i A
+repeat-key 3 2 k B
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {list i {key k;ordered-by user;leaf k {type string;}leaf x {type string;}}}}
+root 1 c
+list 2 1 i A
+repeat-key 3 2 x X
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {list i {key k;ordered-by user;leaf k {type uint32;}}}}
+root 1 c
+list 2 1 i 1
+repeat-key 3 2 k 2
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {list i {key k;ordered-by user;leaf k {type string;}}}}
+root 1 c
+list 2 1 i A
+repeat-key 3 2 k B
+print 1
+
+root 1 c
+term 2 1 p P
+term 3 1 q Q
+list 4 1 i A
+list 5 1 i B
+U 4
+new-path 6 1 q Q

@@ -19,6 +19,7 @@ type nativeProjectionRow struct {
 	Event     string
 	Operation int
 	RC        *int
+	Visits    int
 	Nodes     []nativeCursorRow
 }
 
@@ -83,6 +84,12 @@ func (p *nativeIdentityEvidence) check(script string, rows []json.RawMessage) er
 		boundary := strings.HasPrefix(event, "boundary.")
 		if op != 0 && !boundary && strings.Contains(event, ".") {
 			continue
+		}
+		if event == "new-path" || event == "repeat-key" {
+			visits, err := take(op, "producer.visits")
+			if err != nil || len(visits) != 1 || visits[0] != float64(row.Visits) || row.Visits < 1 || row.Visits > 4096 {
+				return fmt.Errorf("wrong producer visits at %d", op)
+			}
 		}
 		live, err := take(op, "identity.state")
 		if err != nil {

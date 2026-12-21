@@ -57,6 +57,7 @@ static unsigned table_identity_count;
 static uint32_t table_sizes[LIMIT];
 #endif
 static unsigned pending_script, output_handle, output_generation;
+static unsigned producer_visits;
 static int unsafe_snapshot;
 static const struct lyd_node *reuse_target;
 static void *reuse_reserved, *reuse_held[LIMIT];
@@ -636,6 +637,7 @@ static void snapshot(const char *event, const void *node, const struct ly_ht *ht
     if(working_rb && !unsafe_snapshot)number(j,"working_rb_root",identity(working_rb->dnode));
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
+    if(!strcmp(event,"new-path") || !strcmp(event,"repeat-key"))number(j,"visits",producer_visits);
     number(j,"node_count",identity_count);number(j,"table_count",table_identity_count);
 #ifdef NR_UNMODIFIED
     cJSON_AddStringToObject(j,"allocation_scope","survivors-and-observed-frees");
@@ -1180,6 +1182,56 @@ static int destination_inputs(const struct lyd_node *parent)
 {
     unsigned visits=0;
     return destination_tree(parent,&visits);
+}
+
+/* Restrict the producer probes to short direct data paths. Do not pass an
+ * arbitrary expression to the path parser. Count schema steps, physical
+ * children and retained candidates against one destination allowance. */
+static const struct lysc_node *producer_child(const struct lysc_node *parent,
+        const char *name, size_t length, unsigned *visits)
+{
+    if(!length || !((name[0]>='a' && name[0]<='z') || name[0]=='_'))return NULL;
+    for(size_t i=1;i<length;++i) {
+        if(!((name[i]>='a' && name[i]<='z') || (name[i]>='0' && name[i]<='9') ||
+                name[i]=='_' || name[i]=='-'))return NULL;
+    }
+    for(const struct lysc_node *s=lysc_node_child(parent);s;s=s->next) {
+        if(++*visits>4096)return NULL;
+        if(s->module==parent->module && !strncmp(name,s->name,length) && !s->name[length])return s;
+    }
+    return NULL;
+}
+
+static int producer_inputs(const struct lyd_node *parent, const char *path, int repeat, unsigned *visits)
+{
+    *visits=0;
+    if(!node_kind(parent,LYS_CONTAINER|LYS_LIST) || LYD_CTX(parent)!=ctx)return 0;
+    const struct lysc_node *s=parent->schema;
+    const char *slash=strchr(path,'/');
+    if(slash) {
+        if(repeat)return 0;
+        s=producer_child(s,path,(size_t)(slash-path),visits);
+        if(!s || s->nodetype!=LYS_CONTAINER)return 0;
+        path=slash+1;
+    }
+    const struct lysc_node *leaf=producer_child(s,path,strlen(path),visits);
+    if(!leaf || leaf->nodetype!=LYS_LEAF)return 0;
+    const struct lysc_node_leaf *term=(const struct lysc_node_leaf *)leaf;
+    if(repeat) {
+        const struct lyd_node *owner=lyd_parent(parent);
+        if(!node_kind(owner,LYS_CONTAINER) || LYD_CTX(owner)!=ctx ||
+                s->nodetype!=LYS_LIST || !(s->flags&LYS_ORDBY_USER) ||
+                leaf!=lysc_node_child(s) || !lysc_is_key(leaf) || lysc_is_key(leaf->next) ||
+                term->type->basetype!=LY_TYPE_STRING)return 0;
+        /* Verify that the list is reached by the same destination walk. */
+        for(const struct lyd_node *n=lyd_child(owner);n;n=n->next) {
+            if(++*visits>4096)return 0;
+            if(n==parent)return destination_tree(owner,visits);
+        }
+        return 0;
+    }
+    if(lysc_is_key(leaf) || term->dflt.str)return 0;
+    return destination_tree(parent,visits);
 }
 
 static int comparison_inputs(const struct lyd_node *left, const struct lyd_node *right, uint32_t options)
@@ -1999,6 +2051,7 @@ static const struct request_format {
     char types[7];
 } command_formats[] = {
     {"new",2,"uu"}, {"root",2,"un"}, {"term",4,"uunvuu"}, {"list",4,"uunv"},
+    {"new-path",4,"uunv"}, {"repeat-key",4,"uunv"},
     {"opaque",4,"uunv"}, {"opaque-invalid-xml",2,"uu"}, {"frontier",5,"uuuuum"},
     {"parse",2,"up"}, {"parse-xml",2,"up"}, {"context",0,"p"}, {"context-keyless",0,"p"},
     {"dup",4,"uuuu"}, {"dup-to-context",4,"uuuu"}, {"child",3,"uuu"},
@@ -2211,11 +2264,14 @@ int main(int argc, char **argv)
     events=(argc>1 && !strcmp(argv[1],"--quiet"))?0:1;
     snapshot("driver.ready.actual-children-callback",NULL,NULL,0,NULL);
     struct read_position position={0};
+    int repeated=0;
     char line[1024];
     while(read_request_line(line,sizeof line)) {
         char *cursor=line;
         const char *cmd=request_word(&cursor);
         if(!*cmd)continue;
+        /* No later call may consume the deliberately repeated key. */
+        if(repeated)return 4;
         if(cmd[0]=='#') {
             if(!cmd[1] && !reuse_directive(cursor))return 4;
             continue;
@@ -2228,6 +2284,7 @@ int main(int argc, char **argv)
         unsigned fields=request.count;
         const char *name=request.name, *value=request.value;
         int moving=!strcmp(cmd,"read-cursor");
+        int repeat=!strcmp(cmd,"repeat-key"), path=!strcmp(cmd,"new-path");
         int selecting=!moving && !strncmp(cmd,"read-",5);
         unsigned retired=0;
         if(moving && !cursor_inputs(&position,name))return 4;
@@ -2245,7 +2302,7 @@ int main(int argc, char **argv)
         rc=LY_SUCCESS;
         if(retired && !require_handle(retired))return 4;
         /* Movement uses live physical links, never retained table records. */
-        if(!moving && tombstoned_occurrence() && (!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
+        if(!moving && tombstoned_occurrence() && (path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
         if(!strcmp(cmd,"new")) {
             if(a>32768 || (a&(a-1)) || b>1)return 4;
             if(generic) {
@@ -2258,6 +2315,16 @@ int main(int argc, char **argv)
 #endif
         }
         else if(!strcmp(cmd,"root")) {if(!a||a>=4096||!mod)return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_new_inner(NULL,mod,name,0,&nodes[a]);}
+        else if(path || repeat) {
+            if(!a || a>=4096 || !b || b>=4096 || !require_handle(b) ||
+                    !producer_inputs(nodes[b],name,repeat,&producer_visits) || !prepare_output(a))return 4;
+            creating=1;pending_script=a;
+            if(path)rc=lyd_new_path(nodes[b],ctx,name,value,0,&nodes[a]);
+            else {
+                repeated=1;
+                rc=lyd_new_term(nodes[b],nodes[b]->schema->module,name,value,0,&nodes[a]);
+            }
+        }
         else if(!strcmp(cmd,"term")) {
             if(!a || a>=4096 || b>=4096)return 4;
             if((b&&!require_kind(b,LYD_NODE_INNER)) || (!b&&!mod))return 4;

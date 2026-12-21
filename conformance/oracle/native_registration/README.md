@@ -2348,12 +2348,13 @@ are live-oracle request cases with deterministic inputs and no random seeds.
 
 ### Request validation by driver command
 
-The table covers all 42 driver commands and their libyang v5.8.6 lookup paths.
+The table covers all 44 driver commands and their libyang v5.8.6 lookup paths.
 The driver has no explicit metadata commands. Native operations can still
 update the internal `lyds_tree` metadata.
 
 | Command family | Driver command(s) | Native entry and candidate selection path | Guard status |
 | --- | --- | --- | --- |
+| G4 producer controls | `new-path`, `repeat-key` | `lyd_new_path` → `ly_path_eval_partial` → creation or cleanup. `lyd_new_term` → key completion. | Check the relative path shape and destination. Restrict repeated keys to a final, isolated insertion. See the completeness table below. |
 | Insertion (parented) | `term`, `list` | `lyd_new_term`, `lyd_new_list` → `lyd_insert_node` → `lyd_find_sibling_schema` / `lyd_insert_get_next_anchor` when `parent != NULL` | Guarded (`destination_inputs(nodes[b])`) |
 | Unparented and opaque constructors | `root`, `opaque`, `opaque-invalid-xml` | `lyd_new_inner(NULL, …)` creates a root. Opaque insertion appends at the physical tail. | No candidate lookup |
 | Parsing | `parse`, `parse-xml` | Both call `lyd_parse_data_mem` on a fresh tree. JSON uses `LYD_PARSE_ORDERED` after the member-order check. XML uses `LYD_PARSE_OPAQ` and can select a sorting leader among previously parsed instances. | The new tree has no pre-existing scripted records. |
@@ -2434,6 +2435,14 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
+| G4 `lyd_new_path`, `lyd_new_path_`, `lyd_new_path_check_find_lypath`, `ly_path_eval_partial`, `lyd_new_path_create` | Supply a parent in its own context and a relative data path. Options zero. Return the first created node only on success (`tree_data_new.c:1567-1872`). | `new-path OUT PARENT PATH VALUE` accepts a single non-key leaf or a container and non-key leaf. Walk direct children from `lysc_node_child`. Exclude absolute paths, predicates, prefixes, default updates and other node kinds. | `producer/path`, `TestNativeProducerRefusals` |
+| `LYD_CTX`, `lysc_node_child`, `lysc_is_key`, `lyd_child`, `lyd_parent`, `lyd_new_list`, `lyd_new_term`, `_lyd_new_term`, `lyd_create_inner`, `lyd_create_term`, `lyd_new_opaq` | Supply live layouts and a free output handle. An attached list normally has a complete key prefix. Repeating a key changes that prefix for later consumers. | Keep ordinary `term` key refusal. `repeat-key OUT LIST NAME VALUE` accepts only the sole string key of an attached user-ordered list under a container. Check the enclosing destination and the list. End the trace after this operation. | `producer/keys`, `producer/repeat`, `TestNativeProducerRefusals` |
+| `lyd_insert_node`, `lyd_insert_has_keys`, `lys_getnext`, `lyd_hash`, `lyht_hash_multi`, `lyd_insert_hash`, `lyd_insert_hash_add` | After child insertion, only a key with a complete leading schema prefix triggers parent hash and insertion. Hash all consecutive physical keys. No parent unlink (`tree_data.c:835-842`, `tree_data_hash.c:31-84,127-204`). | Observe the saved parent and inserted key. Distinguish a stopped helper from the enclosing constructor status. Check parent records across ordinary, opaque and threshold insertions. | `producer/keys`, `producer/repeat`, `collision-build` |
+| `lyd_insert_node_ordby_schema`, `lyd_insert_node_find_anchor`, `lyd_insert_get_next_anchor`, `lyd_find_sibling_schema`, `lyd_find_sibling_val`, `lyd_insert_only_child`, `lyd_insert_node_last`, `lyd_insert_before_node`, `lyd_insert_after_node` | Preserve the supplied parent and cyclic tail. The nearest following schema can supply an anchor (`tree_data.c:502-680,704-842`). | Reuse the destination walk, including retained occurrences, run leaders and opaque barriers. Use one 4096-visit allowance for the request. | `producer/path`, `producer/keys`, `remote-last`, `remote-nonlast` |
+| `lyds_is_supported`, `lyds_insert`, `lyds_additionally_create_rb_tree`, `lyds_additionally_create_rb_nodes`, `rb_insert_node`, `rb_insert`, `lyds_link_data_node`, `lyds_move_meta` | Cold build relocates each nonmaximum in original order. A retained root skips this walk. Equal values follow existing equals (`tree_data_sorted.c:1020-1104,1212-1253`). | Keep existing sorted leader and RB membership checks. Compare physical identities, metadata owner and relocation order. | `producer/sort`, `candidates/term-leader` |
+| `lyd_unlink_tree`, `lyd_unlink`, `lyds_unlink`, `rb_remove_node`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_free_tree`, `lyd_free_subtree`, `lyht_free` | Select metadata before removal. Unregister while linked. Recompute the next frontier after each removal. A late path error frees only the first created subtree (`tree_data.c:1187-1263`, `tree_data_new.c:1785-1803`). | Keep existing unlink checks. Compare live generations until retirement. Never resolve a free through retained records. | `producer/remove`, `producer/path`, `candidates/unlink-sorted-leader` |
+| `lyht_find`, `lyht_find_rec`, `lyht_insert_no_check`, `lyht_insert`, `lyht_remove`, `lyht_remove_with_resize_cb`, `lyht_resize` | Remove the earliest pointer and hash pair. Checked shrink may discard repeated registrations (`hash_table.c:211-266,385-536`). | Use live generic records for the D-0117 removal sequence. Only Go applies the cleanup policy. | `producer/cleanup`, `producer/remove` |
+| `lyd_change_term`, `_lyd_change_term`, `lyd_change_term_val`, `lyd_change_node_value`, `LYD_NODE_IS_ALONE`, `lyd_first_sibling` | A changed leaf-list targets itself. A changed attached key targets its list. Only a sortable nonsingleton relocates. Preserve equality and default-only statuses (`tree_data_new.c:1129-1263`). | Reuse `change_inputs`. Observe value replacement separately from hash refresh. Keep the original value visible through unlink. | `producer/value`, `producer/key-change`, `candidates/change-key-leader` |
 | G2d `lyd_compare_single`, `lyd_compare_single_schema`, `lyd_compare_schema_equal`, `lyd_compare_schema_parents_equal`, `LYD_CTX`, `lyd_node_schema` | Check NULL first. Compare pointers in one context. Foreign schemas require kind, module, name and parent presence. Check the full compiled ancestry at entry (`tree_data.c:1508-1574,1664-1693,1867-1883`). | Keep the option mask, live operand order and foreign opaque exclusion. Retain ordered generation pairs separately for each option mask. Refuse OPAQ comparisons that need omitted native schema resolution. | `incremental/foreign`, `incremental/options`, G06, existing foreign opaque refusals |
 | `lyd_compare_single_data`, `lyd_compare_single_value`, `lyd_get_value`, `lyxml_value_compare`, `lyd_child`, `lysc_node_child`, `lysc_is_key` | Check stored hash unless OPAQ. Compare terminal default bits only with DEFAULTS. Compare canonical values and the first operand's leading key positions. Empty any payloads compare equal (`tree_data.c:1585-1650,1706-1816`). | Keep `candidate_tree`, `key_prefix` and the G2b prefix controls. Never reuse evidence for a temporary target, an unresolved representation or a failed operation. | `incremental/changed`, `incremental/options`, `incremental/foreign`, existing any and key-prefix refusals |
 | `lyd_compare_siblings_`, `lyd_find_sibling_first`, `lysc_is_dup_inst_list`, `lysc_data_parent`, `lysc_data_node`, `lyd_first_sibling`, `lyd_parent` | Compare physical schemas before nested system-order lookup. Descend through the winner. Advance both physical positions. Compare supplied data parents before rewind. Duplicate search follows the actual winner's run (`tree_data.c:1829-1865,3181-3264`). | Keep comparison and instance candidate admission. Invalidate ancestors on changes to links, values, flags, hashes or table history. Recheck nonlocal dependencies. | `incremental/nested`, `incremental/remote`, `cursor/remote`, `candidates/equal-candidate-cycle` |
@@ -3029,3 +3038,124 @@ measurements.
    Require explicit review for any call with multiple independent survivors.
 4. Use the supported-path inventory above. Expand it with each prototype route.
 5. Require a full same-harness baseline replay for every image or toolchain change.
+
+## G4 producer evidence and cost accounting
+
+These controls cover design 18 rows 6b1i, 6b1u, 6b1s and 6b1v in the test
+driver. The request-validation table above lists the native entry points.
+The Go tests use G1 private forests. They compare live public operations with
+controlled registration events. They do not route production writes.
+
+| Live request in `cases/producer` | Required evidence |
+| --- | --- |
+| `anchor`, `path` | Compare linear and indexed placement before opaque nodes. Observe the first created container, cleanup on an invalid uint8, successful retry, an existing leaf and a new leaf under an existing container. |
+| `keys`, `repeat` | Separate construction of a key from ordinary term, path and opaque insertion. Check the outer table when the inner table appears. Preserve the repeated key, changed parent hash, old registrations and the helper's LY_EINT despite constructor success. |
+| `remove`, `cleanup` | Compare each removal with its current neighbours and free chain. Observe RB selection, metadata movement and shrink. Compare D-0117 cleanup with ordinary checked removal of a live pair. Only Go applies that policy. |
+| `sort` | Start with 4, 4, 2, 1. Move 2 and 1 before inserting 3. Insert 0 through the retained root. Keep both equal identities in order. |
+| `value`, `key-change`, `flags` | Separate ordinary replacement, equality, default clearing, hash-only insertion, sorted relocation and detached-key replacement. Check value and hash on each side of the write. |
+| `refuse` | Require exit 4 and byte-identical accepted prefixes for all 17 suffixes, both modes and both builds. |
+
+`producer_test.py` checks the native sequence and removes each scheduled step
+in turn to check sensitivity. `TestNativeProducerLive` compares physical links,
+hashes, bucket order, record slots, resize mode and free chains.
+`TestNativeProducerIncompleteKeys` supplies incomplete frontiers privately.
+`TestNativeProducerRollback` interrupts each poll before commit, first by
+cancellation and then by panic. `TestNativeProducerSortBudget` checks the
+last debit on both cold and retained insertion. The cold tree is private
+until commit. The retained tree receives the incoming node after the last
+fallible step.
+
+### Boundary with G5 and G6
+
+G4 consumes existing frontiers. G5 owns immediate and deferred parse,
+existing-parent parse, physical JSON metadata and failed-parse completion.
+G6 owns duplicate capacity, recursive key and parent copying, any payload
+lifetime and prefix snapshot copy or replacement. The sort case uses existing
+NoSort copies to prepare a run. The detached-key case uses an existing copy
+as input. Neither case implements a copy adapter. Validation supplies an
+existing default or checks the resulting tree. Canonical validation updates,
+moves between domains, merge, diff and consumer routing remain separate.
+
+The private Go controls use direct schemas in a single context, up to two
+declared keys, and local primitive values. Cold and retained order use uint32
+leaf-lists. Value relocation accepts a fixture-supplied placement after
+rehashing. The observer retains the existing admission restrictions on
+remote, inconsistent and unsupported RB frontiers. No new public remote
+write policy or full paired transaction is established here.
+
+### Counted work
+
+`TestNativeCandidateWork` compiles the admission probe from `c7e1c2f3` and
+the worktree against the untouched library. The earlier G2 comparison remains
+in the same test. Both insertion orders have the following counts. The new
+request spends three schema visits from the destination allowance. The main
+column measures the existing destination guard. Main has no path command.
+All these admission walks allocate zero times. A count of 4097 means refusal.
+
+| Leaves | Repeated records | Main destination | G4 path |
+| ---: | ---: | ---: | ---: |
+| 64 | 0 | 390 | 393 |
+| 256 | 0 | 1542 | 1545 |
+| 64 | 128 | 1030 | 1033 |
+| 256 | 510 | 3074 | 3077 |
+| 253 | 515 | 4096 | 4097 |
+| 256 | 512 | 4097 | 4097 |
+
+`TestNativeProducerWork` runs the unchanged G1 primitive with caller-supplied
+links and then the private G4 batch with undo. The batch charges for the
+parent, child, neighbours, table root and commit. Visits increase by
+`6*N + 1` for these removals. Each pair below gives G1 and G4 values.
+The public cost matrix has separate ceilings.
+
+| Descending inputs | Visits | Hash charges | Allocations |
+| --- | ---: | ---: | ---: |
+| 64 distinct | 8187 / 8572 | 510471 / 706952 | 836 / 1219 |
+| 64 modulo 7 | 8808 / 9193 | 514734 / 711215 | 842 / 1225 |
+| 256 distinct | 34380 / 35917 | 2401358 / 3188815 | 3726 / 5261 |
+| 256 modulo 7 | 42099 / 43636 | 2419111 / 3206568 | 3740 / 5275 |
+
+### Replay the cost controls
+
+1. Run the G3 commands above under the shared lock.
+2. Run `TZ=UTC python3 conformance/oracle/native_registration/producer_cost_test.py`.
+3. Run the same command with `--over-budget`. Expect exit 1 for one excess allocation in `V-change/v`.
+
+The control verifies both digests and every measured cell before testing
+the exact byte and allocation ceilings in memory. It never writes either
+report. The retained empty tree has one eligible survivor. The value change
+has none. The frozen launcher labels its candidate `ordinary legacy public routes`.
+The approved ownership allowance cannot qualify private model work as B.
+Design 18 requires the G3 replacement storage, domain, paired frame,
+prepare/completion and paid prefix implementation before the 6p gate can
+accept B evidence.
+
+The boundary test requires the four measured control cells to pass. It
+compares every other cell with the original evidence, including failures.
+Its exit status covers only comparator sensitivity. Use `cost.py gate` for
+the overall verdict.
+
+### Candidate measurements on the G4 test worktree
+
+The pinned driver, overlays, toolchain, image and baseline were unchanged.
+Each invocation produced 92 scenarios and 1100 cells for ordinary public
+routes. The four reports have the same compiler input digest. All visit and
+charge totals matched the frozen baseline. Allocation maxima varied.
+Each entry below exceeded its byte ceiling by the listed amount and its
+allocation ceiling by one allocation per batch. All affected batches have
+three calls and zero eligible survivors.
+
+| Invocation | Candidate SHA-256 prefix | Overages | Exit |
+| --- | --- | --- | ---: |
+| `measure` | `0f31c586533d` | `X-discard/newpath` +48 B | 0 |
+| `gate` | `03028da60878` | `J-bound/rollback-8` +48 B, `J-narrow/rollback` +64 B | 1 |
+| `measure` repeat | `021b6a72ae5e` | `J-bound/rollback-7` +64 B, `J-bound/rollback-8` +64 B | 0 |
+| `gate` repeat | `52450c00aaa3` | `R-bulk/shrink` +48 B, `J-bound/rollback-7` +64 B | 1 |
+
+The repeat checked whether the same overages persisted. The final candidate
+digest is `52450c00aaa3fb68b71fe80eae41df08c676ebf94ef5cc666fa10709ee749d10`.
+The original boundary controls stopped on unrelated measured failures.
+The revised controls require every unrelated cell to remain identical.
+They accepted 1824 bytes and 6 allocations for `C-empty/new-empty` and
+12896 bytes and 162 allocations for `V-change/v`. Increasing the latter
+to 163 allocations failed. Both full gate invocations remained closed.
+No sample was removed or tolerance changed.

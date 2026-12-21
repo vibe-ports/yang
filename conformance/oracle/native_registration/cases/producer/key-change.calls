@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {list i {key k;leaf k {type string;}}list j {key k;ordered-by user;leaf k {type string;}}}}
+root 1 c
+list 2 1 i A
+list 3 1 i B
+list 4 1 j A
+list 5 1 j B
+child 6 2 0
+child 7 4 0
+change 6 C
+change 7 C
+schema 1 2
+schema 1 4
+dup 8 6 0 2
+change 8 D
+print 1

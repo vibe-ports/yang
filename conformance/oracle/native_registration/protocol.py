@@ -184,7 +184,7 @@ for kind in ('schema', 'run', 'instance', 'value', 'opaque'):
 RESULTS['read.selection.value']['value'] = opaque_bytes
 RESULTS['read.selection.opaque']['name'] = opaque_name
 
-COMMANDS = frozenset(('new', 'root', 'term', 'list', 'frontier', 'opaque', 'opaque-invalid-xml',
+COMMANDS = frozenset(('new', 'root', 'term', 'list', 'new-path', 'repeat-key', 'frontier', 'opaque', 'opaque-invalid-xml',
     'dup', 'dup-to-context', 'unlink', 'attach', 'before', 'detach-siblings', 'change', 'parse',
     'parse-xml', 'context', 'context-keyless', 'child', 'record', 'record-as', 'insert', 'remove',
     'I', 'U', 'free', 'free-root', 'validate', 'check-handle', 'dump', 'find-next-loop', 'schema',
@@ -249,6 +249,7 @@ def shape(row, snapshot, read_context):
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}
+        if event in ('new-path', 'repeat-key'): required['visits'] = int
         if read_context: required['modules'] = array(module)
         else: optional['modules'] = array(module)
         record(row, required, optional)
@@ -267,7 +268,8 @@ OBSERVER_FUNCTION = re.compile(r'^(Invalid argument .+ \()(' + '|'.join(OBSERVER
 SNAPSHOTS = COMMANDS | (BOUNDARIES - {'boundary.tombstoned-handle'}) | frozenset(
     name + phase for name in OBSERVER_FUNCTIONS for phase in ('.before', '.after')) | frozenset((
     'driver.ready.actual-children-callback', 'table.allocate', 'table.retire', 'node.retiring', 'node.free',
-    'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
+    'producer.hash.before', 'producer.hash.after', 'producer.value.before', 'producer.value.after',
+    'producer.rb.select', 'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
     'prefix.replace.after', 'merge2.back.no-successor', 'merge2.among.exhausted-forward',
     'merge2.among.successor-schema', 'remote.nonlast.before', 'remote.last.before'))
 

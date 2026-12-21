@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+term 2 1 p P
+term 3 1 ll QQ==
+term 4 1 v 2
+term 5 1 v 1
+change 2 X
+change 2 X
+change 3 Qg==
+change 4 0
+change 4 3
+schema 1 4
+print 1

@@ -79,7 +79,7 @@ INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I', 'U', 'fr
     'free-root', 'rewind', 'validate', 'check-handle', 'print', 'find-next-loop', 'opaq-find')}
 INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'equal', 'null-reads', 'instance', 'record')}
 INPUTS |= {k: (2, 3) for k in ('dup', 'dup-to-context')}
-INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child')}
+INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key')}
 INPUTS |= {k: (1, 2, 3) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'record-as')}
 INPUTS['frontier'] = (1, 2, 3, 4, 5)
 
@@ -94,7 +94,7 @@ MIN_ARGUMENTS |= {k: 2 for k in ('new', 'root', 'attach', 'before', 'change', 'p
     'instance', 'opaq-find', 'schema', 'null-reads', 'opaque-invalid-xml', 'insert', 'remove',
     'read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
 MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop')}
-MIN_ARGUMENTS |= {k: 4 for k in ('term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
+MIN_ARGUMENTS |= {k: 4 for k in ('new-path', 'repeat-key', 'term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
 MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0, 'read-cursor': 1}
 assert MIN_ARGUMENTS.keys() == COMMANDS
 MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'context-keyless': 1,
@@ -102,15 +102,16 @@ MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'contex
     'read-value': 4, 'read-opaque': 4}
 
 UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
-    'list': (1, 2), 'opaque': (1, 2), 'opaque-invalid-xml': (1, 2),
+    'new-path': (1, 2), 'repeat-key': (1, 2), 'list': (1, 2), 'opaque': (1, 2), 'opaque-invalid-xml': (1, 2),
     'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,),
     'child': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
     'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2),
     'free': (1, 2), 'free-root': (1, 2)}
 TOKEN_LIMITS = {'root': {2: 79}, 'term': {3: 79, 4: 255}, 'list': {3: 79, 4: 255},
     'opaque': {3: 79, 4: 255}, 'change': {2: 255}, 'opaq-find': {2: 79}}
+TOKEN_LIMITS |= {k: {3: 79, 4: 255} for k in ('new-path', 'repeat-key')}
 TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
-OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'opaque', 'opaque-invalid-xml', 'dup',
+OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'new-path', 'repeat-key', 'opaque', 'opaque-invalid-xml', 'dup',
     'dup-to-context', 'parse', 'parse-xml', 'child', 'rewind', 'validate'))
 PREPARED_OUTPUTS = OUTPUT_COMMANDS - {'rewind', 'validate'}
 
@@ -148,6 +149,9 @@ def request_contract(fields):
     for position, limit in TOKEN_LIMITS.get(command, {}).items():
         if position < len(fields):
             assert len(fields[position].encode('utf-8', 'surrogateescape')) <= limit, 'truncated request argument'
+    if command in ('new-path', 'repeat-key'):
+        assert re.fullmatch(r'[a-z_][a-z0-9_-]*(/[a-z_][a-z0-9_-]*)?', fields[3]), 'invalid producer name'
+        assert command == 'new-path' or '/' not in fields[3], 'invalid key'
     if command == 'equal': assert int(fields[3]) <= 7, 'unsupported comparison flags'
     if command == 'read-cursor':
         assert fields[1] in ('stay', 'prev', 'next', 'first', 'run', 'saved'), 'invalid cursor action'
@@ -929,6 +933,7 @@ def cursor_step(row, action, position, nodes):
 def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None, events=None):
     req = requests(script)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
+    assert all(f[0] != 'repeat-key' for f in req[:-1]), 'request after repeated key'
     for fields in req: request_contract(fields)
     boundary_policy(req, rows, allow_remote=True)
     expected_requests = [[]] + [request_evidence(fields) for fields in req]
@@ -1491,7 +1496,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 if row['rc'] == 0:
                     assert g or event in ('parse', 'parse-xml', 'validate'), 'invalid returned binding'
                     if g: assert nodes[g]['alive'], 'invalid returned binding'
-                if g and event in ('root', 'term', 'list', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
+                if g and event in ('root', 'term', 'list', 'new-path', 'repeat-key', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
                     assert nodes[bs[h]['generation']]['creation_operation'] == operation, 'returned wrong incarnation'
                 if event == 'rewind':
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
@@ -1503,7 +1508,38 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             target = context_number if fields[0] == 'dup-to-context' else completed_nodes[row['source_generation']].get('context_generation', 1)
             assert nodes[row['node_generation']].get('context_generation', 1) == target, 'wrong copy context'
             copy_observation(row, fields, nodes, completed_nodes, copies)
+        if event.startswith('producer.'):
+            assert instrumented and verbose and row['rc'] == 0, 'producer event outside instrumented run'
+            g, src = row['node_generation'], row['source_generation']
+            assert g and nodes[g]['alive'], 'missing producer node'
+            if event.startswith('producer.value.'):
+                assert not src and nodes[g]['nodetype'] in (4, 8), 'invalid terminal replacement'
+            elif event.startswith('producer.hash.'):
+                assert src and nodes[src]['alive'] and (src == g or
+                    (nodes[src]['key'] and nodes[src]['parent'] == g)), 'invalid hash source'
+            else:
+                assert src and nodes[src]['alive'] and nodes[src]['schema_identity'] == nodes[g]['schema_identity'], 'wrong RB owner'
         if command:
+            if event in ('new-path', 'repeat-key'):
+                assert 0 < row['visits'] <= 4096, 'invalid producer visits'
+                if project: normalized[operation, 'producer.visits'] = [row['visits']]
+                g = row['output_generation']
+                if row['rc']:
+                    assert not g, 'failed creation bound a result'
+                else:
+                    n = nodes[g]
+                    parent = completed_bindings[int(fields[2])]['generation']
+                    parts = fields[3].split('/')
+                    if len(parts) == 2 and n['nodetype'] == 4:
+                        # The container already existed. Return its new leaf.
+                        inner = completed_nodes[n['parent']]
+                        assert inner['alive'] and inner['parent'] == parent and inner['nodetype'] == 1
+                        assert inner['schema'] == argument(parts.pop(0)), 'wrong intermediate container'
+                        parent = n['parent']
+                    assert n['parent'] == parent, 'wrong producer parent'
+                    assert n['schema'] == argument(parts[0]), 'wrong created schema'
+                    assert n['key'] == (event == 'repeat-key'), 'wrong producer key flag'
+                    assert n['nodetype'] == (1 if len(parts) == 2 else 4), 'wrong created kind'
             if event in PREPARED_OUTPUTS - {'child'} and row['output_generation'] and not row['rc']:
                 out = nodes[row['output_generation']]
                 if out['creation_operation'] == operation:
