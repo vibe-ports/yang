@@ -3,6 +3,7 @@
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +60,22 @@ class TransportControls(unittest.TestCase):
         result = run([sys.executable, '-c', 'import os; os.write(1,b"{}\\n"); os.write(2,b"diagnostic")'])
         self.assertEqual(decode_rows(result.stdout), [{}])
         self.assertEqual(result.stderr, b'diagnostic')
+
+    def test_worker_cleanup(self):
+        # A worker inherits the lock before the parent exhausts capture.
+        # Killing the parent alone leaves the lock held for ten seconds.
+        program = """
+import fcntl, os, time
+with open('worker', 'w') as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    if os.fork():
+        os.write(1, b'overflow')
+    time.sleep(10)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(TransportError, 'stdout byte budget'):
+                run([sys.executable, '-c', program], cwd=tmp, stdout_limit=1)
+            run(['flock', '-w', '2', 'worker', 'true'], cwd=tmp, check=True, timeout=5)
 
 
 if __name__ == '__main__':

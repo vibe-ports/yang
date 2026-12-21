@@ -9,8 +9,8 @@
   },
   "harness": {
     "data/native_registration_cost_test.go": "f397238eb68cde09198dc7bd3437be1f206cc02e22565a3fb22b426eabedafdb",
-    "conformance/oracle/native_registration/cost.py": "480ada179b6fe57aa86944accaba5b29905c8ce2dfd3d7a2837fefbce12a5d97",
-    "conformance/oracle/native_registration/transport.py": "e59914f48cc137c862f00c424b4aa916062a71f3675b7ab9f2c19ebbbd59b4e3"
+    "conformance/oracle/native_registration/cost.py": "c8ca4e8e299a758517b4c3bd666d01e6bb42e45b770e426fe29318ee6aab2f1a",
+    "conformance/oracle/native_registration/transport.py": "4ee90c565219b5fbc4562a79109eb7dfcdd4250e33568f4711a0eb156088f276"
   },
   "dockerfile": "41b5259680aa576f2a93dffd389d295e3e5e2f3f33cb1196c525d40a59e37017",
   "mode": {
@@ -1325,13 +1325,13 @@
       ],
       "Samples": [
         {
+          "Total": {"TotalAlloc": 1117368, "Mallocs": 3424, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
+        },
+        {
           "Total": {"TotalAlloc": 1117320, "Mallocs": 3423, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
         },
         {
           "Total": {"TotalAlloc": 1117368, "Mallocs": 3424, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
-        },
-        {
-          "Total": {"TotalAlloc": 1117416, "Mallocs": 3425, "Visits": 3849, "HashUsed": 5226, "Journal": 3303, "Consumed": 969, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 1350, "Trim": 1167}
         }
       ]
     },
@@ -1688,7 +1688,7 @@
           "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
-          "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 132400, "Mallocs": 252, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
           "Total": {"TotalAlloc": 132352, "Mallocs": 251, "Visits": 666, "HashUsed": 1149, "Journal": 366, "Consumed": 414, "ReadCredit": 0, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
@@ -2488,7 +2488,7 @@
       ],
       "Samples": [
         {
-          "Total": {"TotalAlloc": 47512, "Mallocs": 288, "Visits": 93, "HashUsed": 192, "Journal": 135, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
+          "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 93, "HashUsed": 192, "Journal": 135, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}
         },
         {
           "Total": {"TotalAlloc": 47448, "Mallocs": 287, "Visits": 93, "HashUsed": 192, "Journal": 135, "Consumed": 120, "ReadCredit": 15, "ProbeHash": 0, "LookupUsed": 0, "XPath": 0, "Trim": 0}

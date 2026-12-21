@@ -52,12 +52,21 @@ equal 1 1 1
 }
 
 func TestNativeCostEvidence(t *testing.T) {
+	nativeCostControls(t, "CostContract", "10")
+}
+
+func TestNativeCostIsolation(t *testing.T) {
+	nativeCostControls(t, "CostIsolation", "4")
+}
+
+func nativeCostControls(t *testing.T, suite, count string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", "-B", "cost_test.py")
+	cmd := exec.CommandContext(ctx, "python3", "-B", "cost_test.py", suite)
 	cmd.Dir = filepath.Join("..", "conformance", "oracle", "native_registration")
 	out, err := nativeCommandOutput(cmd)
-	if err != nil || string(out) != "G3 evidence controls passed\n" {
+	if err != nil || string(out) != "G3 evidence controls passed "+count+"\n" {
 		t.Fatalf("cost evidence controls: %v %s", err, out)
 	}
 }

@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Bounded subprocess transport for native evidence and its projection."""
 import json
+import os
 import selectors
+import signal
 import subprocess
 import threading
 import time
+import uuid
 
 MAX_STDOUT = 64 << 20
 MAX_STDERR = 1 << 20
@@ -80,14 +83,32 @@ def replay_rows(output, instrumented):
     return rows
 
 
-def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
-        cwd=None, capture_output=False, stdout=None, stderr=None,
-        stdout_limit=None, stdout_digest=None):
+def run(args, **options):
+    if tuple(args[:2]) != ('docker', 'run'):
+        return _capture(args, **options)
+
+    # Killing the client does not stop a container owned by the daemon.
+    # Keep the name even if capture fails before the first byte arrives.
+    name = 'yang-g3-' + uuid.uuid4().hex
+    result = None
+    try:
+        result = _capture(['docker', 'run', '--name', name, *args[2:]], **options)
+        return result
+    finally:
+        if result is None or result.returncode:
+            # Use a fresh deadline and output budget. A cleanup error must
+            # remain visible alongside the original capture failure.
+            _capture(['docker', 'rm', '-f', name], timeout=10, check=True,
+                     cwd=options.get('cwd'), env=options.get('env'))
+
+
+def _capture(args, *, input=None, timeout=25, env=None, text=False, check=False,
+             cwd=None, capture_output=False, stdout=None, stderr=None, stdout_limit=None):
     """Capture both pipes under budgets, killing a producer on exhaustion."""
     if isinstance(input, str):
         input = input.encode('utf-8', 'surrogateescape')
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, env=env, cwd=cwd)
+                               stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
     # A separate writer prevents a child that emits before reading stdin from
     # blocking pipe draining. Closing stdin also makes no-input ABI calls finite.
     write_errors = []
@@ -110,7 +131,6 @@ def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
     selector.register(process.stderr, selectors.EVENT_READ, 'stderr')
     buffers = {'stdout': bytearray(), 'stderr': bytearray()}
     record_size = records = 0
-    stdout_size = 0
     limit = MAX_STDOUT if stdout_limit is None else min(MAX_STDOUT, stdout_limit)
     deadline = time.monotonic() + timeout
     try:
@@ -124,16 +144,10 @@ def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
                     selector.unregister(key.fileobj)
                     continue
                 name = key.data
-                if name == 'stderr' and len(buffers[name]) + len(chunk) > MAX_STDERR:
-                    raise TransportError('stderr byte budget exceeded')
+                budget = limit if name == 'stdout' else MAX_STDERR
+                if len(buffers[name]) + len(chunk) > budget:
+                    raise TransportError(name + ' byte budget exceeded')
                 if name == 'stdout':
-                    stdout_size += len(chunk)
-                    if stdout_size > limit:
-                        raise TransportError('stdout byte budget exceeded')
-                    # A binary Git diff has no JSONL records. Hash it directly.
-                    if stdout_digest is not None:
-                        stdout_digest.update(chunk)
-                        continue
                     pieces = chunk.split(b'\n')
                     for index, part in enumerate(pieces):
                         record_size += len(part)
@@ -152,8 +166,12 @@ def run(args, *, input=None, timeout=25, env=None, text=False, check=False,
         if write_errors:
             raise write_errors[0]
     except BaseException:
-        process.kill()
-        process.wait()
+        # Local launchers (Git, Go, GCC) can leave workers holding pipes.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # The entire group already exited.
+        process.wait(timeout=5)
         writer.join(timeout=1)
         raise
     finally:

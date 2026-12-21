@@ -2,12 +2,14 @@
 """Host launcher for the isolated G3 cost test. See README.md."""
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 import hashlib
 import json
 import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 
 import transport
@@ -522,28 +524,63 @@ def publish_baseline(report, image_id):
     return digest
 
 
-def candidate_diff():
-    digest = hashlib.sha256()
-    transport.run(["git", "diff", "--no-ext-diff", "--binary", "HEAD"], cwd=ROOT,
-                  check=True, timeout=60, stdout_digest=digest)
+def input_digest(root, snapshot=None):
+    """Hash the files supplied to Go, optionally copying the same bytes."""
+    entries = {}
+    pending = [Path(".")]
     remaining = transport.MAX_STDOUT
-    for name in git(ROOT, "ls-files", "-z", "--others", "--exclude-standard").split(b"\0"):
-        if name:
-            path = ROOT / os.fsdecode(name)
-            require(path.is_file() and not path.is_symlink(), "invalid untracked input")
-            content = hashlib.sha256()
-            with path.open("rb") as f:
-                while chunk := f.read(65536):
-                    remaining -= len(chunk)
-                    require(remaining >= 0, "untracked byte budget exceeded")
-                    content.update(chunk)
-            digest.update(name + b"\0" + content.digest())
+    names = 1 << 20
+    while pending:
+        parent = pending.pop()
+        with os.scandir(root / parent) as listing:
+            for entry in listing:
+                path = parent / entry.name
+                # Git metadata and the separate oracle module (including
+                # WORK) never enter the read-only compiler mount.
+                if path == Path(".git"):
+                    continue
+                if path == Path("conformance"):
+                    require(entry.is_dir(follow_symlinks=False) and
+                            (root / path / "go.mod").is_file(), "missing oracle module boundary")
+                    continue
+                key = os.fsencode(path)
+                names -= len(key) + 1
+                require(names >= 0 and len(entries) < transport.MAX_RECORDS,
+                        "input inventory budget exceeded")
+                target = snapshot / path if snapshot is not None else None
+                if entry.is_dir(follow_symlinks=False):
+                    if target is not None:
+                        target.mkdir()
+                    entries[key] = b"D"
+                    pending.append(path)
+                    continue
+                require(entry.is_file(follow_symlinks=False), f"non-regular input {path}")
+                content = hashlib.sha256()
+                fd = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as source, (
+                        target.open("xb") if target is not None else nullcontext()) as out:
+                    require(stat.S_ISREG(os.fstat(fd).st_mode), f"non-regular input {path}")
+                    while chunk := source.read(65536):
+                        remaining -= len(chunk)
+                        require(remaining >= 0, "input byte budget exceeded")
+                        content.update(chunk)
+                        if out is not None:
+                            require(out.write(chunk) == len(chunk), "short snapshot write")
+                entries[key] = b"F" + content.digest()
+    # This measurement has no dependencies outside the root module and
+    # the pinned toolchain. Refuse workspaces and external replacements.
+    module = b"module github.com/vibe-ports/yang\n\ngo 1.26\n"
+    require(entries.get(b"go.mod") == b"F" + hashlib.sha256(module).digest()
+            and b"go.work" not in entries, "unexpected cost module or workspace")
+    digest = hashlib.sha256()
+    for key in sorted(entries):
+        digest.update(key + b"\0" + entries[key])
     return digest.hexdigest()
 
 
-def candidate_identity():
+def candidate_identity(snapshot=None):
     commit, tree = revision(ROOT)
-    return dict(commit=commit, tree=tree, diff=candidate_diff())
+    return dict(commit=commit, tree=tree, inputs=input_digest(ROOT, snapshot))
 
 
 def publish(base, report):
@@ -573,8 +610,15 @@ def candidate(image_id, gate):
     pins = re.findall(r"^Baseline SHA-256 `([a-f0-9]{64})`$", (HERE / "README.md").read_text(), re.M)
     require(pins == [digest], "unrecognized baseline digest")
     validate(base, image_id=image_id)
-    report = dict(**candidate_identity(), baseline=digest, authority="ordinary legacy public routes",
-                  **provenance(), **measure(ROOT, image_id))
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        root.chmod(0o755)
+        identity = candidate_identity(root)
+        require(sha((root / DRIVER).read_bytes()) == base["harness"][str(DRIVER)],
+                "candidate driver mismatch")
+        report = dict(**identity, baseline=digest, authority="ordinary legacy public routes",
+                      **provenance(), **measure(root, image_id))
+        require(input_digest(root) == identity["inputs"], "candidate snapshot changed")
     require(read_artifact(BASE)[1] == digest, "baseline changed")
     cells = publish(base, report)
     failed = [cell for cell in cells if not cell["ok"]]

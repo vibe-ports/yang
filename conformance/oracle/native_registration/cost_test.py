@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Positive and refusal cases for G3. All writes stay in temporary directories."""
 import copy
-import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +12,102 @@ from unittest.mock import patch
 
 import cost
 import transport
+
+
+class CostIsolation(unittest.TestCase):
+    def test_hidden_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cost, "ROOT", Path(tmp)):
+            root = cost.ROOT
+            cost.git(cost.HERE, "clone", "--quiet", "--shared", cost.HERE.parents[2], root)
+            tracked = "data/node.go"
+            excluded = "data/local_cost_test.go"
+            ignored = "internal/models/libyang/local.yang"
+            (root / ".git/info/exclude").write_text("/" + excluded + "\n")
+            with (root / ".gitignore").open("a") as f:
+                f.write("\n/" + ignored + "\n")
+            original = cost.candidate_identity()
+            for name in (excluded, ignored):
+                with self.subTest(path=name):
+                    path = root / name
+                    path.write_text("package data\n" if name == excluded else "embedded")
+                    self.assertFalse(cost.git(root, "status", "--porcelain", "--", name))
+                    changed = cost.candidate_identity()
+                    path.unlink()
+                    self.assertNotEqual(changed, original)
+            for flag in ("assume-unchanged", "skip-worktree"):
+                with self.subTest(flag=flag):
+                    path = root / tracked
+                    data = path.read_bytes()
+                    cost.git(root, "update-index", "--" + flag, tracked)
+                    self.assertEqual(cost.candidate_identity(), original)
+                    path.write_bytes(data + b"\n")
+                    self.assertFalse(cost.git(root, "diff", "HEAD", "--", tracked))
+                    changed = cost.candidate_identity()
+                    path.write_bytes(data)
+                    cost.git(root, "update-index", "--no-" + flag, tracked)
+                    self.assertNotEqual(changed, original)
+
+    def test_snapshot(self):
+        base, _ = cost.read_artifact(cost.BASE)
+        identity = cost.candidate_identity()
+
+        def observe(root, image):
+            self.assertFalse((root / cost.DRIVER).samefile(cost.ROOT / cost.DRIVER))
+            self.assertFalse((root / ".git").exists())
+            self.assertEqual(cost.input_digest(root), identity["inputs"])
+            return {k: base[k] for k in cost.RAW | {"env", "command", "overlays", "image"}}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cost, "WORK", Path(tmp)), \
+                patch.object(cost, "measure", side_effect=observe) as measured, patch("builtins.print"):
+            cost.candidate(base["image"], False)
+            measured.assert_called_once()
+            self.assertFalse(measured.call_args.args[0].exists())
+            report, _ = cost.read_artifact(cost.WORK / "current/candidate.json")
+            self.assertEqual(report["inputs"], identity["inputs"])
+
+    def test_snapshot_refusals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go.mod").write_bytes((cost.ROOT / "go.mod").read_bytes())
+            source = root / "input"
+            source.write_bytes(b"data")
+            for name in ("MAX_RECORDS", "MAX_STDOUT"):
+                with patch.object(transport, name, 1), self.assertRaisesRegex(ValueError, "budget"):
+                    cost.input_digest(root)
+            source.unlink()
+            source.symlink_to("go.mod")
+            with self.assertRaisesRegex(ValueError, "non-regular"):
+                cost.input_digest(root)
+            source.unlink()
+            (root / "go.work").touch()
+            with self.assertRaisesRegex(ValueError, "workspace"):
+                cost.input_digest(root)
+            (root / "go.work").unlink()
+            (root / "go.mod").write_text("replace other => ../other\n")
+            with self.assertRaisesRegex(ValueError, "module"):
+                cost.input_digest(root)
+
+    def test_container_cleanup(self):
+        # The dev container has no Docker socket. Record CLI invocations here.
+        # cost_docker_test.py separately observes the real daemon on the host.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docker"
+            path.write_text('#!/bin/sh\necho "$@" >> calls\n'
+                            'if [ "$1" = run ]; then echo data; exec sleep 10; fi\n')
+            path.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+            for failure, options in ((subprocess.TimeoutExpired, dict(timeout=1)),
+                                     (transport.TransportError, dict(stdout_limit=1))):
+                with self.assertRaises(failure):
+                    transport.run(["docker", "run", "--rm", "image"], cwd=tmp, env=env, **options)
+            calls = [line.split() for line in (Path(tmp) / "calls").read_text().splitlines()]
+            self.assertEqual(len(calls), 4, calls)
+            names = set()
+            for start, cleanup in zip(calls[::2], calls[1::2], strict=True):
+                name = start[start.index("--name") + 1]
+                names.add(name)
+                self.assertEqual(cleanup, ["rm", "-f", name])
+            self.assertEqual(len(names), 2)
 
 
 def wire(events):
@@ -45,7 +141,7 @@ class CostContract(unittest.TestCase):
         self.base, digest = cost.read_artifact(cost.BASE)
         self.actual = copy.deepcopy(self.base)
         self.actual.pop("driver")
-        self.identity = dict(commit="a"*40, tree="b"*40, diff="c"*64)
+        self.identity = dict(commit="a"*40, tree="b"*40, inputs="c"*64)
         self.actual.update(**self.identity, baseline=digest, authority="ordinary legacy public routes")
         self.rows = {r["ID"]: r for r in self.actual["rows"]}
         mock = patch.object(cost, "candidate_identity", return_value=self.identity)
@@ -170,7 +266,7 @@ class CostContract(unittest.TestCase):
                         cost.validate(bad)
                     else:
                         cost.compare(self.base, bad)
-        for key in ("image", "diff", "baseline", "commit", "tree"):
+        for key in ("image", "inputs", "baseline", "commit", "tree"):
             with self.assertRaises(ValueError):
                 cost.compare(self.base, self.actual | {key: self.actual[key].replace(
                     self.actual[key][-1], "f" if self.actual[key][-1] != "f" else "0")})
@@ -226,10 +322,6 @@ class CostContract(unittest.TestCase):
         command = [sys.executable, "-c", "print('x'*2000)"]
         with self.assertRaises(transport.TransportError):
             transport.run(command, stdout_limit=100)
-        digest = hashlib.sha256()
-        proc = transport.run(command, stdout_digest=digest, check=True)
-        self.assertEqual(proc.stdout, b"")
-        self.assertEqual(digest.hexdigest(), cost.sha(b"x"*2000 + b"\n"))
         for key in ("MAX_RECORD", "MAX_STDOUT", "MAX_RECORDS"):
             with patch.object(transport, key, 0), self.assertRaises(transport.TransportError):
                 transport.run(command)
@@ -280,6 +372,8 @@ class CostContract(unittest.TestCase):
 
 if __name__ == "__main__":
     result = unittest.main(exit=False).result
-    if not result.wasSuccessful() or result.skipped or result.testsRun != 10:
+    # Go checks each selected suite's count. Enforce the full inventory
+    # independently when the host runs this file without a selector.
+    if not result.wasSuccessful() or result.skipped or (len(sys.argv) == 1 and result.testsRun != 14):
         raise SystemExit(1)
-    print("G3 evidence controls passed")
+    print(f"G3 evidence controls passed {result.testsRun}")

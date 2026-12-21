@@ -2854,12 +2854,13 @@ unless a different test is named.
 
 Run these commands from the repository root with Docker and Python 3.10 or later.
 The launcher builds the current amd64 dev target once and runs its immutable
-image ID with the checkout mounted read-only. The baseline uses that same
+image ID with a private source snapshot mounted read-only. The baseline uses that same
 toolchain, even though its historical Dockerfile selected an earlier Go version.
 
 ```sh
 TZ=UTC python3 conformance/oracle/native_registration/cost.py measure
 TZ=UTC python3 conformance/oracle/native_registration/cost_test.py
+TZ=UTC python3 conformance/oracle/native_registration/cost_docker_test.py
 TZ=UTC python3 conformance/oracle/native_registration/cost.py gate
 ```
 
@@ -2891,9 +2892,18 @@ It checks the commit and tree, requires a clean checkout, then copies only
 ignored paths before and after the run. The temporary compiler overlay
 observes successful debits, draws, refunds, visits and journal phases.
 The overlay file list, command, image ID, environment, toolchain, design
-revision and SHA-256 digests are in the generated report. The candidate
-also records HEAD, tree and a digest of the binary diff plus untracked
-filenames and content hashes. No oracle golden is generated.
+revision and SHA-256 digests are in the generated report. No oracle golden is generated.
+
+The candidate records HEAD, tree and an `inputs` SHA-256 digest. The launcher
+walks the filesystem independently of Git ignore rules and index flags.
+It omits only the root `.git` and the separate `conformance` module.
+It copies regular files, including embedded assets, as it hashes them.
+In sorted path order, each entry contributes its relative path bytes, NUL
+and either D for a directory or F followed by the file's raw SHA-256.
+The launcher rejects links, special files, workspaces and changes to the
+dependency-free root module declaration. Both the overlay and Go use the
+snapshot. The launcher checks the snapshot after measurement and recomputes
+the worktree identity before publication.
 
 Review the full manifest and raw measurements after any change to the driver,
 observer, scenarios, design or environment. Update the manifest pin in
@@ -2901,7 +2911,7 @@ observer, scenarios, design or environment. Update the manifest pin in
 comparing the candidate. Replace the digest line below with the launcher's
 output after checking the new report. Never edit individual measurements.
 
-Baseline SHA-256 `68225715a3f16fbe48146394ea531fd45a2194b75c10163a28d1fcad7e6dcae6`
+Baseline SHA-256 `58cd52dce5c414a6daeb0c4de66c6ab276765e875845d24fb076c3e25895aa3c`
 
 This digest identifies the replay submitted for review. Approval of the
 scenario boundaries and survivor counts remains pending.
@@ -2971,10 +2981,17 @@ The launcher uses the native transport limits for Go JSONL and a 900-second
 timeout. It admits only a completed data package, the accounting test and
 the measurement test with all manifest subtests in order. Only the measurement
 test supplies the single LF-terminated report. Git queries have a 60-second
-timeout and a 1 MiB output limit. The binary diff streams directly into SHA-256
-with a 64 MiB limit. Untracked inputs have a separate 64 MiB aggregate limit.
+timeout and a 1 MiB output limit. The source walk admits 32,768 entries,
+1 MiB of terminated path names and 64 MiB of file contents per pass.
 The Docker build has a 900-second timeout and a 1 KiB image ID output limit.
 The stderr limit is 1 MiB. A diagnostic cannot supply evidence.
+
+Each measurement has a unique container name. On capture failure the
+transport kills the local process group and force-removes the named container
+with a separate 10-second Docker command timeout. The host Docker controls
+list running containers by a unique test label before, during and after a
+timeout and a stdout overflow. The Go controls check both removal commands
+without requiring Docker access inside the dev container.
 
 The launcher verifies the cost model against the driver source and the Go
 version against the Dockerfile. It checks the closed report schema before
@@ -2988,7 +3005,7 @@ examples admitted by the original harness.
 
 | Sites | Check | Refusal or missed observation | Exclusion |
 |---|---|---|---|
-| Go report write, JSONL, report and artifact decoding | Check write length and error, strict UTF-8, LF, unique decoded keys and finite numbers | Duplicate allocation or action, lost LF, UTF-16, embedded separator | Git binary diffs have no JSON framing |
+| Go report write, JSONL, report and artifact decoding | Check write length and error, strict UTF-8, LF, unique decoded keys and finite numbers | Duplicate allocation or action, lost LF, UTF-16, embedded separator | Source files use raw bytes |
 | Go event lifecycle and capture | Check package, active test, producer, terminal status, byte and record limits, deadline | Pass names without execution, split producer, oversized record | stderr supplies diagnostics only |
 | Freeze, compare, measurement and publication | Validate schemas, invocation, provenance and readback. Replace one pointer to the completed pair | Missing schema or tree, stale cells after version drift | Frozen baseline uses a separate atomic rename |
 | Ledger creation, reconciliation and comparison | Require one-based domain order and scenario roles, including empty inputs. Check targets, widths, credits and phase totals | Missing source or probe, reversed domains, excess refund, zero rollback visits | Read credit overlaps draws. Never count them twice |
