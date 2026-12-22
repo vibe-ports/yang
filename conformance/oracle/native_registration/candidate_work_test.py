@@ -12,7 +12,10 @@ BASELINE = 'a10a82a567a1fc79cb8c01e3479522be4afef932'
 PRODUCER_BASELINE = 'c7e1c2f3a7683753705aeeb98fcc1315b0ab9923'
 
 
-FIELDS = frozenset("""nodes aliases reverse buckets records path_visits
+PARSING_BASELINE = 'a557da4c638db665044419ea917102e8502475c9'
+
+
+FIELDS = frozenset("""nodes aliases reverse buckets records path_visits parse_visits
 numeric_fields mapped_ok mapped_visits mapped_allocations meta_ok meta_visits
 meta_allocations live_checks retired_checks validation_visits promotion_visits key_visits
 json_allocations canon_allocations typed_allocations typed_visits visits destination_visits
@@ -34,6 +37,8 @@ def measurement(output, n, aliases, reverse):
 
 
 def verify():
+    parsing_main = run(['git', 'show', PARSING_BASELINE + ':conformance/oracle/native_registration/driver.c'],
+                       check=True, capture_output=True, text=True).stdout
     producer_main = run(['git', 'show', PRODUCER_BASELINE + ':conformance/oracle/native_registration/driver.c'],
                         check=True, capture_output=True, text=True).stdout
     baseline = run(['git', 'show', BASELINE + ':conformance/oracle/native_registration/driver.c'],
@@ -44,12 +49,15 @@ def verify():
     samples = []
     with tempfile.TemporaryDirectory(dir=ROOT / '.build') as temporary:
         work = pathlib.Path(temporary)
-        for label, source in (('main', baseline), ('producer-main', producer_main), ('head', (ROOT / 'driver.c').read_text())):
+        for label, source in (('main', baseline), ('producer-main', producer_main),
+                              ('parsing-main', parsing_main), ('head', (ROOT / 'driver.c').read_text())):
             (work / 'driver.c').write_text(source)
             guarded = 'struct candidate_walk' in source
             assert guarded == (label != 'main')
             producer = 'static int producer_inputs(' in source
-            assert producer == (label == 'head')
+            assert producer == (label in ('parsing-main', 'head'))
+            parsing = 'static int parse_inputs(' in source
+            assert parsing == (label == 'head')
             (work / 'probe.c').write_text(r'''
 #define _POSIX_C_SOURCE 200809L
 #include <stdlib.h>
@@ -71,7 +79,8 @@ int main(int argc,char **argv) {
     struct lys_module *module=NULL;struct lyd_node *root=NULL,*leaf=NULL;
     const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;import ietf-yang-metadata {prefix md;}"
             "md:annotation a {type string;}md:annotation b {type string;}"
-            "container c {leaf-list ll {type string;}list item {key k;leaf k {type string;}leaf-list value {type string;}}leaf probe {type string;}}}";
+            "container c {leaf-list ll {type string;}list item {key k;leaf k {type string;}leaf-list value {type string;}}leaf probe {type string;}}"
+            "rpc r {input {leaf-list ll {type string;}}}}";
     if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&ctx) ||
             lys_parse_mem(ctx,text,LYS_IN_YANG,&module) || lyd_new_inner(NULL,module,"c",0,&root))return 102;
     for(unsigned i=0;i<n;++i) {
@@ -82,7 +91,27 @@ int main(int argc,char **argv) {
     if(!ht)return 104;
     for(unsigned i=0;i<aliases;++i)if(lyht_insert_no_check(ht,&leaf,leaf->hash,NULL))return 105;
     unsigned buckets=ht->size, records=ht->used, visits=0, destination_visits=0, detached_visits=0;
-    unsigned path_visits=0;
+    unsigned path_visits=0, parse_visits=0;
+#ifdef PRODUCER_PROBE
+    struct lyd_node *rpc=NULL, *rpc_item=NULL;
+    if(lyd_new_inner(NULL,module,"r",0,&rpc))return 136;
+    for(unsigned i=0;i<n;++i) {
+        char value[32];int written=snprintf(value,sizeof value,"%08u",reverse?n-i:i);
+        if(written<0 || (size_t)written>=sizeof value || lyd_new_term(rpc,module,"ll",value,0,&rpc_item))return 137;
+    }
+    struct ly_ht *rht=((struct lyd_node_inner*)rpc)->children_ht;
+    if(!rht)return 138;
+    for(unsigned i=0;i<aliases;++i)if(lyht_insert_no_check(rht,&rpc_item,rpc_item->hash,NULL))return 139;
+    unsigned before_parse=allocations;
+    admitting=1;
+#ifdef PARSING_PROBE
+    int parse_ok=parse_inputs(rpc,1,"{}",&parse_visits);
+#else
+    int parse_ok=destination_tree(rpc,&parse_visits);
+#endif
+    admitting=0;
+    if(allocations!=before_parse || parse_ok!=(parse_visits<=4096))return 140;
+#endif
     unsigned validation_visits=0, promotion_visits=0, key_visits=0, json_allocations=0, canon_allocations=0;
     unsigned typed_allocations=0, typed_visits=0;
     unsigned mapped_visits=0, mapped_allocations=0, numeric_fields=0;
@@ -238,12 +267,12 @@ int main(int argc,char **argv) {
 ''' if guarded else '/* Main has no candidate-admission traversal. */\n') + r'''
     admitting=0;
     if(printf("{\"nodes\":%u,\"aliases\":%u,\"reverse\":%d,\"buckets\":%u,\"records\":%u,"
-           "\"path_visits\":%u,\"numeric_fields\":%u,\"mapped_ok\":%d,\"mapped_visits\":%u,\"mapped_allocations\":%u,"
+           "\"path_visits\":%u,\"parse_visits\":%u,\"numeric_fields\":%u,\"mapped_ok\":%d,\"mapped_visits\":%u,\"mapped_allocations\":%u,"
            "\"meta_ok\":%d,\"meta_visits\":%u,\"meta_allocations\":%u,\"live_checks\":%u,\"retired_checks\":%u,"
            "\"validation_visits\":%u,\"promotion_visits\":%u,\"key_visits\":%u,\"json_allocations\":%u,\"canon_allocations\":%u,\"typed_allocations\":%u,\"typed_visits\":%u,"
            "\"visits\":%u,\"destination_visits\":%u,\"detached_visits\":%u,\"allocations\":%u,\"accepted\":%d,\"destination_ok\":%d,"
            "\"duplicate_ok\":%d,\"attach_ok\":%d,\"change_ok\":%d,\"unlink_ok\":%d,\"detach_ok\":%d,\"validate_ok\":%d}\n",
-           n,aliases,reverse,buckets,records,path_visits,numeric_fields,mapped_ok,mapped_visits,mapped_allocations,
+           n,aliases,reverse,buckets,records,path_visits,parse_visits,numeric_fields,mapped_ok,mapped_visits,mapped_allocations,
            meta_ok,meta_visits,meta_allocations,live_checks,retired_checks,
            validation_visits,promotion_visits,key_visits,json_allocations,canon_allocations,typed_allocations,typed_visits,
            visits,destination_visits,detached_visits,allocations-json_allocations-canon_allocations-typed_allocations-mapped_allocations-meta_allocations,accepted,destination_ok,
@@ -255,6 +284,7 @@ int main(int argc,char **argv) {
             binary = work / label
             command = ['gcc', '-DNR_UNMODIFIED', '-DNDEBUG', '-O2', '-std=c11', '-Dlys_find_child=nr_entry_find_child',
                        *(['-DPRODUCER_PROBE'] if producer else []),
+                       *(['-DPARSING_PROBE'] if parsing else []),
                        '-Wl,--wrap=free,--wrap=malloc,--wrap=calloc,--wrap=realloc',
                        *(['-Wl,--wrap=lyht_remove,--wrap=lyht_remove_with_resize_cb,--wrap=lyht_find_next,--wrap=lyht_find_next_with_collision_cb']
                          if '__wrap_lyht_remove_with_resize_cb' in source else []),
@@ -301,6 +331,7 @@ int main(int argc,char **argv) {
                     destination = min(4097, expected + 2 + n + 1) if guarded else 0
                     assert sample['destination_visits'] == destination, sample
                     assert sample['path_visits'] == (min(4097, destination + 3) if producer else 0), sample
+                    assert sample['parse_visits'] == (min(4097, destination + n*parsing) if producer else 0), sample
                     assert sample['detached_visits'] == (3*n if guarded and n >= 64 and not aliases else 0), sample
                     remaining = 4096 - sample['destination_visits']
                     assert sample['destination_ok'] == int(remaining >= 0), sample

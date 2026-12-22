@@ -30,7 +30,7 @@ def requests(script, *, directives=None):
             continue
         # These native commands pass the remainder to a parser. Whitespace
         # inside a JSON/XML/YANG string is data, unlike token separators.
-        limit = 2 if fields[0] in ('parse', 'parse-xml') else 1 if fields[0] in ('context', 'context-keyless') else -1
+        limit = 4 if fields[0] == 'parse-op' else 2 if fields[0] in ('parse', 'parse-xml') else 1 if fields[0] in ('context', 'context-keyless') else -1
         if limit < 0:
             result.append(fields)
         else:
@@ -88,7 +88,7 @@ INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I', 'U', 'fr
     'free-root', 'rewind', 'validate', 'check-handle', 'print', 'find-next-loop', 'opaq-find')}
 INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'equal', 'null-reads', 'instance', 'record')}
 INPUTS |= {k: (2, 3) for k in ('dup', 'dup-to-context')}
-INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key', 'key-step')}
+INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key', 'key-step', 'parse-op')}
 INPUTS |= {k: (1, 2, 3) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'record-as')}
 INPUTS |= {'any-text': (1,), 'any-copy': (1, 2), 'prefix-replace': (1, 2)}
 INPUTS['frontier'] = (1, 2, 3, 4, 5)
@@ -104,7 +104,7 @@ MIN_ARGUMENTS |= {k: 2 for k in ('any-text', 'any-copy', 'prefix-replace', 'new'
     'instance', 'opaq-find', 'schema', 'null-reads', 'opaque-invalid-xml', 'insert', 'remove',
     'read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
 MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop', 'key-step')}
-MIN_ARGUMENTS |= {k: 4 for k in ('new-path', 'repeat-key', 'term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
+MIN_ARGUMENTS |= {k: 4 for k in ('parse-op', 'new-path', 'repeat-key', 'term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
 MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0, 'read-cursor': 1}
 assert MIN_ARGUMENTS.keys() == COMMANDS
 MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'context-keyless': 1,
@@ -113,7 +113,7 @@ MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'contex
 
 UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
     'new-path': (1, 2), 'repeat-key': (1, 2), 'list': (1, 2), 'opaque': (1, 2), 'opaque-invalid-xml': (1, 2),
-    'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,),
+    'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,), 'parse-op': (1, 2, 3),
     'child': (1, 2, 3), 'key-step': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
     'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2),
     'free': (1, 2), 'free-root': (1, 2)}
@@ -122,7 +122,7 @@ TOKEN_LIMITS = {'any-text': {2: 255}, 'read-cursor': {1: 79}, 'root': {2: 79}, '
 TOKEN_LIMITS |= {k: {3: 79, 4: 255} for k in ('new-path', 'repeat-key')}
 TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
 OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'opaque', 'opaque-invalid-xml', 'dup',
-    'dup-to-context', 'parse', 'parse-xml', 'child', 'rewind', 'validate'))
+    'dup-to-context', 'parse', 'parse-xml', 'parse-op', 'child', 'rewind', 'validate'))
 PREPARED_OUTPUTS = OUTPUT_COMMANDS - {'rewind', 'validate'}
 REUSE_OPERANDS = {'term': 6, 'insert': 4}
 
@@ -166,6 +166,7 @@ def request_contract(fields):
     if command == 'equal': assert int(fields[3]) <= 7, 'unsupported comparison flags'
     if command == 'read-cursor':
         assert fields[1] in ('stay', 'prev', 'next', 'first', 'run', 'saved'), 'invalid cursor action'
+    if command == 'parse-op': assert 1 <= int(fields[3]) <= 6, 'invalid parse mode'
     if command == 'child': assert int(fields[3]) < 4096, 'child traversal limit'
     if command in COPY_COMMANDS: assert int(fields[4]) <= 127, 'unsupported duplication flags'
     if command == 'new':
@@ -1537,7 +1538,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     assert not n['source'], 'unexpected allocation source'
                 if creator in ('any-text', 'any-copy'):
                     assert n['attempt'] == 0, 'unexpected any allocation attempt'
-                if creator in ('dup', 'dup-to-context', 'parse', 'parse-xml', 'opaque-invalid-xml', 'new-path', 'repeat-key', 'key-step', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
+                if creator in ('dup', 'dup-to-context', 'parse', 'parse-xml', 'opaque-invalid-xml', 'new-path', 'repeat-key', 'key-step', 'parse-op', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
                     assert n['attempt'] == int(fields[1]), 'wrong allocation attempt'
             origin = (*creation, n['source'], n['attempt'])
             assert provenance.setdefault(g, origin) == origin, 'mutable provenance'
@@ -1699,7 +1700,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 assert row['output_handle'] == h and row['output_generation'] == bs[h]['generation'], 'binding differs from returned pointer'
                 g = bs[h]['generation']
                 if row['rc'] == 0:
-                    assert g or event in ('parse', 'parse-xml', 'validate'), 'invalid returned binding'
+                    assert g or event in ('parse', 'parse-xml', 'parse-op', 'validate'), 'invalid returned binding'
                     if g: assert nodes[g]['alive'], 'invalid returned binding'
                 if g and event in ('root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
                     assert nodes[bs[h]['generation']]['creation_operation'] == operation, 'returned wrong incarnation'
@@ -1797,10 +1798,27 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 assert src and nodes[src]['alive'] and nodes[src]['schema_identity'] == nodes[g]['schema_identity'], 'wrong RB owner'
         if command:
             assert hash_pair is None, 'incomplete producer hash'
-            if event in ('new-path', 'repeat-key', 'key-step'):
+            if event in ('new-path', 'repeat-key', 'key-step', 'parse-op'):
                 assert 0 < row['visits'] <= 4096, 'invalid producer visits'
                 if project: normalized[operation, 'producer.visits'] = [row['visits']]
-                if event == 'key-step':
+                if event == 'parse-op':
+                    mode = int(fields[3])
+                    parent = completed_bindings[int(fields[2])]['generation']
+                    n = completed_nodes[parent]
+                    assert n['nodetype'] == (16 if mode == 6 else 256) and n['context'], 'wrong parse parent'
+                    if mode == 6:
+                        assert operation == len(req) and fields[4] == '<k xmlns="urn:m">B</k>', 'invalid key cleanup'
+                    else:
+                        assert not n['parent'], 'not an RPC root'
+                    result = row['output_generation']
+                    envelope = {3: 'input', 4: 'input', 5: 'rpc-reply'}.get(mode)
+                    if result:
+                        out = nodes[result]
+                        assert envelope and out['alive'] and out['creation_operation'] == operation
+                        assert out['id'] == int(fields[1]) and not out['parent'] and out['opaque_name'] == argument(envelope)
+                    else:
+                        assert row['rc'] or not envelope, 'missing operation envelope'
+                elif event == 'key-step':
                     if operation == 3:
                         assert len(req) <= 6 and not directives and all(f[0] == event for f in req[2:]), 'invalid key-step suffix'
                     assert 3 <= operation <= 6 and req[2][0] == event, 'invalid key-step setup'

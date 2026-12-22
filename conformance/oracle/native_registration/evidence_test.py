@@ -25,7 +25,7 @@ MANDATORY_INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'null-rea
 MANDATORY_INPUTS |= {'prefix-replace': (1, 2), 'any-copy': (1,), 'any-text': (1,)}
 MANDATORY_INPUTS |= {'record-as': (1, 2, 3), 'frontier': (1, 2, 3, 4, 5), 'child': (2,),
                      'dup': (2,), 'dup-to-context': (2,), 'instance': (2,)}
-MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key', 'key-step')}
+MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key', 'key-step', 'parse-op')}
 
 
 def timed_out(signum, frame):
@@ -396,6 +396,7 @@ KEY_SETUP = ('context module m {yang-version 1.1;namespace urn:m;prefix m;contai
              'list i {key K;ordered-by user;leaf K {type string;}}}}\nroot 1 c\nlist 2 1 i A\n')
 BYTE_REQUESTS = (
     ('any-value', 'context module m {yang-version 1.1;namespace urn:m;prefix m;anyxml b;}\nparse 1 {"m:b":"old"}\nany-text 1 @\n', 0),
+    ('parse-op-value', 'root 1 r\nparse-op 2 1 1 {"a":"@"}\n', 0),
     ('path-name', 'root 1 c\nnew-path 2 1 @ A\n', 4),
     ('path-value', 'root 1 c\nnew-path 2 1 p @\n', 0),
     ('repeat-name', KEY_SETUP + 'repeat-key 3 2 @ B\n', 4),

@@ -297,14 +297,14 @@ func candidateMatrix(out []byte) error {
 		nodes, aliases, reverse int
 	}
 	want := map[coordinate]bool{}
-	for _, revision := range []string{"main", "producer-main", "head"} {
+	for _, revision := range []string{"main", "producer-main", "parsing-main", "head"} {
 		for _, n := range [][2]int{{16, 0}, {64, 0}, {256, 0}, {16, 32}, {64, 128}, {256, 508}, {256, 509}, {256, 510}, {256, 512}, {252, 516}, {253, 515}, {254, 514}, {256, 637}, {256, 638}, {1024, 0}} {
 			for reverse := range 2 {
 				want[coordinate{revision, n[0], n[1], reverse}] = true
 			}
 		}
 	}
-	fields := strings.Fields(`nodes aliases reverse buckets records path_visits
+	fields := strings.Fields(`nodes aliases reverse buckets records path_visits parse_visits
 numeric_fields mapped_ok mapped_visits mapped_allocations meta_ok meta_visits
 meta_allocations live_checks retired_checks validation_visits promotion_visits key_visits
 json_allocations canon_allocations typed_allocations typed_visits visits destination_visits
@@ -333,10 +333,15 @@ change_ok unlink_ok detach_ok validate_ok`)
 			size *= 2
 		}
 		path := 0
-		if key.revision == "head" {
+		parse := 0
+		if key.revision == "parsing-main" || key.revision == "head" {
+			parse = counts["destination_visits"]
+			if key.revision == "head" {
+				parse = min(4097, parse+key.nodes)
+			}
 			path = min(4097, counts["destination_visits"]+3)
 		}
-		if counts["buckets"] != size || counts["records"] != records || counts["path_visits"] != path || counts["allocations"] != 0 {
+		if counts["buckets"] != size || counts["records"] != records || counts["path_visits"] != path || counts["parse_visits"] != parse || counts["allocations"] != 0 {
 			return fmt.Errorf("invalid work cell %+v", key)
 		}
 	}

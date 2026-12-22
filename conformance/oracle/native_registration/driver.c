@@ -665,7 +665,7 @@ static void snapshot_args(const char *event, const void *node, const struct ly_h
     if(working_rb && !unsafe_snapshot)number(j,"working_rb_root",identity(working_rb->dnode));
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
-    if(!strcmp(event,"any-text") || !strcmp(event,"any-copy") || !strcmp(event,"prefix-replace") || !strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step"))number(j,"visits",producer_visits);
+    if(!strcmp(event,"any-text") || !strcmp(event,"any-copy") || !strcmp(event,"prefix-replace") || !strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step") || !strcmp(event,"parse-op"))number(j,"visits",producer_visits);
     number(j,"node_count",identity_count);number(j,"table_count",table_identity_count);
 #ifdef NR_UNMODIFIED
     cJSON_AddStringToObject(j,"allocation_scope","survivors-and-observed-frees");
@@ -1306,6 +1306,23 @@ static int producer_inputs(const struct lyd_node *parent, const char *path, int 
     int valid=candidate_tree(parent,0,&walk);
     *visits=walk.visits;
     return valid;
+}
+
+/* The parser can select an existing leader both on insertion and on
+ * error cleanup. Restrict key refusal to one terminal XML control with
+ * the same parent and prefix requirements as repeat-key. */
+static int parse_inputs(const struct lyd_node *parent, unsigned mode, const char *text, unsigned *visits)
+{
+    if(mode==6) {
+        return !strcmp(text,"<k xmlns=\"urn:m\">B</k>") &&
+                producer_inputs(parent,"k",1,visits) && !strcmp(parent->schema->module->ns,"urn:m");
+    }
+    *visits=0;
+    if(!node_kind(parent,LYS_RPC) || lyd_parent(parent) || LYD_CTX(parent)!=ctx)return 0;
+    for(const struct lyd_node *n=lyd_child(parent);n;n=n->next) {
+        if(++*visits>4096 || !n->schema || lysc_data_parent(n->schema)!=parent->schema)return 0;
+    }
+    return destination_tree(parent,visits);
 }
 
 /* A parsed two-key instance supplies the exact compiled leaves and values.
@@ -2224,7 +2241,7 @@ static const struct request_format {
     {"new",2,"uu"}, {"root",2,"un"}, {"term",4,"uunvuu"}, {"list",4,"uunv"},
     {"new-path",4,"uunv"}, {"repeat-key",4,"uunv"}, {"key-step",3,"uuu"},
     {"opaque",4,"uunv"}, {"opaque-invalid-xml",2,"uu"}, {"frontier",5,"uuuuum"},
-    {"parse",2,"up"}, {"parse-xml",2,"up"}, {"context",0,"p"}, {"context-keyless",0,"p"},
+    {"parse-op",4,"uuup"}, {"parse",2,"up"}, {"parse-xml",2,"up"}, {"context",0,"p"}, {"context-keyless",0,"p"},
     {"any-copy",2,"uu"}, {"any-text",2,"uv"}, {"prefix-replace",2,"uu"},
     {"dup",4,"uuuu"}, {"dup-to-context",4,"uuuu"}, {"child",3,"uuu"},
     {"unlink",1,"u"}, {"detach-siblings",1,"u"}, {"attach",2,"uu"}, {"before",2,"uu"},
@@ -2481,7 +2498,7 @@ int main(int argc, char **argv)
             if(!cmd[1] && !((terminal || probe.list)?reuse_comment(cursor,1):reuse_directive(cursor)))return 4;
             continue;
         }
-        int step=!strcmp(cmd,"key-step");
+        int step=!strcmp(cmd,"key-step"), parsing=!strcmp(cmd,"parse-op");
         if(terminal || (probe.list && !step))return 4;
         struct request request={0};
         if(!command_arguments(cmd,cursor,&request))return 4;
@@ -2493,6 +2510,8 @@ int main(int argc, char **argv)
         int moving=!strcmp(cmd,"read-cursor");
         int repeat=!strcmp(cmd,"repeat-key"), path=!strcmp(cmd,"new-path");
         if((path || repeat) && (!available_output(a) || !b || b>=4096 || !producer_syntax(name,repeat)))return 4;
+        if(parsing && (!available_output(a) || !b || b>=4096 || !c || c>6 ||
+                reuse_target || reuse_reserved || table_reuse_target || table_reuse_reserved))return 4;
         if(!pending_inputs(cmd,b,fields,d))return 4;
         int selecting=!moving && !strncmp(cmd,"read-",5);
         unsigned retired=0;
@@ -2510,7 +2529,7 @@ int main(int argc, char **argv)
         rc=LY_SUCCESS;
         if(retired && !require_handle(retired))return 4;
         /* Movement uses live physical links, never retained table records. */
-        if(!moving && tombstoned_occurrence() && (!strcmp(cmd,"any-text") || !strcmp(cmd,"any-copy") || !strcmp(cmd,"prefix-replace") || path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
+        if(!moving && tombstoned_occurrence() && (!strcmp(cmd,"any-text") || !strcmp(cmd,"any-copy") || !strcmp(cmd,"prefix-replace") || parsing || path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
         if(!strcmp(cmd,"new")) {
             if(a>32768 || (a&(a-1)) || b>1)return 4;
             if(generic) {
@@ -2645,6 +2664,19 @@ int main(int argc, char **argv)
         else if(!strcmp(cmd,"before")) {if(a>=4096||b>=4096||!require_handle(a)||!require_handle(b)||(nodes[b]->schema&&!node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST)))return 4;if(!before_inputs(nodes[a],nodes[b]))return 4;rc=lyd_insert_before(nodes[a],nodes[b]);}
         else if(!strcmp(cmd,"detach-siblings")) {if(a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],1))return 4;rc=lyd_unlink_siblings(nodes[a]);}
         else if(!strcmp(cmd,"change")) {if(a>=4096||!require_kind(a,LYD_NODE_TERM)||!change_inputs(nodes[a]))return 4;rc=lyd_change_term(nodes[a],value);}
+        else if(parsing) {
+            if(!require_handle(b) || !parse_inputs(nodes[b],c,request.payload,&producer_visits) ||
+                    !prepare_output(a))return 4;
+            LYD_FORMAT format=(c==1 || c==3)?LYD_JSON:LYD_XML;
+            enum lyd_type type=c==5?LYD_TYPE_REPLY_NETCONF:
+                    (c==3 || c==4)?LYD_TYPE_RPC_RESTCONF:LYD_TYPE_RPC_YANG;
+            struct ly_in *in=NULL;
+            if(ly_in_new_memory(request.payload,&in))return 91;
+            creating=1;pending_script=a;
+            rc=lyd_parse_op(ctx,nodes[b],in,format,type,LYD_PARSE_STRICT,&nodes[a],NULL);
+            ly_in_free(in,0);
+            if(c==6)terminal=1;
+        }
         else if(!strcmp(cmd,"parse")) {
             uint32_t options;
             if(!a || a>=4096 ||
