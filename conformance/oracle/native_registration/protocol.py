@@ -9,6 +9,7 @@ if not __debug__:
 # libyang v5.8.6 tree_data.h:LYD_NODE_INNER / LYD_NODE_TERM.
 INNER_NODE_TYPES = 0x0711
 TERM_NODE_TYPES = 0x000c
+ANY_NODE_TYPES = (0x20, 0x60)
 
 
 def record(value, required, optional=None):
@@ -120,11 +121,13 @@ def node_fields(read_context, module, schema, nodetype, sorted_metadata, bound):
     if schema:
         fields |= {'nodetype': int, 'key': bool, 'schema': native_bytes, 'schema_identity': int}
         if module: fields['module'] = native_bytes
+        if nodetype in ANY_NODE_TYPES:
+            fields |= {'first': int, 'tail': int, 'value': opaque_bytes, 'hints': int}
         if nodetype & TERM_NODE_TYPES: fields['value'] = native_bytes
         if nodetype & INNER_NODE_TYPES: fields |= {'first': int, 'tail': int, 'table': table}
     else:
         fields |= {'first': int, 'tail': int, 'prefix_format': int, 'prefix_bound': bool,
-                   'opaque_name': opaque_name, 'opaque_module': opaque_bytes, 'opaque_prefix': opaque_bytes, 'opaque_value': native_bytes}
+                   'hints': int, 'opaque_name': opaque_name, 'opaque_module': opaque_bytes, 'opaque_prefix': opaque_bytes, 'opaque_value': native_bytes}
         if bound:
             fields['prefixes'] = array(required_record({'prefix': opaque_bytes, 'uri': native_bytes}))
     if sorted_metadata:
@@ -141,6 +144,9 @@ def node(value, read_context, module):
         return
     fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), encoded('lyds_tree') in value.get('metadata', []), value.get('prefix_bound') is True)
     fields(value)
+    if 'hints' in value: assert 0 <= value['hints'] <= 0xffffffff, 'invalid hints'
+    if value.get('nodetype') in ANY_NODE_TYPES:
+        assert not value['first'] or value['value'] is None, 'dual any representation'
     if 'prefix_bound' in value:
         assert value['prefix_format'] in (3, 4), 'invalid opaque format'
         if value['prefix_bound']:
@@ -185,7 +191,7 @@ RESULTS['read.selection.value']['value'] = opaque_bytes
 RESULTS['read.selection.opaque']['name'] = opaque_name
 
 COMMANDS = frozenset(('new', 'root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'frontier', 'opaque', 'opaque-invalid-xml',
-    'dup', 'dup-to-context', 'unlink', 'attach', 'before', 'detach-siblings', 'change', 'parse',
+    'any-copy', 'any-text', 'prefix-replace', 'dup', 'dup-to-context', 'unlink', 'attach', 'before', 'detach-siblings', 'change', 'parse',
     'parse-xml', 'context', 'context-keyless', 'child', 'record', 'record-as', 'insert', 'remove',
     'I', 'U', 'free', 'free-root', 'validate', 'check-handle', 'dump', 'find-next-loop', 'schema',
     'instance', 'opaq-find', 'null-reads', 'read-schema', 'read-instance', 'read-value',
@@ -249,7 +255,7 @@ def shape(row, snapshot, read_context):
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}
-        if event in ('new-path', 'repeat-key', 'key-step'): required['visits'] = int
+        if event in ('new-path', 'repeat-key', 'key-step', 'any-text', 'any-copy', 'prefix-replace'): required['visits'] = int
         if read_context: required['modules'] = array(module)
         else: optional['modules'] = array(module)
         record(row, required, optional)
@@ -269,7 +275,7 @@ SNAPSHOTS = COMMANDS | (BOUNDARIES - {'boundary.tombstoned-handle'}) | frozenset
     name + phase for name in OBSERVER_FUNCTIONS for phase in ('.before', '.after')) | frozenset((
     'driver.ready.actual-children-callback', 'table.allocate', 'table.retire', 'node.retiring', 'node.free',
     'producer.hash.before', 'producer.hash.after', 'producer.value.before', 'producer.value.after',
-    'producer.rb.select', 'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
+    'producer.rb.select', 'any.cleared', 'any.adopt', 'dup.hash.final', 'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
     'prefix.replace.after', 'merge2.back.no-successor', 'merge2.among.exhausted-forward',
     'merge2.among.successor-schema', 'remote.nonlast.before', 'remote.last.before'))
 

@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;list i {key k;leaf k {type string;}}}
+parse-xml 1 <a xmlns="urn:m"><i><k>A</k><k>B</k></i></a>
+dup 4 1 0 0
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;list i {key k;leaf k {type string;}}}
+parse-xml 1 <a xmlns="urn:m"><i><k>A</k><k>B</k></i></a>
+dup-to-context 4 1 0 1
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;list i {key k;leaf k {type string;}}}
+parse-xml 1 <a xmlns="urn:m"><i><k>A</k><k>B</k></i></a>
+parse 2 {"m:a":{}}
+any-copy 2 1
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;list i {key k;leaf k {type string;}}}
+parse 1 {"m:a":{}}
+any-copy 1 1
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;list i {key k;leaf k {type string;}}}
+parse 1 {"m:a":{}}
+opaque 2 0 u q
+any-copy 1 2
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;list i {key k;leaf k {type string;}}}
+parse 1 {"m:a":{}}
+any-copy 1 4096
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {anyxml b;}}
+parse 1 {"m:c":{"b":"text"}}
+child 2 1 0
+child 3 1 0
+any-copy 2 3
+
+context
+opaque 1 0 u x
+any-text 1 text
+
+context
+opaque 1 0 u x
+any-copy 1 0
+
+context
+opaque 1 0 u x
+prefix-replace 1 1
+
+context
+opaque 1 0 u x
+opaque 2 0 v y
+prefix-replace 1 2
+
+context
+opaque 1 0 u x
+context
+opaque 2 0 u y
+prefix-replace 1 2
+
+context
+opaque 1 0 u x
+opaque-invalid-xml 2 0
+prefix-replace 1 2
+
+context
+opaque 1 0 u x
+root 2 c
+prefix-replace 1 2
+
+context
+opaque 1 0 u x
+opaque 2 0 u y
+opaque 3 2 u z
+prefix-replace 1 2
+
+context
+opaque 1 0 u x
+opaque 2 0 u y
+opaque 3 2 u z
+prefix-replace 1 3
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf a {type string;}leaf z {type string;}leaf b {type string;}}}
+root 1 c
+term 2 1 a A
+term 3 1 b B
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf a {type string;}leaf z {type string;}}}
+root 4 c
+term 5 4 z Z
+dup-to-context 6 2 4 0
+print 4
+dup-to-context 7 3 4 0

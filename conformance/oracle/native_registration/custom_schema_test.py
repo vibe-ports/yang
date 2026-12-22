@@ -125,6 +125,7 @@ def precondition_sweep(driver, plain):
         'read-value': 'read-value {a} {b} {c}',
         'read-opaque': 'read-opaque {a} {b} {c} u',
         'frontier': 'frontier {a} {b} 2 12 22',
+        'any-copy': 'any-copy {a} {b}', 'prefix-replace': 'prefix-replace {a} {b}',
     }
     assert set(templates) == {cmd for cmd, positions in INPUTS.items() if len(positions) > 1}
     def expected(command, a, b, c):
@@ -154,6 +155,9 @@ def precondition_sweep(driver, plain):
             return bool(b and (not c or kind(c) == 1) and
                         (command not in ('read-schema', 'read-run', 'read-value') or kind(b) != 3) and
                         (command != 'read-instance' or comparable(a, b)))
+        # No any node and only one detached opaque per context. The
+        # matching singleton and payload controls live in cases/copy.
+        if command in ('any-copy', 'prefix-replace'): return False
         if command == 'frontier': return False  # existing p cannot be abandoned
         raise AssertionError(command)
 
@@ -263,10 +267,13 @@ def admission_sweep(driver, plain):
         'read-run': ('read-run 4 5 2', True),
         'read-value': ('read-value 4 5 2', True), 'read-opaque': ('read-opaque 6 7 2 u', True),
         'frontier': ('frontier 2 4 5 8 9', False),
+        'prefix-replace': ('prefix-replace 6 7', False), 'any-copy': ('any-copy 2 3', False),
     }
     assert set(aliases) == {cmd for cmd, positions in INPUTS.items() if len(positions) > 1}
-    for command, accepted in aliases.values():
-        check(prefix, command, accepted)
+    any_alias = ('context module m {yang-version 1.1;namespace urn:m;prefix m;container c {anyxml b;}}\n'
+                 'parse 1 {"m:c":{"b":"text"}}\nchild 2 1 0\nchild 3 1 0\n')
+    for name, (command, accepted) in aliases.items():
+        check(any_alias if name == 'any-copy' else prefix, command, accepted)
     # Output/input aliases and optional historical reuse handles complete the
     # protocol inventory beyond INPUTS (which lists live inputs only).
     outputs = ('term 3 2 p A', 'list 3 2 i A', 'opaque 3 2 u A',

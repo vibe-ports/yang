@@ -304,10 +304,10 @@ func TestNativeCustomSchemaSweep(t *testing.T) {
 	if err := json.Unmarshal(out, &summary); err != nil || !summary.Passed || summary.Names != 21 || summary.Kinds != 9 || summary.Skips != 0 || summary.Valid != 470 || summary.Rejected != 672 || summary.Runs != 2284 {
 		t.Fatalf("incomplete sweep: %v, %s", err, out)
 	}
-	if p := summary.Preconditions; p.Contexts != 3 || p.Commands != 18 || p.Valid != 792 || p.Rejected != 2938 || p.Runs != 7720 || p.Skips != 0 {
+	if p := summary.Preconditions; p.Contexts != 3 || p.Commands != 20 || p.Valid != 792 || p.Rejected != 3338 || p.Runs != 8520 || p.Skips != 0 {
 		t.Fatalf("incomplete input validation sweep: %+v", p)
 	}
-	if a := summary.Admission; a.Aliased != 16 || a.Outputs != 5 || a.Historical != 4 || a.SourceKinds != 9 || a.DestinationKinds != 10 || a.Ancestries != 3 || a.Valid != 110 || a.Rejected != 764 || a.Runs != 3496 || a.Skips != 0 {
+	if a := summary.Admission; a.Aliased != 18 || a.Outputs != 5 || a.Historical != 4 || a.SourceKinds != 9 || a.DestinationKinds != 10 || a.Ancestries != 3 || a.Valid != 110 || a.Rejected != 768 || a.Runs != 3512 || a.Skips != 0 {
 		t.Fatalf("incomplete destination/alias sweep: %+v", a)
 	}
 	t.Logf("%s", out)

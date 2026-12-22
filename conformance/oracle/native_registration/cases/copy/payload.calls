@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;anyxml b;container c {leaf p {type string;}leaf q {type string;}leaf r {type string;}leaf s {type string;}}}
+parse-xml 1 <a xmlns="urn:m"><c><p>P</p><q>Q</q><r>R</r><s>S</s></c><u xmlns:p="urn:m">p:x</u></a>
+dup 2 1 0 0
+context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;}
+dup-to-context 3 1 0 2
+parse 4 {"m:a":{}}
+any-copy 4 1
+free 1
+print 2
+print 3
+print 4
+any-copy 4 0
+free-root 3

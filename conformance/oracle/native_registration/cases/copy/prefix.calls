@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context
+parse-xml 1 <u xmlns="urn:m" xmlns:p="urn:m">p:x</u>
+parse-xml 2 <u xmlns="urn:m" xmlns:q="urn:m">q:y</u>
+prefix-replace 1 2
+prefix-replace 1 2
+free 2
+dup 3 1 0 0
+opaque 4 0 u m:y
+equal 1 4 0
+equal 4 1 0
+opaque 5 0 u m:z
+prefix-replace 1 5
+prefix-replace 5 3
+equal 5 3 0
+equal 3 5 0
+parse-xml 6 <m:u xmlns:m="urn:m">plain</m:u>
+prefix-replace 1 6
+free 6
+dup 7 1 0 0
+print 7
+parse-xml 8 <u xmlns="urn:m" xmlns:p0="urn:m" xmlns:p1="urn:m" xmlns:p2="urn:m" xmlns:p3="urn:m" xmlns:p4="urn:m" xmlns:p5="urn:m" xmlns:p6="urn:m" xmlns:p7="urn:m" xmlns:p8="urn:m" xmlns:p9="urn:m">p0:x/p1:x/p2:x/p3:x/p4:x/p5:x/p6:x/p7:x/p8:x/p9:x</u>
+context
+dup-to-context 9 8 0 0
+free 8
+print 9

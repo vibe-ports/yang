@@ -85,7 +85,7 @@ func (p *nativeIdentityEvidence) check(script string, rows []json.RawMessage) er
 		if op != 0 && !boundary && strings.Contains(event, ".") {
 			continue
 		}
-		if event == "new-path" || event == "repeat-key" || event == "key-step" {
+		if event == "new-path" || event == "repeat-key" || event == "key-step" || event == "any-text" || event == "any-copy" || event == "prefix-replace" {
 			visits, err := take(op, "producer.visits")
 			if err != nil || len(visits) != 1 || visits[0] != float64(row.Visits) || row.Visits < 1 || row.Visits > 4096 {
 				return fmt.Errorf("wrong producer visits at %d", op)
@@ -225,7 +225,8 @@ func (r nativeProjectionRow) checkRefs(old, current map[int]any, live any) error
 				return fmt.Errorf("wrong unsafe state")
 			}
 		} else {
-			if !ok || len(payload) != 23 {
+			_, hints := node["hints"]
+			if !ok || !hints && len(payload) != 23 || hints && (len(payload) != 24 || payload[23] != node["hints"]) {
 				return fmt.Errorf("invalid projected allocation payload")
 			}
 			for i, k := range [...]string{"", "module", "schema", "value", "flags", "", "", "", "", "", "", "", "", "hash", "context", "metadata", "opaque_name", "opaque_module", "opaque_prefix", "opaque_value"} {

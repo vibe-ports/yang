@@ -395,6 +395,15 @@ void __wrap_free(void *ptr)
     }
 }
 
+/* lyd_child deliberately skips an any value. Only lifetime and copy
+ * walks cross this edge. Never admit a payload root as a handle. */
+static const struct lyd_node *owned_child(const struct lyd_node *n)
+{
+    if(n->schema && (n->schema->nodetype&LYD_NODE_ANY))
+        return ((const struct lyd_node_any *)n)->child;
+    return lyd_child(n);
+}
+
 #ifdef NR_UNMODIFIED
 /* The control has no constructor hooks. Discover all surviving allocations at
  * each public boundary, before handles, table records or node_json use them.
@@ -419,7 +428,7 @@ static void discover(const struct lyd_node *node, unsigned *visits)
     }
     discover((const struct lyd_node *)node->parent,visits);
     discover(node->prev,visits);
-    discover(lyd_child(node),visits);
+    discover(owned_child(node),visits);
     discover(node->next,visits);
 }
 
@@ -613,10 +622,19 @@ static cJSON *node_json(unsigned i)
         bytes_or_null(j,"opaque_module",o->name.module_name);
         bytes_or_null(j,"opaque_prefix",o->name.prefix);
         bytes_or_null(j,"opaque_value",o->value);
-        xml_prefixes(j,o);
+        xml_prefixes(j,o);number(j,"hints",o->hints);
         number(j,"first",identity(o->child));number(j,"tail",identity(o->child?o->child->prev:NULL));number(j,"prefix_format",o->format);cJSON_AddBoolToObject(j,"prefix_bound",o->val_prefix_data!=NULL);}
 
     if(n->schema && (n->schema->nodetype & LYD_NODE_INNER)) { const struct lyd_node_inner *in=(const void*)n; out->first=identity(in->child); number(j,"first",out->first); number(j,"tail",identity(in->child ? in->child->prev : NULL)); cJSON_AddItemToObject(j,"table",table_json(in->children_ht)); }
+    if(n->schema && (n->schema->nodetype&LYD_NODE_ANY)) {
+        const struct lyd_node_any *a=(const void*)n;
+        if(a->children_ht || (a->value && a->child))exit(90);
+        out->first=identity(a->child);
+        number(j,"first",out->first);
+        number(j,"tail",out->first && identities[out->first].alive?identity(a->child->prev):0);
+        number(j,"hints",a->hints);
+        raw_bytes_or_null(j,"value",a->value);
+    }
     cJSON *metas=cJSON_AddArrayToObject(j,"metadata"); for(const struct lyd_meta *m=n->meta;m;m=m->next) {
         if(!cJSON_AddItemToArray(metas,raw_bytes_value(m->name)))exit(91);
         if(!strcmp(m->name,"lyds_tree")) {
@@ -638,7 +656,7 @@ static void snapshot(const char *event, const void *node, const struct ly_ht *ht
     if(working_rb && !unsafe_snapshot)number(j,"working_rb_root",identity(working_rb->dnode));
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
-    if(!strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step"))number(j,"visits",producer_visits);
+    if(!strcmp(event,"any-text") || !strcmp(event,"any-copy") || !strcmp(event,"prefix-replace") || !strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step"))number(j,"visits",producer_visits);
     number(j,"node_count",identity_count);number(j,"table_count",table_identity_count);
 #ifdef NR_UNMODIFIED
     cJSON_AddStringToObject(j,"allocation_scope","survivors-and-observed-frees");
@@ -1702,6 +1720,17 @@ static int duplicate_tree(const struct lyd_node *node, const struct ly_ctx *dest
         if(!(options&LYD_DUP_NO_META) && !duplicate_metadata(node->meta,*mapped,visits))return 0;
         if(node_kind(node,LYD_NODE_TERM) && !canonical_input(*mapped,lyd_get_value(node),visits))return 0;
     }
+    if(node_kind(node,LYD_NODE_ANY)) {
+        /* lyd_any_copy_value starts a new recursive sibling copy. Neither
+         * outer flags nor the mapped parent/context cross this edge. */
+        const struct lyd_node *first=owned_child(node);
+        for(const struct lyd_node *child=first;child;child=child->next) {
+            const struct lysc_node *child_schema=NULL;
+            if(child->parent!=node || lysc_is_key(child->schema) ||
+                    !duplicate_tree(child,LYD_CTX(first),NULL,LYD_DUP_RECURSIVE,0,&child_schema,visits))return 0;
+        }
+        return 1;
+    }
     /* Native copies list keys even without RECURSIVE. Child lookups start at
      * the newly mapped parent, including when the original ancestry is absent. */
     for(const struct lyd_node *child=lyd_child(node);child;child=child->next) {
@@ -1756,6 +1785,24 @@ static int free_reuse_input(const struct lyd_node *node, const struct lyd_node *
     for(;target;target=lyd_parent(target)) {
         if(++visits>4096)return 0;
         if(node==target)return 1;
+    }
+    return 0;
+}
+
+/* Isolate the opaque value branch. No merge miss, children, siblings,
+ * destructive merge or schema selection can occur in this control. */
+static int replacement_inputs(const struct lyd_node *target, const struct lyd_node *source)
+{
+    producer_visits=2;
+    if(target==source || target->schema || source->schema || LYD_CTX(target)!=LYD_CTX(source) ||
+            target->parent || source->parent || target->next || source->next ||
+            target->prev!=target || source->prev!=source || lyd_child(target) || lyd_child(source))return 0;
+    const struct lyd_node_opaq *o=(const void*)source;
+    if(o->format==LY_VALUE_XML && !o->val_prefix_data)return 0;
+    const char *a=LYD_NAME(target), *b=LYD_NAME(source);
+    while(++producer_visits<=4096 && *a==*b) {
+        if(!*a)return 1;
+        ++a;++b;
     }
     return 0;
 }
@@ -2023,7 +2070,7 @@ static int retired_links_after_free(void)
             const struct ly_ht *ht=((const struct lyd_node_inner*)n)->children_ht;
             if(ht && !table_identities[table_identity(ht)].alive)return 1;
         }
-        const struct lyd_node *links[]={ (const struct lyd_node*)n->parent,n->prev,n->next,lyd_child(n) };
+        const struct lyd_node *links[]={ (const struct lyd_node*)n->parent,n->prev,n->next,owned_child(n) };
         for(unsigned k=0;k<sizeof links/sizeof *links;++k)
             if(links[k] && !identities[identity(links[k])].alive)return 1;
     }
@@ -2153,6 +2200,7 @@ static const struct request_format {
     {"new-path",4,"uunv"}, {"repeat-key",4,"uunv"}, {"key-step",3,"uuu"},
     {"opaque",4,"uunv"}, {"opaque-invalid-xml",2,"uu"}, {"frontier",5,"uuuuum"},
     {"parse",2,"up"}, {"parse-xml",2,"up"}, {"context",0,"p"}, {"context-keyless",0,"p"},
+    {"any-copy",2,"uu"}, {"any-text",2,"uv"}, {"prefix-replace",2,"uu"},
     {"dup",4,"uuuu"}, {"dup-to-context",4,"uuuu"}, {"child",3,"uuu"},
     {"unlink",1,"u"}, {"detach-siblings",1,"u"}, {"attach",2,"uu"}, {"before",2,"uu"},
     {"change",2,"uv"}, {"I",1,"u"}, {"U",1,"u"}, {"record",4,"uuuu"}, {"record-as",4,"uuuu"},
@@ -2437,7 +2485,7 @@ int main(int argc, char **argv)
         rc=LY_SUCCESS;
         if(retired && !require_handle(retired))return 4;
         /* Movement uses live physical links, never retained table records. */
-        if(!moving && tombstoned_occurrence() && (path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
+        if(!moving && tombstoned_occurrence() && (!strcmp(cmd,"any-text") || !strcmp(cmd,"any-copy") || !strcmp(cmd,"prefix-replace") || path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
         if(!strcmp(cmd,"new")) {
             if(a>32768 || (a&(a-1)) || b>1)return 4;
             if(generic) {
@@ -2541,6 +2589,25 @@ int main(int argc, char **argv)
             }
         }
         else if(!strcmp(cmd,"opaque")) {if(!a||a>=4096||b>=4096)return 4;if(b&&!require_parent(b))return 4;if(!prepare_output(a))return 4;creating=1;pending_script=a;rc=lyd_new_opaq(nodes[b],b?LYD_CTX(nodes[b]):ctx,name,value,NULL,"m",&nodes[a]);}
+        else if(!strcmp(cmd,"any-text") || !strcmp(cmd,"any-copy")) {
+            if(a>=4096 || b>=4096 || !require_kind(a,LYD_NODE_ANY))return 4;
+            producer_visits=1;
+            const struct lyd_node_any *src=NULL;
+            if(b) {
+                if(!require_kind(b,LYD_NODE_ANY) || nodes[a]==nodes[b])return 4;
+                const struct lysc_node *mapped=NULL;
+                if(!duplicate_tree(nodes[b],LYD_CTX(nodes[b]),NULL,0,0,&mapped,&producer_visits))return 4;
+                src=(const void*)nodes[b];
+            }
+            rc=lyd_any_copy_value(nodes[a],src?src->child:NULL,src?src->value:value,src?src->hints:0);
+        }
+        else if(!strcmp(cmd,"prefix-replace")) {
+            if(a>=4096 || b>=4096 || !require_handle(a) || !require_handle(b) ||
+                    !replacement_inputs(nodes[a],nodes[b]))return 4;
+            struct lyd_node *target=nodes[a];
+            rc=lyd_merge_tree(&target,nodes[b],0);
+            if(target!=nodes[a])return 90;
+        }
         else if(!strcmp(cmd,"dup")) {if(!a||a>=4096||b>=4096||c>=4096)return 4;if(!require_handle(b)||(c&&!require_parent(c)))return 4;if(!duplicate_inputs(nodes[b],nodes[c],LYD_CTX(nodes[b]),d)||!prepare_output(a))return 4;creating=1;pending_script=a;directed_reuse=begin_directed_reuse();rc=lyd_dup_single(nodes[b],nodes[c],d,&nodes[a]);}
         else if(!strcmp(cmd,"dup-to-context")) {
             if(!a||a>=4096||b>=4096||c>=4096||!require_handle(b)||(c&&!require_parent(c))||!duplicate_inputs(nodes[b],nodes[c],ctx,d)||!prepare_output(a))return 4;

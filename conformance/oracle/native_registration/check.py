@@ -36,7 +36,7 @@ def run(name, option="--quiet", unmodified=False):
     result = native_run(plain if unmodified else binary, instrumented=not unmodified, options=options, input=script,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25, check=False, env=env)
     suffix = (".events.unmodified" if option == "--events" else ".unmodified") if unmodified else (".first-sibling-control" if option == "--remote-watchdog" and name == "remote-last" else "")
-    if name.startswith('producer/') and not unmodified and option == '--quiet':
+    if name.startswith(('producer/', 'copy/')) and not unmodified and option == '--quiet':
         suffix = '.quiet'
     output = root / ".build" / (name + suffix + ".jsonl")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1287,6 +1287,8 @@ def main():
         cursor_controls()
         from producer_test import verify as producer_controls
         producer_controls(binary, plain, request_script, run)
+        from copy_test import verify as copy_controls
+        copy_controls(binary, plain, request_script, run)
         incremental_controls()
         from incremental_work_test import verify as incremental_work
         incremental_work()

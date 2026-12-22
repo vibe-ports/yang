@@ -575,7 +575,7 @@ func (h *nativeHarness) cleanOperationChild(t *nativeTable, n *Node, hash uint32
 func (u *producerUnit) key(sn *schema.Node) (bool, error) {
 	if sn.Parent != nil && sn.Parent.Kind == schema.List {
 		// Limit the private schema profile before any repeated prefix walk.
-		if len(sn.Parent.Keys) > 2 {
+		if len(sn.Parent.Keys) > 4 { // Four shallow keys can build a fresh table.
 			return false, errInProgress
 		}
 		for _, k := range sn.Parent.Keys {

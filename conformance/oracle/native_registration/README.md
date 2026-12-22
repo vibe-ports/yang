@@ -110,6 +110,7 @@ The complete byte-carrying output inventory is:
 | Snapshot `diagnostics[]` | `msg`, `path`, `apptag` |
 | Snapshot `logs[]` | `msg`, `path`, `schema_path` |
 | Snapshot `nodes[]` | `schema`, `module`, term `value`, `metadata[]` names |
+| Any `nodes[]` | Nullable `value` for text. Tree payloads use `first` and `tail` generations. |
 | Opaque `nodes[]` | `opaque_name`, `opaque_module`, `opaque_prefix`, `opaque_value` |
 | Bound XML `nodes[].prefixes[]` | Nullable `prefix` (null selects the default namespace), non-null `uri`. Only bound XML values have this array. An empty set emits `[]`. |
 | Separate `--value-prefix` scanner | `input` (the complete lowercase hex argument) |
@@ -131,7 +132,7 @@ consumer relaxes transport UTF-8 checks or parses/replaces native printer bytes.
 `cases/read/output-invalid-xml.calls` is the reviewer's live printer replay.
 `TestNativeOutputInvalidXML` requires successful printing and the exact `ff`
 byte in both builds. `TestNativeOutputByteEmitters` compiles output-statement
-probes for all 27 replay byte emitters against both native libraries; only the copied
+probes for all 28 replay byte emitters against both native libraries; only the copied
 argument is replaced with a 256-byte pattern containing control bytes, quotes,
 backslashes and malformed UTF-8 (`01 0a 0d 09 22 5c ff fe c0 80`). This covers fields whose native
 syntax forbids malformed UTF-8, without changing native storage or claiming
@@ -1953,8 +1954,8 @@ three-context script in both builds/modes; the named `unobserved-context-table`
 mutant restores the re-entry and must fail this test. Native library code is
 unchanged.
 
-The deterministic admission matrix covers 3 contexts and 18 commands with 792
-accepted and 2,938 refused cases (7,720 native process runs including setup
+The deterministic admission matrix covers 3 contexts and 20 commands with 792
+accepted and 3,338 refused cases (8,520 native process runs including setup
 prefixes). The Go sweep regression pins those counts and zero skips. All 62
 named refusal regressions fail on `1b41fab618c3fb6418acdc5f2df2c6f8683e4424`
 in both builds and modes with the same entry probe (248 rejecting subtests), with successful setup
@@ -2003,7 +2004,7 @@ instrumentation and pinned library algorithms are unchanged.
 The Go suite runs the full custom-schema/admission sweep once, through
 `TestNativeCustomSchemaSweep`. `TestNativeObserverEvidence` selects
 `check.py --suite core` for the independent core fixtures and their evidence
-mutants, avoiding a duplicate 7,720-process admission sweep in the same test
+mutants, avoiding a duplicate 8,520-process admission sweep in the same test
 invocation. No Go test is skipped. Standalone `check.py` defaults to `--suite all`
 and still executes both the matrix and every core fixture afresh.
 
@@ -2348,12 +2349,13 @@ are live-oracle request cases with deterministic inputs and no random seeds.
 
 ### Request validation by driver command
 
-The table covers all 47 driver commands and their libyang v5.8.6 lookup paths.
+The table covers all 50 driver commands and their libyang v5.8.6 lookup paths.
 The driver has no explicit metadata commands. Native operations can still
 update the internal `lyds_tree` metadata.
 
 | Command family | Driver command(s) | Native entry and candidate selection path | Guard status |
 | --- | --- | --- | --- |
+| G6 payload and prefix controls | `any-text`, `any-copy`, `prefix-replace` | `lyd_any_copy_value`, matched opaque branch of `lyd_merge_tree` | Check live kinds and ownership before release or replacement. See the completeness table below. |
 | G4 producer controls | `new-path`, `repeat-key` | `lyd_new_path` → `ly_path_eval_partial` → creation or cleanup. `lyd_new_term` → key completion. | Check the relative path shape and destination. Restrict repeated keys to a final, isolated insertion. See the completeness table below. |
 | G4 two-key evidence | `key-step` | `lyd_create_inner`, `lyd_unlink_tree`, `lyd_insert_after_node`, then `lyd_create_term` or `lyd_new_opaq` and `lyd_insert_node` | Require a custom context and a freshly parsed container. Check the two-key layout and the destination before unlinking. Permit at most three child appends. |
 | Insertion (parented) | `term`, `list` | `lyd_new_term`, `lyd_new_list` → `lyd_insert_node` → `lyd_find_sibling_schema` / `lyd_insert_get_next_anchor` when `parent != NULL` | Guarded (`destination_inputs(nodes[b])`) |
@@ -2437,6 +2439,13 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
+| G6 `lyd_dup_single`, `lyd_dup_single_to_ctx`, `lyd_dup_get_top_ctx`, `lyd_dup`, `lyd_dup_get_local_parent`, `lyd_find_schema_ctx`, `lyd_find_ext_ctx_nested`, `lyd_compare_schema_equal`, `lyd_compare_schema_parents_equal` | Map the outer schema in the destination context. Copy ancestors from the nearest outwards. Restrict their options to flags and metadata. Reuse an existing key by schema lookup (tree_data.c:1980–2061,2351–2544). | Keep all copy guards below. Require the exact returned generation, parent chain and key alias. | `copy/keys`, `copy/parents`, `copy/late`, G03–05, G19, G21 |
+| `lyd_dup_r`, `lyht_new`, `lyd_hash_table_val_equal`, `lyd_insert_node`, `lyd_insert_has_keys`, `lyd_hash`, `lyd_np_cont_dflt_set`, `lyd_find_sibling_schema`, `lyd_insert_hash`, `lyd_insert_hash_add` | Initialize recursive inner copies at source capacity in mode 1. Append children with LAST. Shallow lists copy only leading keys. Hash each inner after its children, before outer insertion (tree_data.c:2168–2338). | Check pre-child storage, final hash, key-triggered hash and later selection separately. Keep NO_LYDS destination checks. | `copy/capacity`, `copy/partial`, `copy/keys`, `copy/order`, G12 |
+| `lyd_any_copy_value`, `lyd_create_any_datatree`, `lyd_parse_xml`, `lyd_parse_json`, `ly_temp_log_options`, `lydict_insert`, `lydict_remove` | Supply one live any target and at most one source representation. Clear first. Empty input preserves hints. Text can become an adopted tree or remain text (tree_data_new.c:188–235,319–369). | `any-text TARGET TOKEN` uses bounded text and zero hints. `any-copy TARGET SOURCE` uses another any node or zero to clear. Reject allocation aliases before clear. | `copy/adopt`, `copy/payload`, `TestNativeCopyRefusals` |
+| `lyd_dup_siblings`, `lyd_dup_r`, `lyd_child`, `lyd_parent`, `LYD_CTX`, `lysc_is_key` | An any value owns a separate sibling forest. Copy recursively in its source context, including on shallow outer copies. The any parent has no children table (tree_data.h:893–921,1060–1077). | Follow the payload edge in discovery, copy admission and retirement only. Share 4096 visits with outer mapping. Keep ordinary child handles and nonempty any comparison excluded. | `copy/payload`, `copy/nested`, `TestNativeCopyRefusals`, existing any comparison refusals |
+| `lyd_free_siblings`, `lyd_free_`, `lyd_first_sibling`, `lyds_free_metadata`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_free_tree`, `lyd_free_subtree`, `lyht_free` | Release the prior sibling set and retire each inner table before descendants. Stop observing current fields at retirement (tree_data_free.c:213–321). | Keep generations, incoming references and retired table identities. Separate D-0065 cleanup of new copies from the native accepted prefix. | `copy/adopt`, `copy/late`, `TestNativeCopyLifetime` |
+| `ly_store_prefix_data`, `ly_dup_prefix_data`, `ly_free_prefix_data`, `lyxml_value_compare`, `lyd_compare_single_value` | Preserve ordered namespaces, including a non-null empty XML set. Rebind the resolver to the actual copy context (tree_data_common.c:1252–1425). | Check copied values and prefix transitions before and after source release. Use the existing XML and JSON byte contracts. | `copy/payload`, `copy/prefix`, `read/read-prefix-binding` |
+| `lyd_merge_tree`, `lyd_merge`, `lyd_merge_sibling_r`, `lyd_find_sibling_opaq_next`, `lyd_dup_inst_next`, `lyd_compare_single`, `lyd_child_no_keys`, `lyd_dup_inst_free`, `lyds_pool_clean` | Update a differing opaque match in source,target order (tree_data.c:2639–2691,2777–2847). XML replacement requires a source capture. | `prefix-replace TARGET SOURCE` admits distinct same-context opaque singleton roots with the same name and no children. Options zero. Observe only the matched value, hints, format and binding. | `copy/prefix`, `TestNativeCopyRefusals` |
 | G4 `lyd_new_path`, `lyd_new_path_`, `lyd_new_path_check_find_lypath`, `ly_path_eval_partial`, `lyd_new_path_create` | Supply a parent in its own context and a relative data path. Options zero. Return the first created node only on success (`tree_data_new.c:1567-1872`). | `new-path OUT PARENT PATH VALUE` accepts a single non-key leaf or a container and non-key leaf. Walk direct children from `lysc_node_child`. Exclude absolute paths, predicates, prefixes, default updates and other node kinds. | `producer/path`, `TestNativeProducerRefusals` |
 | `LYD_CTX`, `lysc_node_child`, `lysc_is_key`, `lyd_child`, `lyd_parent`, `lyd_new_list`, `lyd_new_term`, `_lyd_new_term`, `lyd_create_inner`, `lyd_create_term`, `lyd_new_opaq` | Supply live layouts and a free output handle. An attached list normally has a complete key prefix. Repeating a key changes that prefix for later consumers. | Keep ordinary `term` key refusal. `repeat-key OUT LIST NAME VALUE` accepts only the sole string key of an attached user-ordered list under a container. Check the enclosing destination and the list. End the trace after this operation. | `producer/keys`, `producer/repeat`, `TestNativeProducerRefusals` |
 | `lyd_insert_node`, `lyd_insert_has_keys`, `lys_getnext`, `lyd_hash`, `lyht_hash_multi`, `lyd_insert_hash`, `lyd_insert_hash_add` | After child insertion, only a key with a complete leading schema prefix triggers parent hash and insertion. Hash all consecutive physical keys. No parent unlink (`tree_data.c:835-842`, `tree_data_hash.c:31-84,127-204`). | Observe the saved parent and inserted key. Distinguish a stopped helper from the enclosing constructor status. Check parent records across ordinary, opaque and threshold insertions. | `producer/keys`, `producer/repeat`, `collision-build` |
@@ -3262,3 +3271,141 @@ They accepted 1824 bytes and 6 allocations for `C-empty/new-empty` and
 12896 bytes and 162 allocations for `V-change/v`. Increasing the latter
 to 163 allocations failed. Both full gate invocations remained closed.
 No sample was removed or tolerance changed.
+
+## G6 duplication and payload evidence in the test driver
+
+G6 covers design 18 rows 6b2d, 6b2a and 6b2p on private G1 and G4
+forests. G5 owns parser placement, deferred sorting, metadata publication
+and failed-parse cleanup. G6 takes completed parsed forests and namespace
+captures as inputs. It observes transfer, copying and disposal from there.
+The opaque replacement request isolates one matched value update. G8 owns
+general merge selection and child traversal. Public Go routing stays unchanged.
+
+### What the copy requests establish
+
+| Evidence | Required result |
+| --- | --- |
+| `copy/capacity`, `copy/partial` | Recursive copies start empty in mode 1 at source capacity, including after shrink and removal of the last child. A shallow container has no table. The collision value `KpfzBg==` stops the first build after three records. The outer duplicate succeeds with diagnostic 6 and registers the later child. Instance selections miss, hit, then miss. |
+| `copy/keys`, `copy/parents`, `copy/order` | A shallow four-key list builds fresh storage at the fourth key. Key completion and the final inner hash occur separately. An existing key returns the same generation. Mapped parents keep their destination context. NO_LYDS preserves the requested 4,1 order. |
+| `copy/late`, `TestNativeCopyLate` | Map the first leaf before the existing sibling. Refuse the missing second schema at native admission. Exercise late failure in the private sibling copy. D-0065 keeps the existing sibling. The refusal supplies no native verdict for the unsafe cleanup. |
+| `copy/payload`, `copy/nested` | Duplicate payload siblings recursively even for a shallow or NO_META outer copy. Keep the payload context, independent descendant tables and XML captures after source release. |
+| `copy/adopt`, `copy/suffix` | Clear the old value before conversion. Preserve hints on an empty input. Set hints last on a nonempty input. Transfer the parsed roots with their exact tables. The suffix control supplies the reverse-order unlink history at the old parent. |
+| `copy/prefix` | Replace one opaque value in source,target comparison order. Compare mixed formats in both directions. Keep a bound empty XML set distinct from absent data. Rebind eleven entries in capture order across contexts. |
+| `copy/refuse` | Require exit 4 and the exact separately replayed prefix for 17 requests. Include a second handle for the same allocation, a repeated key inside a payload, a missing schema, and unmatched or unbound operands. |
+
+`TestNativeCopyLive` compares physical child positions, node hashes, flags,
+contexts, values, active chains, free chains and later selections. Each
+invocation runs both driver builds with `--quiet` and `--events`.
+`copy_test.py` checks the intermediate sequence in the instrumented build.
+The other three runs supply independent public-boundary evidence.
+`TestNativeCursorReports` requires all eleven cases, 75 hook deletion
+controls and 17 refusals. The custom-schema sweep includes both new multi-input commands in
+the context and alias matrices. The latter covers 18 commands, 110 valid
+pairs and 768 rejected pairs in 3512 runs. An empty accepted prefix contains
+only the bootstrap snapshot and supplies no request fields.
+
+The previous driver accepted the extra physical
+key on all four shallow-copy replays.
+
+The private model uses prelinked direct schema mappings, primitive values,
+at most four list keys and at most 64 namespace entries per capture.
+The G4 journal holds each old binding until completion. A failed native
+sibling copy keeps the completed clear. A work or journal failure restores
+the old links and bindings. `TestNativeCopyRelease` checks collection after
+the last reference disappears. The model takes completed parsed values
+from a callback. It excludes parser construction, metadata copying,
+general extension mapping, general merge traversal and public dispatch.
+The driver still calls the pinned library for these native operations.
+
+### Counted work
+
+The admission probe uses the source at `a557da4c638db665044419ea917102e8502475c9`
+and the worktree. The same-context shallow copy of an anydata node used
+two visits on main because it missed the entire payload. The worktree uses
+`4 + 2*N` visits for a container with N leaf-list children. For 16, 64
+and 256 children the counts are 36, 132 and 516 in both orders. The
+wrapped malloc count stays zero. The probe verifies the exact 4096 limit
+and refusal with one fewer visit. The separate `any-copy` command pays one
+additional target visit. `TestNativeCopyAdmission` checks 13, 21 and 37
+visits on 4, 8 and 16 children in all four replays.
+
+`TestNativeCopyWork` compares the G4 insertions available on main with
+a full private recursive copy. Both start with the same initial capacity.
+The input descends. Repeated inputs use seven values. Each triple gives
+visits, charged work and allocations on linux/amd64.
+
+| Children | Repeated | G4 insertions | G6 recursive copy |
+| ---: | --- | ---: | ---: |
+| 64 | No | 3371 / 660313 / 1108 | 3831 / 815205 / 1430 |
+| 64 | Yes | 3588 / 661744 / 1110 | 4048 / 816636 / 1432 |
+| 256 | No | 13435 / 2692867 / 4474 | 15239 / 3303759 / 5756 |
+| 256 | Yes | 14406 / 2664496 / 4440 | 16210 / 3275388 / 5722 |
+
+The G4 unlink control on main and the worktree matched all visit and
+charge counts. In order of the four rows above it used 8828, 9449,
+36941 and 44660 visits. Allocations were 1221, 1226, 5262 and 5276 on
+main and 1220, 1226, 5262 and 5276 on the worktree in the single-thread run.
+
+The first targeted run on each revision exceeded the existing
+`TestNativeOrdinaryWorkBaseline/256/true` byte ceiling by 16 bytes.
+Both used 1425528 bytes, 4256 allocations, 26608 visits and 44994 charges.
+One repeat with `GOMAXPROCS=1` on each revision used 1425512 bytes.
+All twelve ordinary tuples matched. Neither run changed any ceiling.
+The selected native suites also use `GOMAXPROCS=1`.
+
+The first live model run assigned the new-node flag to parsed opaque
+fixtures. Both builds showed zero flags before duplication. The corrected
+fixture passed on replay. A temporary compiler overlay disabled inherited
+capacity, recursive payload copying, hint retention, cleanup of new
+siblings and module rebinding. The live capacity, payload and nested
+cases failed. The private late, adoption and prefix tests also failed.
+
+### G6 frozen cost measurement
+
+The first `cost.py measure` exited 1 before publication. The launcher
+retained only the tail of the failed Go run. It did not identify the
+failed subtest. One repeat captured the entire subprocess result for
+diagnosis and exited 0 with 92 scenarios and 1100 cells.
+
+Candidate SHA-256 `e87cfd2af021220d667f2629a1979929d297a65dc85e6f398b52cd70c521cbad`
+
+Compiler inputs SHA-256 `e9e2516c087c429e8ebed8c7f9445e2d6739bf0f2a519226664bd7df13024e19`
+
+Both report digests matched their files. The baseline digest stayed
+`58cd52dce5c414a6daeb0c4de66c6ab276765e875845d24fb076c3e25895aa3c`.
+These are all changed cells. Each batch contains three calls and has
+zero eligible survivors.
+
+| Scenario | Phase | Metric | Baseline and ceiling | Measured | Delta | Result |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| `J-bound/rollback-7` | Total | TotalAlloc | 81144 | 81192 | +48 | Over |
+| `J-bound/rollback-7` | Total | Mallocs | 224 | 225 | +1 | Over |
+| `J-bound/rollback-9` | Total | TotalAlloc | 132400 | 132352 | −48 | Within |
+| `J-bound/rollback-9` | Total | Mallocs | 252 | 251 | −1 | Within |
+
+All visits and charges matched. The ordinary public routes still use
+the original storage. The private Go tests supply no B proof. The 6p
+gate remains closed. The cause of the allocation variation is open.
+
+### Replay coverage and retries
+
+Save each selected Go run as JSON with both driver variables set, then
+with only `YANG_NATIVE_REGISTRATION_DRIVER` set. Run `sensitivity.py`
+as described in G4. Check for 44 live copy leaves, 68 refusal leaves
+and 12 counted admission leaves. Both runs passed 208 top-level tests
+without skips. Each also passed the 212 G4 replay leaves.
+
+The first `make ci` and `make test-oracle oracle-check` runs exited 2
+during oracle tests. They used the same pre-correction snapshot. An empty
+accepted prefix exposed an uninitialized request variable. The two new
+two-input commands also required entries in both custom-schema matrices.
+The startup checks and all 404 additional refusal pairs passed after
+correction. Each make command received one repeat.
+
+Both make repeats exited 0. The independent oracle check reported
+3236 matching cases. The build, standalone checker with both drivers,
+and G2 mutation checks exited 0. All heavy commands used the shared
+lock, UTC and linux/amd64. The container used a writable copy of the
+checkout for make because the oracle build writes a generated binary.
+The staging check required identical Git status, including all new files.
+The remaining checks used the worktree directly.

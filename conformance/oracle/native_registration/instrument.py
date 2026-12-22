@@ -85,7 +85,7 @@ replace(path, "sizeof(struct lyd_node *), lyd_hash_table_val_equal, NULL, 1);\n 
 replace(path, "    if (options & LYD_DUP_WITH_FLAGS) {", '    nr_event("node.dup.allocate", dup, NULL, 0, node);\n    if (options & LYD_DUP_WITH_FLAGS) {')
 replace(path, "            free(dup);", '            nr_event("node.free", dup, NULL, rc, NULL);\n            free(dup);')
 replace(path, "            rc = ly_dup_prefix_data(trg_ctx, opaq->format, orig->val_prefix_data, &opaq->val_prefix_data);", '            nr_event("prefix.copy.before", dup, NULL, 0, node);\n            rc = ly_dup_prefix_data(trg_ctx, opaq->format, orig->val_prefix_data, &opaq->val_prefix_data);\n            nr_event("prefix.copy.after", dup, NULL, rc, node);')
-replace(path, "                ly_free_prefix_data(opaq_trg->format, opaq_trg->val_prefix_data);", '                nr_event("prefix.replace.before", match_trg, NULL, 0, sibling_src);\n                ly_free_prefix_data(opaq_trg->format, opaq_trg->val_prefix_data);')
+replace(path, "                lydict_remove(LYD_CTX(opaq_trg), opaq_trg->value);", '                nr_event("prefix.replace.before", match_trg, NULL, 0, sibling_src);\n                lydict_remove(LYD_CTX(opaq_trg), opaq_trg->value);')
 replace(path, "                        &opaq_trg->val_prefix_data);", '                        &opaq_trg->val_prefix_data);\n                nr_event("prefix.replace.after", match_trg, NULL, 0, sibling_src);')
 path = root / "src/tree_data_new.c"
 replace(path, "    term->schema = schema;\n    term->prev = &term->node;\n    term->flags = LYD_NEW;", '    nr_event("node.allocate", &term->node, NULL, 0, NULL);\n    term->schema = schema;\n    term->prev = &term->node;\n    term->flags = LYD_NEW;', count=2)
@@ -125,3 +125,13 @@ replace(path, "        lyd_hash(target);",
         '        nr_event("producer.hash.before", target, NULL, 0, term);\n'
         '        lyd_hash(target);\n'
         '        nr_event("producer.hash.after", target, NULL, 0, term);', count=2)
+
+# G6. Observe the final inner hash separately from key completion. The
+# clear boundary is before any parse, adoption or sibling duplication.
+path = root / "src/tree_data.c"
+replace(path, "        lyd_hash(dup);", '        lyd_hash(dup);\n        nr_event("dup.hash.final", dup, NULL, 0, node);')
+path = root / "src/tree_data_new.c"
+replace(path, "    t->value = NULL;\n\n    if (!child && !value)",
+        '    t->value = NULL;\n    nr_event("any.cleared", trg, NULL, 0, child);\n\n    if (!child && !value)')
+replace(path, "            t->child = (struct lyd_node *)child;",
+        '            nr_event("any.adopt", trg, NULL, 0, child);\n            t->child = (struct lyd_node *)child;')

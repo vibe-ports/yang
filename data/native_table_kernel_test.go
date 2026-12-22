@@ -425,7 +425,8 @@ func (h *nativeHarness) primitive(t *nativeTable, n *Node, hash uint32, check, r
 // legacy sibling set. Producers supply already-linked neighbours to I/U; G1
 // changes registrations only, never production links, metadata or stored hashes.
 type nativeChild struct {
-	retained                  *dirtyOrder // G4 only. Any change to this child run invalidates its search tree.
+	binding                   *copyBinding // G6 copy, any and prefix state, covered by the G4 link journal.
+	retained                  *dirtyOrder  // G4 only. Any change to this child run invalidates its search tree.
 	owner                     *nativeHarness
 	node                      *Node
 	parent, prev, next, first *nativeChild
