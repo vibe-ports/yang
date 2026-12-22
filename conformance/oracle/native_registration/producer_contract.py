@@ -177,6 +177,66 @@ def list_key(g):
     return last(g+1, g) + call('producer.hash', g, g+1) + register(g)
 
 
+def key_steps(req, rows, hooks):
+    """Bind the physical appends to the parsed instance, including its two registrations."""
+    assert [f[0] for f in req[:2]] == ['context', 'parse'] and 3 <= len(req) <= 6
+    steps = [int(f[3]) for f in req[2:]]
+    assert any(steps == case[:len(steps)] for case in ([0, 2], [0, 1, 2], [0, 1, 3, 2], [0, 1, 4, 2]))
+    parsed, = (r for r in rows if r['event'] == 'parse')
+    root = parsed['output_generation']
+    original = {n['generation']: n for n in parsed['nodes']}
+    peers = children(original, root)
+    assert len(peers) == 4
+    source = peers[-1]
+    terms = children(original, source)
+    assert [original[g]['key'] for g in terms] == [True, True, False]
+    table = original[root]['table']
+    storage(table)
+    records = {r['hash'] for r in table['chains'] if r['generation'] == source}
+    assert table['used'] == 5 and len(records) == 2 and original[source]['hash'] in records
+    siblings = {(g, original[g]['hash']) for g in peers[:-1]}
+    old = original
+    appended = []
+    for op, step in enumerate(steps, 3):
+        *events, row = [r for r in rows if r['operation'] == op]
+        assert row['event'] == 'key-step' and not row['rc'] and not row['logs'] and not row['diagnostics']
+        nodes = {n['generation']: n for n in row['nodes']}
+        out = row['output_generation']
+        assert nodes.keys() - old.keys() == {out} and not old.keys() - nodes.keys()
+        assert nodes[source] == dict(original[source], parent=0, prev=source), 'changed detached list'
+        assert all(nodes[g] == original[g] for g in terms), 'changed reference terms'
+        if not step:
+            owner = out
+            assert int(req[2][2]) == parsed['output_handle']
+            assert nodes[owner]['schema_identity'] == original[source]['schema_identity']
+            expected = unlink(source, remove()*2) + call('lyd_insert_after_node', owner, peers[-2])
+        else:
+            assert int(req[op-1][2]) == int(req[2][1])
+            if step == 4:
+                assert nodes[out]['opaque_name'] == encoded('u') and nodes[out]['opaque_value'] == encoded('gap')
+            else:
+                term = original[terms[step-1]]
+                assert all(nodes[out][k] == term[k] for k in ('schema_identity', 'key', 'value', 'hash'))
+            expected = last(out, owner, appended[-1] if appended else 0)
+            appended.append(out)
+        assert children(nodes, root) == peers[:-1] + [owner] and children(nodes, owner) == appended
+        current = nodes[root]['table']
+        storage(current)
+        assert current['identity'] == table['identity'] and not nodes[owner]['table']['present']
+        registered = {(r['generation'], r['hash']) for r in current['chains']}
+        if step == 2 and len(appended) == 2:
+            expected += call('producer.hash', owner, out) + register(owner, add(owner, insert()*2))
+            assert nodes[owner]['hash'] == original[source]['hash'] != 0 and current['used'] == 5
+            assert registered == siblings | {(owner, h) for h in records}, 'wrong completed registrations'
+        else:
+            assert nodes[owner]['hash'] == 0 and current['used'] == 3
+            assert registered == siblings, 'wrong incomplete registrations'
+            if step: assert current == old[root]['table'], 'early parent registration'
+        actual = [(r['event'], r['node_generation'], r['source_generation'], r['rc']) for r in events]
+        assert actual == (expected if hooks else []), ('key-step calls', op, actual)
+        old = nodes
+
+
 def validate_node(g, indexed=False):
     probe = call('lyht_find_next_with_collision_cb', rc=5) if indexed else []
     return call('lyd_validate_duplicates', g, body=probe)

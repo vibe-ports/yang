@@ -638,7 +638,7 @@ static void snapshot(const char *event, const void *node, const struct ly_ht *ht
     if(working_rb && !unsafe_snapshot)number(j,"working_rb_root",identity(working_rb->dnode));
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
-    if(!strcmp(event,"new-path") || !strcmp(event,"repeat-key"))number(j,"visits",producer_visits);
+    if(!strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step"))number(j,"visits",producer_visits);
     number(j,"node_count",identity_count);number(j,"table_count",table_identity_count);
 #ifdef NR_UNMODIFIED
     cJSON_AddStringToObject(j,"allocation_scope","survivors-and-observed-frees");
@@ -1263,6 +1263,70 @@ static int producer_inputs(const struct lyd_node *parent, const char *path, int 
     int valid=candidate_tree(parent,0,&walk);
     *visits=walk.visits;
     return valid;
+}
+
+/* A parsed two-key instance supplies the exact compiled leaves and values.
+ * Keep it intact and detached. Only the four short append sequences can
+ * follow setup, so no general command ever consumes an incomplete list. */
+struct key_probe {
+    int custom;
+    struct lyd_node *root, *source, *list;
+    const struct lysc_node *leaves[3];
+    const char *values[3];
+    unsigned last;
+};
+
+static int key_inputs(struct key_probe *probe, struct lyd_node *parent, unsigned step)
+{
+    producer_visits=1;
+    if(probe->list) {
+        if(parent!=probe->list)return 0;
+        return step==2 || (!probe->last && step==1) || (probe->last==1 && (step==3 || step==4));
+    }
+    if(step || op!=3 || parent!=probe->root || reuse_target || table_reuse_target ||
+            !node_kind(parent,LYS_CONTAINER) || LYD_CTX(parent)!=ctx || parent->parent || parent->next ||
+            !((struct lyd_node_inner *)parent)->children_ht)return 0;
+    struct lyd_node *n=lyd_child(parent);
+    for(unsigned i=0;i<3;++i,n=n->next)
+        if(++producer_visits>4096 || !node_kind(n,LYS_LEAF))return 0;
+    if(!node_kind(n,LYS_LIST) || n->next || !(n->schema->flags&LYS_ORDBY_USER) ||
+            n->schema->parent!=parent->schema || !destination_tree(parent,&producer_visits))return 0;
+    probe->source=n;
+    const struct lysc_node *s=lysc_node_child(n->schema);
+    n=lyd_child(n);
+    for(unsigned i=0;i<3;++i,n=n->next,s=s->next) {
+        if(++producer_visits>4096 || !node_kind(n,LYS_LEAF) || n->schema!=s ||
+                !!lysc_is_key(s)!=(i<2) || ((const struct lysc_node_leaf *)s)->type->basetype!=LY_TYPE_STRING)return 0;
+        probe->leaves[i]=s;
+        probe->values[i]=lyd_get_value(n);
+        if(!probe->values[i] || strlen(probe->values[i])>255)return 0;
+    }
+    return !n && !s;
+}
+
+static LY_ERR key_step(struct key_probe *probe, unsigned step, struct lyd_node **out)
+{
+    LY_ERR rc;
+    if(!step) {
+        struct lyd_node *tail=probe->source->prev;
+        if((rc=lyd_create_inner(probe->source->schema,out)))return rc;
+        if((rc=lyd_unlink_tree(probe->source)))return rc;
+        /* Link only. lyd_insert_node requires a hashed incoming list. */
+        lyd_insert_after_node(NULL,tail,*out);
+        probe->list=*out;
+        return LY_SUCCESS;
+    }
+    if(step==4) {
+        rc=lyd_new_opaq(NULL,ctx,"u","gap",NULL,"m",out);
+    } else {
+        const char *value=probe->values[step-1];
+        rc=lyd_create_term(probe->leaves[step-1],probe->list,value,strlen(value)*8,0,0,NULL,LY_VALUE_JSON,
+                NULL,LYD_HINT_DATA,NULL,out);
+    }
+    if(rc)return rc;
+    lyd_insert_node(probe->list,NULL,*out,LYD_INSERT_NODE_LAST);
+    probe->last=step;
+    return LY_SUCCESS;
 }
 
 static int comparison_inputs(const struct lyd_node *left, const struct lyd_node *right, uint32_t options)
@@ -2086,7 +2150,7 @@ static const struct request_format {
     char types[7];
 } command_formats[] = {
     {"new",2,"uu"}, {"root",2,"un"}, {"term",4,"uunvuu"}, {"list",4,"uunv"},
-    {"new-path",4,"uunv"}, {"repeat-key",4,"uunv"},
+    {"new-path",4,"uunv"}, {"repeat-key",4,"uunv"}, {"key-step",3,"uuu"},
     {"opaque",4,"uunv"}, {"opaque-invalid-xml",2,"uu"}, {"frontier",5,"uuuuum"},
     {"parse",2,"up"}, {"parse-xml",2,"up"}, {"context",0,"p"}, {"context-keyless",0,"p"},
     {"dup",4,"uuuu"}, {"dup-to-context",4,"uuuu"}, {"child",3,"uuu"},
@@ -2333,17 +2397,19 @@ int main(int argc, char **argv)
     events=(argc>1 && !strcmp(argv[1],"--quiet"))?0:1;
     snapshot("driver.ready.actual-children-callback",NULL,NULL,0,NULL);
     struct read_position position={0};
-    int repeated=0;
+    int terminal=0;
+    struct key_probe probe={0};
     char line[1024];
     while(read_request_line(line,sizeof line)) {
         char *cursor=line;
         const char *cmd=request_word(&cursor);
         if(!*cmd)continue;
         if(cmd[0]=='#') {
-            if(!cmd[1] && !(repeated?reuse_comment(cursor,1):reuse_directive(cursor)))return 4;
+            if(!cmd[1] && !((terminal || probe.list)?reuse_comment(cursor,1):reuse_directive(cursor)))return 4;
             continue;
         }
-        if(repeated)return 4;
+        int step=!strcmp(cmd,"key-step");
+        if(terminal || (probe.list && !step))return 4;
         struct request request={0};
         if(!command_arguments(cmd,cursor,&request))return 4;
         unsigned a=request.numbers[0], b=request.numbers[1], c=request.numbers[2], d=request.numbers[3];
@@ -2390,9 +2456,15 @@ int main(int argc, char **argv)
             creating=1;pending_script=a;
             if(path)rc=lyd_new_path(nodes[b],ctx,name,value,0,&nodes[a]);
             else {
-                repeated=1;
+                terminal=1;
                 rc=lyd_new_term(nodes[b],nodes[b]->schema->module,name,value,0,&nodes[a]);
             }
+        }
+        else if(step) {
+            if(!available_output(a) || !live_handle(b) || !key_inputs(&probe,nodes[b],c) || !prepare_output(a))return 4;
+            creating=1;pending_script=a;
+            rc=key_step(&probe,c,&nodes[a]);
+            terminal=rc || c==2;
         }
         else if(!strcmp(cmd,"term")) {
             if(!a || a>=4096 || b>=4096)return 4;
@@ -2485,6 +2557,7 @@ int main(int argc, char **argv)
                     !json_inputs(request.payload,&options) || !prepare_output(a))return 4;
             creating=1;pending_script=a;directed_reuse=begin_directed_reuse();
             rc=lyd_parse_data_mem(ctx,request.payload,LYD_JSON,options,0,&nodes[a]);
+            if(op==2 && probe.custom && !rc)probe.root=nodes[a];
         }
         else if(!strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find")) {
             int instance=!strcmp(cmd,"instance");
@@ -2540,6 +2613,7 @@ int main(int argc, char **argv)
              * conflicting annotation definition before any parser or
              * cross-context copy can materialize it in this context. */
             if(!rc && lyd_get_meta_annotation(mod,"lyds_tree",9))return 4;
+            if(op==1 && read_schema_enabled && !rc && request.payload && !strcmp(cmd,"context"))probe.custom=1;
             context_setup=0;
         }
         else if(!strcmp(cmd,"opaque-invalid-xml")) {

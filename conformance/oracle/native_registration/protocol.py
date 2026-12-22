@@ -184,7 +184,7 @@ for kind in ('schema', 'run', 'instance', 'value', 'opaque'):
 RESULTS['read.selection.value']['value'] = opaque_bytes
 RESULTS['read.selection.opaque']['name'] = opaque_name
 
-COMMANDS = frozenset(('new', 'root', 'term', 'list', 'new-path', 'repeat-key', 'frontier', 'opaque', 'opaque-invalid-xml',
+COMMANDS = frozenset(('new', 'root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'frontier', 'opaque', 'opaque-invalid-xml',
     'dup', 'dup-to-context', 'unlink', 'attach', 'before', 'detach-siblings', 'change', 'parse',
     'parse-xml', 'context', 'context-keyless', 'child', 'record', 'record-as', 'insert', 'remove',
     'I', 'U', 'free', 'free-root', 'validate', 'check-handle', 'dump', 'find-next-loop', 'schema',
@@ -249,7 +249,7 @@ def shape(row, snapshot, read_context):
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}
-        if event in ('new-path', 'repeat-key'): required['visits'] = int
+        if event in ('new-path', 'repeat-key', 'key-step'): required['visits'] = int
         if read_context: required['modules'] = array(module)
         else: optional['modules'] = array(module)
         record(row, required, optional)

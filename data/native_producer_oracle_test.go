@@ -29,6 +29,138 @@ func nativeProducerInput(t *testing.T, name string) string {
 	return string(data)
 }
 
+// Reproduce the parsed list's two removals so that even the order of the
+// retained free slots is independent of the native snapshots. The replacement
+// starts linked but unhashed, just like lyd_create_inner + lyd_insert_after_node.
+func twoKeyFrontier(t *testing.T, root *schema.Node, a, b string) (*producerProbe, *nativeChild) {
+	t.Helper()
+	p := newProducerProbe(t, root, 4)
+	s := root.Children
+	first := p.add(1, s[0], "P")
+	middle := p.add(2, s[1], "Q")
+	tail := p.add(3, s[2], "R")
+	source := &nativeChild{owner: p.h, node: &Node{schema: s[3], flags: FlagNew}}
+	nativeModelLink(source, nativeModelNode(t, p.h, s[3].Keys[0], a), nativeModelNode(t, p.h, s[3].Keys[1], b),
+		nativeModelNode(t, p.h, s[3].Children[2], "gap"))
+	list := &nativeChild{owner: p.h, node: &Node{schema: s[3], flags: FlagNew}}
+	p.nodes[3] = list.node
+	if err := p.run(func() error {
+		if err := p.rehash(source); err != nil {
+			return err
+		}
+		if err := p.insert(p.table, nil, p.parent, source, nil); err != nil {
+			return err
+		}
+		if err := p.unlink(p.table, source); err != nil {
+			return err
+		}
+		for _, x := range []*nativeChild{p.parent, first, middle, tail, list} {
+			if err := p.touch(x, nil, nil); err != nil {
+				return err
+			}
+		}
+		nativeModelLink(p.parent, first, middle, tail, list)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return p, list
+}
+
+func TestNativeProducerTwoKeys(t *testing.T) {
+	for _, tc := range []struct{ name, a, b, order string }{
+		{"missing", "amber", "blue", "b"},
+		{"opaque", "coral", "denim", "aub"},
+		{"nonkey", "ebony", "fawn", "axb"},
+		{"complete", "green", "hazel", "ab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := nativeProducerInput(t, "two-key-"+tc.name)
+			_, text, _ := strings.Cut(script, "\ncontext ")
+			module, _, _ := strings.Cut(text, "\n")
+			root := opIndexModule(t, reviewDiffSet(t, module)).Top[0]
+			var expected []any
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				command, err := nativeCompletedCommandEvidence(script, rows)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if expected != nil && !reflect.DeepEqual(expected, command.projection) {
+					t.Fatal("two-key evidence differs across builds or modes")
+				}
+				expected = command.projection
+				p, list := twoKeyFrontier(t, root, tc.a, tc.b)
+				inner := &nativeTable{owner: p.h}
+				s := list.node.schema
+				names := map[byte]*schema.Node{'a': s.Keys[0], 'b': s.Keys[1], 'x': s.Children[2]}
+				values := map[byte]string{'a': tc.a, 'b': tc.b, 'x': "gap", 'u': "gap"}
+				steps := 0
+				for _, row := range rows {
+					if row.Event != "key-step" {
+						continue
+					}
+					if row.RC != nativeOK || row.Operation != steps+3 || steps > len(tc.order) {
+						t.Fatalf("unexpected key step %d, rc %d", row.Operation, row.RC)
+					}
+					live := nativeCandidateNodes(row)
+					if steps > 0 {
+						name := tc.order[steps-1]
+						child := nativeModelNode(t, p.h, names[name], values[name])
+						if err := p.run(func() error { return p.insert(inner, p.table, list, child, nil) }); err != nil {
+							t.Fatal(err)
+						}
+						n := live[4+steps]
+						key, value := "schema", "value"
+						if name == 'u' {
+							key, value = "opaque_name", "opaque_value"
+						}
+						if n[key] != hex.EncodeToString([]byte{name}) || n[value] != hex.EncodeToString([]byte(values[name])) ||
+							n["parent"] != live[4]["generation"] || live[4]["tail"] != n["generation"] {
+							t.Fatalf("step %d: wrong appended child %c", steps, name)
+						}
+					}
+					want := nativeObserve(t, p.table, p.nodes, nativeOK)
+					for i := range want.Chains {
+						if want.Chains[i].Node != 4 {
+							want.Chains[i].Node = 0 // Parsed sibling leaves have no creation handles.
+						}
+					}
+					got := row.Nodes[cursorNumber(live[1], "generation")-1].Table
+					if live[4]["hash"] != float64(list.node.hash) || !got.Present || !reflect.DeepEqual(got.nativeImage, want) {
+						t.Fatalf("after %q: native hash %v table %+v, Go hash %d table %+v", tc.order[:steps], live[4]["hash"], got.nativeImage, list.node.hash, want)
+					}
+					t.Logf("after %q: hash=%d list records=%d", tc.order[:steps], list.node.hash, want.Used-3)
+					steps++
+				}
+				if steps != len(tc.order)+1 {
+					t.Fatalf("incomplete replay: %d steps", steps)
+				}
+			})
+		})
+	}
+}
+
+func TestNativeProducerKeyStepGuards(t *testing.T) {
+	complete := nativeProducerInput(t, "two-key-complete")
+	first := nativeRefusalPrefix(complete)
+	empty := nativeRefusalPrefix(first)
+	parsed := nativeRefusalPrefix(empty)
+	for _, tc := range []struct{ name, prefix, suffix string }{
+		{"one-key", strings.Replace(parsed, `key "a b"`, "key a", 1), "key-step 4 1 0"},
+		{"alias", parsed, "key-step 1 1 0"},
+		{"wrong-owner", empty, "key-step 5 1 1"},
+		{"early-gap", empty, "key-step 5 4 3"},
+		{"repeat", first, "key-step 6 4 1"},
+		{"extra-gap", first + "key-step 6 4 4\n", "key-step 7 4 3"},
+		{"ordinary", first, "term 6 4 x X"},
+		{"terminal", complete, "key-step 7 4 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nativePreconditionRequest(t, tc.prefix+tc.suffix+"\n")
+		})
+	}
+}
+
 func TestNativeProducerRefusals(t *testing.T) {
 	requests := strings.Split(strings.TrimSuffix(nativeProducerInput(t, "refuse"), "\n"), "\n\n")
 	if len(requests) != 17 {

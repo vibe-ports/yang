@@ -20,7 +20,7 @@ def inventory():
     formats = re.findall(r'\{"([^"]+)",(\d+),"([^"]*)"\}', text)
     doc = (root/'README.md').read_text().split('| Command family | Driver command(s) |')[1].split('\n\n')[0]
     commands = {c for row in doc.splitlines()[2:] for c in re.findall(r'`([\w-]+)`', row.split('|')[2])}
-    assert len(formats) == 46 and {c for c, _, _ in formats} == commands == COMMANDS
+    assert len(formats) == 47 and {c for c, _, _ in formats} == commands == COMMANDS
     from evidence_test import BYTE_REQUESTS
     covered = {(f[0], i) for _, script, _ in BYTE_REQUESTS for f in requests(script)
                for i, arg in enumerate(f) if '@' in arg}
@@ -102,8 +102,44 @@ def reservations(request_script, replay):
     return checked
 
 
+TWO_KEYS = {'missing': [2], 'opaque': [1, 4, 2], 'nonkey': [1, 3, 2], 'complete': [1, 2]}
+
+
+def two_key_replays(request_script, replay):
+    from evidence_test import request_substitutions
+    seen, checked = set(), 0
+    for case, steps in TWO_KEYS.items():
+        name = 'producer/two-key-' + case
+        script = request_script(name)
+        req = requests(script)
+        assert [int(f[3]) for f in req[2:]] == [0, *steps]
+        source, = json.loads(req[1][2])['m:c']['l']
+        for key in ('a', 'b'):
+            assert source[key] and source[key] not in seen
+            seen.add(source[key])
+        expected = None
+        for mode in ('--quiet', '--events'):
+            peers = []
+            for plain in (False, True):
+                rc, rows = replay(name, mode, plain)
+                assert rc == 0, (name, mode, plain, rc)
+                completion(script, rows)
+                result = validate(script, rows, events=mode == '--events')
+                assert expected is None or expected == result, (name, mode, plain)
+                expected = result
+                parsed, = (r for r in rows if r['event'] == 'parse')
+                nodes = {n['generation']: n for n in parsed['nodes']}
+                owner = nodes[parsed['output_generation']]['tail']
+                assert [(nodes[g]['schema'], nodes[g]['value']) for g in children(nodes, owner)] == [
+                    (encoded(k), encoded(source[k])) for k in ('a', 'b', 'x')]
+                checked += sum(r['event'] == 'key-step' and r['operation'] > 3 for r in rows)
+                peers.append(rows)
+            assert request_substitutions(script, *peers)
+    return checked
+
+
 def validation_work(binary):
-    """Measure the common prefix on main and head. Only G4 accepts repeat-key."""
+    """Measure common prefixes on main and head, then the bounded G4 suffixes."""
     from candidate_work_test import PRODUCER_BASELINE
     from cursor_work_test import historical_validator
     from evidence_test import paths
@@ -147,6 +183,21 @@ def validation_work(binary):
         print(json.dumps(dict(producer_work=n, main=before, head=after, repeat=full-after,
                               fields=fields, visits=rows[-1]['visits'])))
 
+    for case in TWO_KEYS:
+        script = (Path(__file__).parent / 'cases/producer' / f'two-key-{case}.calls').read_text()
+        prefix = script.split('key-step', 1)[0]
+        proc = native_run(binary, instrumented=True, options=['--quiet', '--read-schema'], input=script, check=True)
+        rows = replay_rows(proc.stdout, True)
+        completion(script, rows)
+        baseline, before = measure(main, prefix, rows[:3])
+        candidate, after = measure(validate, prefix, rows[:3])
+        assert baseline == candidate and 0 < after <= 2*before
+        _, full = measure(validate, script, rows)
+        fields = sum(1 for row in rows[3:] for _ in paths(row))
+        assert 0 < full-after < 64*fields
+        print(json.dumps(dict(two_keys=case, main=before, head=after, suffix=full-after,
+                              fields=fields, visits=[r['visits'] for r in rows[3:]])))
+
 
 def verify(binary, plain, request_script, replay):
     from evidence_test import request_substitutions
@@ -154,6 +205,7 @@ def verify(binary, plain, request_script, replay):
     inventory()
     limits(binary, plain)
     reuse = reservations(request_script, replay)
+    appends = two_key_replays(request_script, replay)
     coverage = {}
     for case in SCHEDULE:
         name = 'producer/' + case
@@ -199,7 +251,7 @@ def verify(binary, plain, request_script, replay):
                 peers.append(rows)
             assert request_substitutions(prefix, *peers)
     print(json.dumps(dict(producer_cases=len(coverage), deletions=coverage, refusals=len(refusals),
-                          admission=len(admission), reuse=reuse, modes=2, builds=2)))
+                          admission=len(admission), reuse=reuse, two_key_appends=appends, modes=2, builds=2)))
 
 
 def limits(binary, plain):

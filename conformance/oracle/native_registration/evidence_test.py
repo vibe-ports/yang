@@ -24,7 +24,7 @@ MANDATORY_INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I'
 MANDATORY_INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'null-reads', 'record')}
 MANDATORY_INPUTS |= {'record-as': (1, 2, 3), 'frontier': (1, 2, 3, 4, 5), 'child': (2,),
                      'dup': (2,), 'dup-to-context': (2,), 'instance': (2,)}
-MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key')}
+MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key', 'key-step')}
 
 
 def timed_out(signum, frame):

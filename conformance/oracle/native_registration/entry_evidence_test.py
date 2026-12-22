@@ -224,7 +224,7 @@ class EntryEvidence(unittest.TestCase):
         records = [dict(Package=pkg, Action=action, Test=test)
                    for test in sorted(producer_leaves()) for action in ('run', 'pass')]
         records.append(dict(Package=pkg, Action='pass'))
-        self.assertEqual(producer_results(records), 164)
+        self.assertEqual(producer_results(records), 212)
         for missing in (records[2:], records[:-1], records[1:], records[:1] + records[2:],
                         records[:2] + records, [dict(records[0], Action='build-fail')] + records,
                         [records[0], dict(records[1], Action='skip')] + records[2:]):

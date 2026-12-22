@@ -2348,13 +2348,14 @@ are live-oracle request cases with deterministic inputs and no random seeds.
 
 ### Request validation by driver command
 
-The table covers all 46 driver commands and their libyang v5.8.6 lookup paths.
+The table covers all 47 driver commands and their libyang v5.8.6 lookup paths.
 The driver has no explicit metadata commands. Native operations can still
 update the internal `lyds_tree` metadata.
 
 | Command family | Driver command(s) | Native entry and candidate selection path | Guard status |
 | --- | --- | --- | --- |
 | G4 producer controls | `new-path`, `repeat-key` | `lyd_new_path` → `ly_path_eval_partial` → creation or cleanup. `lyd_new_term` → key completion. | Check the relative path shape and destination. Restrict repeated keys to a final, isolated insertion. See the completeness table below. |
+| G4 two-key evidence | `key-step` | `lyd_create_inner`, `lyd_unlink_tree`, `lyd_insert_after_node`, then `lyd_create_term` or `lyd_new_opaq` and `lyd_insert_node` | Require a custom context and a freshly parsed container. Check the two-key layout and the destination before unlinking. Permit at most three child appends. |
 | Insertion (parented) | `term`, `list` | `lyd_new_term`, `lyd_new_list` → `lyd_insert_node` → `lyd_find_sibling_schema` / `lyd_insert_get_next_anchor` when `parent != NULL` | Guarded (`destination_inputs(nodes[b])`) |
 | Unparented and opaque constructors | `root`, `opaque`, `opaque-invalid-xml` | `lyd_new_inner(NULL, …)` creates a root. Opaque insertion appends at the physical tail. | No candidate lookup |
 | Parsing | `parse`, `parse-xml` | Both call `lyd_parse_data_mem` on a fresh tree. JSON uses `LYD_PARSE_ORDERED` after the member-order check. XML uses `LYD_PARSE_OPAQ` and can select a sorting leader among previously parsed instances. | The new tree has no pre-existing scripted records. |
@@ -3051,6 +3052,7 @@ controlled registration events. They do not route production writes.
 | --- | --- |
 | `anchor`, `path` | Compare linear and indexed placement before opaque nodes. Observe the first created container, cleanup on an invalid uint8, successful retry, an existing leaf and a new leaf under an existing container. |
 | `keys`, `repeat`, `repeat-before` | Separate key construction from ordinary term, path and opaque insertion. Check the outer table when the inner table appears. Check the repeated key at the tail and before an existing leaf. Preserve the changed parent hash, old registrations and the helper's LY_EINT despite constructor success. |
+| `two-key-missing`, `two-key-opaque`, `two-key-nonkey`, `two-key-complete` | Compare the list hash and outer registrations after each physical append. Only the uninterrupted pair registers the list. |
 | `reuse`, `reuse-child`, `reuse-parent` | Select a live generation with `# reuse-free`. Check consumption by `term`, `insert` and `# reuse-next`. Reject unarmed reuse and a different selection on the same trace. |
 | `remove`, `cleanup` | Compare each removal with its current neighbours and free chain. Observe RB selection, metadata movement and shrink. Compare D-0117 cleanup with ordinary checked removal of a live pair. Only Go applies that policy. |
 | `sort` | Start with 4, 4, 2, 1. Move 2 and 1 before inserting 3. Insert 0 through the retained root. Keep both equal identities in order. |
@@ -3068,12 +3070,37 @@ and the exact native calls. `producer_mutations.py` challenges 48 substitutions
 and removes each of the 1078 scheduled observations in turn. Both Go and Python
 compare all four complete projections. `TestNativeProducerLive` compares physical links,
 hashes, bucket order, record slots, resize mode and free chains.
-`TestNativeProducerIncompleteKeys` supplies incomplete frontiers privately.
+`TestNativeProducerTwoKeys` compares the private insertion path with 36 live
+appends across both builds and both modes. `TestNativeProducerIncompleteKeys`
+also checks the private refusal of a later key change.
 `TestNativeProducerRollback` interrupts each poll before commit, first by
 cancellation and then by panic. `TestNativeProducerSortBudget` checks the
 last debit on both cold and retained insertion. The cold tree is private
 until commit. The retained tree receives the incoming node after the last
 fallible step.
+
+After a change to `driver.c`, rebuild both drivers with `build.sh` before
+running `TestNativeProducerTwoKeys`. A driver that predates `key-step`
+exits with status 4 immediately after a successful `parse`.
+
+The two-key fixtures use the schema sweep's `context` and JSON `parse` path.
+Three sibling leaves and the parsed list establish a real children table.
+`key-step OUT ROOT 0` detaches the complete list and links an unhashed
+replacement at the tail. The detached list supplies the string values and
+compiled schemas. The checker compares the completed hash and both records
+with the original parse. It checks the three sibling registrations at every step.
+The driver uses `lyd_insert_after_node` for this setup because
+`lyd_insert_node` requires a hashed incoming schema node.
+
+`key-step OUT LIST STEP` appends the first key (1), second key (2), nonkey
+leaf (3) or opaque node (4) with `LYD_INSERT_NODE_LAST`. This follows
+`lyd_new_list` (`tree_data_new.c:527-574`) for key insertion. Schema ordering
+could move a key ahead of a gap. Physical appends preserve the gap for
+`lyd_insert_has_keys` (`tree_data.c:683-702,777-856`).
+Only another permitted step can follow setup. Step 2 ends the sequence.
+`TestNativeProducerKeyStepGuards` checks refusal before mutation, including
+an ordinary command on an incomplete list. The public `list` command still
+accepts at most one declared key.
 
 For `repeat-key`, the driver admits one declared key at the start of the list.
 `lyd_insert_node_ordby_schema` skips the existing instance and places the new
@@ -3152,8 +3179,19 @@ validation outside the frozen public Go cost cells.
 
 | Reused handles | Main prefix | G4 prefix | Additional lines for repeat-key | Final fields | Native visits |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | 34994 | 35906 | 3262 | 798 | 46 |
-| 16 | 191708 | 196052 | 6286 | 1454 | 110 |
+| 4 | 34994 | 35907 | 3263 | 798 | 46 |
+| 16 | 191708 | 196053 | 6287 | 1454 | 110 |
+
+The two-key cases share a prefix through `parse`. The two validators give
+the same projection in 5252 and 5420 lines, respectively. Each suffix
+includes the replacement list and all child appends.
+
+| Case | Additional lines | Suffix fields | Native visits per step |
+| --- | ---: | ---: | --- |
+| Missing | 6812 | 1411 | 57, 1 |
+| Opaque | 14183 | 2934 | 58, 1, 1, 1 |
+| Nonkey | 14178 | 2930 | 57, 1, 1, 1 |
+| Complete | 10466 | 2173 | 57, 1, 1 |
 
 The PR #361 follow-up used the frozen 92-scenario harness twice with
 identical compiler inputs. Both runs matched every visit and charge count.
@@ -3175,9 +3213,9 @@ remains open.
 1. Save the selected Go test output with `-json` for each driver configuration.
 2. Run `python3 -B sensitivity.py < run.jsonl` in this directory for each file.
 
-The checker requires one passing package, no skips and 164 passing replay leaves.
-These comprise 44 live, 68 refusal, 36 admission, eight identifier and comment
-controls, and eight reservation controls.
+The checker requires one passing package, no skips and 212 passing replay leaves.
+These comprise 44 live, 16 two-key, 32 key-step guard, 68 refusal, 36 admission,
+eight identifier and comment controls, and eight reservation controls.
 
 ### Replay the cost controls
 

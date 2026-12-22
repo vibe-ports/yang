@@ -77,6 +77,9 @@ def producer_leaves():
     return {f'{test}/{case}/{role}/{mode}'
             for test, cases, verbose in (
                 ('TestNativeProducerLive', live, True),
+                ('TestNativeProducerTwoKeys', ('missing', 'opaque', 'nonkey', 'complete'), True),
+                ('TestNativeProducerKeyStepGuards', ('one-key', 'alias', 'wrong-owner', 'early-gap',
+                                                    'repeat', 'extra-gap', 'ordinary', 'terminal'), False),
                 ('TestNativeProducerReuse', ('self',), True),
                 ('TestNativeProducerReuse', ('unarmed',), False),
                 ('TestNativeProducerRefusals', range(1, 18), False),

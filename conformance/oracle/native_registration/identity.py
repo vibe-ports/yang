@@ -88,7 +88,7 @@ INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I', 'U', 'fr
     'free-root', 'rewind', 'validate', 'check-handle', 'print', 'find-next-loop', 'opaq-find')}
 INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'equal', 'null-reads', 'instance', 'record')}
 INPUTS |= {k: (2, 3) for k in ('dup', 'dup-to-context')}
-INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key')}
+INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key', 'key-step')}
 INPUTS |= {k: (1, 2, 3) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'record-as')}
 INPUTS['frontier'] = (1, 2, 3, 4, 5)
 
@@ -102,7 +102,7 @@ MIN_ARGUMENTS = {k: 1 for k in ('unlink', 'detach-siblings', 'I', 'U', 'free', '
 MIN_ARGUMENTS |= {k: 2 for k in ('new', 'root', 'attach', 'before', 'change', 'parse', 'parse-xml',
     'instance', 'opaq-find', 'schema', 'null-reads', 'opaque-invalid-xml', 'insert', 'remove',
     'read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
-MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop')}
+MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop', 'key-step')}
 MIN_ARGUMENTS |= {k: 4 for k in ('new-path', 'repeat-key', 'term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
 MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0, 'read-cursor': 1}
 assert MIN_ARGUMENTS.keys() == COMMANDS
@@ -113,14 +113,14 @@ MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'contex
 UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
     'new-path': (1, 2), 'repeat-key': (1, 2), 'list': (1, 2), 'opaque': (1, 2), 'opaque-invalid-xml': (1, 2),
     'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,),
-    'child': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
+    'child': (1, 2, 3), 'key-step': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
     'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2),
     'free': (1, 2), 'free-root': (1, 2)}
 TOKEN_LIMITS = {'read-cursor': {1: 79}, 'root': {2: 79}, 'term': {3: 79, 4: 255}, 'list': {3: 79, 4: 255},
     'opaque': {3: 79, 4: 255}, 'change': {2: 255}, 'opaq-find': {2: 79}}
 TOKEN_LIMITS |= {k: {3: 79, 4: 255} for k in ('new-path', 'repeat-key')}
 TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
-OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'new-path', 'repeat-key', 'opaque', 'opaque-invalid-xml', 'dup',
+OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'opaque', 'opaque-invalid-xml', 'dup',
     'dup-to-context', 'parse', 'parse-xml', 'child', 'rewind', 'validate'))
 PREPARED_OUTPUTS = OUTPUT_COMMANDS - {'rewind', 'validate'}
 REUSE_OPERANDS = {'term': 6, 'insert': 4}
@@ -1435,7 +1435,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 creator = fields[0] if operation else None
                 if creator not in (*COPY_COMMANDS, 'insert', 'remove') or not instrumented:
                     assert not n['source'], 'unexpected allocation source'
-                if creator in ('new-path', 'repeat-key', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
+                if creator in ('new-path', 'repeat-key', 'key-step', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
                     assert n['attempt'] == int(fields[1]), 'wrong allocation attempt'
             origin = (*creation, n['source'], n['attempt'])
             assert provenance.setdefault(g, origin) == origin, 'mutable provenance'
@@ -1592,7 +1592,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 if row['rc'] == 0:
                     assert g or event in ('parse', 'parse-xml', 'validate'), 'invalid returned binding'
                     if g: assert nodes[g]['alive'], 'invalid returned binding'
-                if g and event in ('root', 'term', 'list', 'new-path', 'repeat-key', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
+                if g and event in ('root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
                     assert nodes[bs[h]['generation']]['creation_operation'] == operation, 'returned wrong incarnation'
                 if event == 'rewind':
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
@@ -1638,11 +1638,16 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 assert src and nodes[src]['alive'] and nodes[src]['schema_identity'] == nodes[g]['schema_identity'], 'wrong RB owner'
         if command:
             assert hash_pair is None, 'incomplete producer hash'
-            if event in ('new-path', 'repeat-key'):
+            if event in ('new-path', 'repeat-key', 'key-step'):
                 assert 0 < row['visits'] <= 4096, 'invalid producer visits'
                 if project: normalized[operation, 'producer.visits'] = [row['visits']]
-                from producer_contract import path_effect
-                path_effect(fields, row, completed_nodes, completed_bindings, nodes, schemas)
+                if event == 'key-step':
+                    if operation == 3:
+                        assert len(req) <= 6 and not directives and all(f[0] == event for f in req[2:]), 'invalid key-step suffix'
+                    assert 3 <= operation <= 6 and req[2][0] == event, 'invalid key-step setup'
+                else:
+                    from producer_contract import path_effect
+                    path_effect(fields, row, completed_nodes, completed_bindings, nodes, schemas)
             if event in PREPARED_OUTPUTS - {'child'} and row['output_generation'] and not row['rc']:
                 out = nodes[row['output_generation']]
                 if out['creation_operation'] == operation:
@@ -1781,6 +1786,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         assert completed_operation + 1 not in results, 'result before terminal boundary'
     else:
         assert rows[-1]['event'] == (req[-1][0] if req else 'driver.ready.actual-children-callback'), 'unexpected trailing record'
+    if req and req[-1][0] == 'key-step':
+        from producer_contract import key_steps
+        key_steps(req, rows, instrumented and verbose)
     return normalized
 
 
