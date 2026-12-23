@@ -160,7 +160,7 @@ if __name__ == '__main__':
     args, rest = parser.parse_known_args()
     if args.driver is None:
         parser.error('--driver or YANG_NATIVE_REGISTRATION_DRIVER is required')
-    DRIVER = args.driver.resolve()
+    DRIVER = args.driver.absolute()
     COMPARISON_DRIVER = comparison_driver(DRIVER, args.comparison_driver)
     verify_pair(DRIVER, COMPARISON_DRIVER)
     unittest.main(argv=[__file__, *rest])

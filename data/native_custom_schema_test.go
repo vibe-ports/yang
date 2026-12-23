@@ -5,6 +5,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -242,15 +243,38 @@ func TestNativeCustomSchemaCheckerCases(t *testing.T) {
 			var summary struct {
 				Name  string `json:"custom_schema_case"`
 				Runs  int    `json:"driver_runs"`
-				Skips int    `json:"skips"`
+				Skips *int   `json:"skips"`
 			}
 			if err := nativeUniqueJSON(out); err != nil {
 				t.Fatal(err)
 			}
-			if err := json.Unmarshal(out, &summary); err != nil || summary.Name != name || summary.Runs != 4 || summary.Skips != 0 {
+			if err := nativeClosedSummary(out, &summary); err != nil || summary.Name != name || summary.Runs != 4 || !nativeZeroSkips(summary.Skips) {
 				t.Fatalf("incomplete checker case: %v, %s", err, out)
 			}
 		})
+	}
+}
+
+func nativeClosedSummary(out []byte, target any) error {
+	if err := nativeUniqueJSON(out); err != nil {
+		return err
+	}
+	d := json.NewDecoder(bytes.NewReader(out))
+	d.DisallowUnknownFields()
+	return d.Decode(target)
+}
+
+func nativeZeroSkips(count *int) bool { return count != nil && *count == 0 }
+
+func TestNativeSummarySkips(t *testing.T) {
+	for _, input := range []string{`{"skips":0}`, `{}`, `{"skips":null}`, `{"skips":1}`, `{"skips":0,"other":0}`, `{"skips":0,"skips":0}`} {
+		var got struct {
+			Skips *int `json:"skips"`
+		}
+		valid := nativeClosedSummary([]byte(input), &got) == nil && nativeZeroSkips(got.Skips)
+		if valid != (input == `{"skips":0}`) {
+			t.Fatalf("invalid skip summary verdict %s", input)
+		}
 	}
 }
 
@@ -272,42 +296,42 @@ func TestNativeCustomSchemaSweep(t *testing.T) {
 		Passed    bool `json:"custom_schema_sweep"`
 		Names     int  `json:"names"`
 		Kinds     int  `json:"kinds"`
-		Skips     int  `json:"skips"`
+		Skips     *int `json:"skips"`
 		Valid     int  `json:"valid_pairs"`
 		Rejected  int  `json:"rejected_pairs"`
 		Runs      int  `json:"driver_runs"`
 		Admission struct {
-			Aliased          int `json:"aliased_commands"`
-			Outputs          int `json:"output_alias_commands"`
-			Historical       int `json:"historical_alias_commands"`
-			SourceKinds      int `json:"source_kinds"`
-			DestinationKinds int `json:"destination_kinds"`
-			Ancestries       int `json:"ancestries"`
-			Valid            int `json:"valid_pairs"`
-			Rejected         int `json:"rejected_pairs"`
-			Runs             int `json:"driver_runs"`
-			Skips            int `json:"skips"`
+			Aliased          int  `json:"aliased_commands"`
+			Outputs          int  `json:"output_alias_commands"`
+			Historical       int  `json:"historical_alias_commands"`
+			SourceKinds      int  `json:"source_kinds"`
+			DestinationKinds int  `json:"destination_kinds"`
+			Ancestries       int  `json:"ancestries"`
+			Valid            int  `json:"valid_pairs"`
+			Rejected         int  `json:"rejected_pairs"`
+			Runs             int  `json:"driver_runs"`
+			Skips            *int `json:"skips"`
 		} `json:"admission"`
 
 		Preconditions struct {
-			Contexts int `json:"contexts"`
-			Commands int `json:"commands"`
-			Valid    int `json:"valid_pairs"`
-			Rejected int `json:"rejected_pairs"`
-			Runs     int `json:"driver_runs"`
-			Skips    int `json:"skips"`
+			Contexts int  `json:"contexts"`
+			Commands int  `json:"commands"`
+			Valid    int  `json:"valid_pairs"`
+			Rejected int  `json:"rejected_pairs"`
+			Runs     int  `json:"driver_runs"`
+			Skips    *int `json:"skips"`
 		} `json:"preconditions"`
 	}
 	if err := nativeUniqueJSON(out); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(out, &summary); err != nil || !summary.Passed || summary.Names != 21 || summary.Kinds != 9 || summary.Skips != 0 || summary.Valid != 470 || summary.Rejected != 672 || summary.Runs != 2284 {
+	if err := nativeClosedSummary(out, &summary); err != nil || !summary.Passed || summary.Names != 21 || summary.Kinds != 9 || !nativeZeroSkips(summary.Skips) || summary.Valid != 470 || summary.Rejected != 672 || summary.Runs != 2284 {
 		t.Fatalf("incomplete sweep: %v, %s", err, out)
 	}
-	if p := summary.Preconditions; p.Contexts != 3 || p.Commands != 20 || p.Valid != 792 || p.Rejected != 3338 || p.Runs != 8520 || p.Skips != 0 {
+	if p := summary.Preconditions; p.Contexts != 3 || p.Commands != 20 || p.Valid != 792 || p.Rejected != 3338 || p.Runs != 8520 || !nativeZeroSkips(p.Skips) {
 		t.Fatalf("incomplete input validation sweep: %+v", p)
 	}
-	if a := summary.Admission; a.Aliased != 18 || a.Outputs != 5 || a.Historical != 4 || a.SourceKinds != 9 || a.DestinationKinds != 10 || a.Ancestries != 3 || a.Valid != 110 || a.Rejected != 768 || a.Runs != 3512 || a.Skips != 0 {
+	if a := summary.Admission; a.Aliased != 18 || a.Outputs != 5 || a.Historical != 4 || a.SourceKinds != 9 || a.DestinationKinds != 10 || a.Ancestries != 3 || a.Valid != 110 || a.Rejected != 768 || a.Runs != 3512 || !nativeZeroSkips(a.Skips) {
 		t.Fatalf("incomplete destination/alias sweep: %+v", a)
 	}
 	t.Logf("%s", out)

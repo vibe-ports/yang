@@ -16,6 +16,22 @@ import (
 	"time"
 )
 
+// Resolve both selections once, before a child process changes directory.
+// Preserve the selected symlink's directory for sibling lookup.
+func init() {
+	for _, key := range []string{"YANG_NATIVE_REGISTRATION_DRIVER", "YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER"} {
+		if path := os.Getenv(key); path != "" && !filepath.IsAbs(path) {
+			full, err := filepath.Abs(path)
+			if err != nil {
+				panic(err)
+			}
+			if err = os.Setenv(key, full); err != nil {
+				panic(err)
+			}
+		}
+	}
+}
+
 // nativeComparisonDriver resolves the unmodified comparison driver: the
 // explicit variable, else driver-unmodified beside the instrumented driver.
 // Empty only when neither driver is configured, so callers skip rather than

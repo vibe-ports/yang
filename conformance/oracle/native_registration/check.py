@@ -12,7 +12,8 @@ from protocol import text, encoded, messages
 from drivers import comparison_driver, native_run, verify_pair
 from transport import decode_rows, read_script, replay_rows, split_refusal
 from identity import requests, validate, completion
-from protocol import INNER_NODE_TYPES
+from protocol import INNER_NODE_TYPES, ANY_NODE_TYPES
+from identity import owned_first
 
 root = pathlib.Path(__file__).resolve().parent
 LYS_LIST = 0x0010  # libyang v5.8.6 src/tree_schema.h
@@ -535,7 +536,8 @@ def duplication(row, fields):
     expected = Counter()
     def copy(n, recursive):
         expected[n["generation"]] += 1
-        child = n.get("first", 0) if recursive or n.get("nodetype") == LYS_LIST else 0
+        recursive |= n.get("nodetype") in ANY_NODE_TYPES
+        child = owned_first(n) if recursive or n.get("nodetype") == LYS_LIST else 0
         while child:
             c = nodes[child]
             if not recursive and not c.get("key"): break
@@ -568,11 +570,12 @@ def duplication(row, fields):
         assert out["source"] == src["generation"] and out["creation_operation"] == row["operation"], "wrong returned duplicate"
     # Child correspondence applies recursively, or to keys only in a shallow list.
     def children(n):
-        result, g = [], n.get("first", 0)
+        result, g = [], owned_first(n)
         while g:
             result.append(nodes[g]); g = nodes[g]["next"]
         return result
     def correspondence(dst, source, recursive):
+        recursive |= source.get("nodetype") in ANY_NODE_TYPES
         wanted = children(source) if recursive or source.get("nodetype") == LYS_LIST else []
         if not recursive:
             first_nonkey = next((i for i, c in enumerate(wanted) if not c.get("key")), len(wanted))

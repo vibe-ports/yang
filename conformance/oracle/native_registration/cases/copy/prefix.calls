@@ -24,3 +24,7 @@ context
 dup-to-context 9 8 0 0
 free 8
 print 9
+parse-xml 10 <u xmlns="urn:m" xmlns:p="urn:missing">p:a</u>
+parse-xml 11 <u xmlns="urn:m" xmlns:p="urn:missing">p:a</u>
+prefix-replace 10 11
+prefix-replace 11 10

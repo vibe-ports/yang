@@ -378,7 +378,7 @@ func nativeCompletedCommandEvidence(script string, rows []nativeDriverResult) (n
 }
 
 // terminal is an independently expected driver stop, never inferred from rows.
-func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, terminal string) (nativeCommandEvidence, error) {
+func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, terminal string, profile ...string) (nativeCommandEvidence, error) {
 	if err := nativeCompletedReplay(script, rows, terminal); err != nil {
 		return nativeCommandEvidence{}, err
 	}
@@ -397,7 +397,7 @@ func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, termi
 	if len(rows) > 0 {
 		mode = rows[0].mode
 	}
-	identity, err := nativeIdentityEvidenceRunMode(script, full, true, nil, mode)
+	identity, err := nativeIdentityEvidenceRunMode(script, full, true, nil, mode, profile...)
 	if err != nil {
 		return nativeCommandEvidence{}, err
 	}

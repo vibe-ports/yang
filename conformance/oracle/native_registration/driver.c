@@ -650,9 +650,18 @@ static cJSON *node_json(unsigned i)
     return j;
 }
 
-static void snapshot(const char *event, const void *node, const struct ly_ht *ht, int rc, const void *source)
+/* Only the direct public call has a source handle. Recursive copies
+ * identify their operand by the destination's duplication provenance. */
+static const struct lyd_node *any_target, *any_source;
+static void snapshot_args(const char *event, const void *node, const struct ly_ht *ht, int rc, const void *source,
+        const char *value, unsigned argument)
 {
     cJSON *j=cJSON_CreateObject(); cJSON_AddStringToObject(j,"event",event); number(j,"operation",op); number(j,"rc",rc); number(j,"node_generation",identity(node)); number(j,"source_generation",identity(source));
+    if(!strcmp(event,"any.cleared")) {
+        raw_bytes_or_null(j,"input_value",value);
+        number(j,"input_hints",argument);
+        number(j,"input_generation",node==any_target?identity(any_source):0);
+    } else if(!strcmp(event,"prefix.compare"))number(j,"options",argument);
     if(working_rb && !unsafe_snapshot)number(j,"working_rb_root",identity(working_rb->dnode));
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
@@ -700,6 +709,11 @@ static void snapshot(const char *event, const void *node, const struct ly_ht *ht
     emit(j);
 }
 
+static void snapshot(const char *event, const void *node, const struct ly_ht *ht, int rc, const void *source)
+{
+    snapshot_args(event,node,ht,rc,source,NULL,0);
+}
+
 static cJSON *typed_result(LY_ERR rc, const struct lyd_node *temporary);
 static cJSON *public_target, *selection_calls;
 static unsigned public_generation, comparison_count;
@@ -714,6 +728,17 @@ void nr_event(const char *event, const void *node, const void *table, int rc, co
 {
     const struct ly_ht *ht=table;
     if(!enabled) return;
+    /* These two events carry call arguments instead of table storage.
+     * Keep the observer ABI linkable by the frozen historical probes. */
+    if(!strcmp(event,"any.cleared")) {
+        const struct nr_any_args *args=table;
+        if(events)snapshot_args(event,node,NULL,rc,source,args->value,args->hints);
+        return;
+    }
+    if(!strcmp(event,"prefix.compare")) {
+        if(events)snapshot_args(event,node,NULL,rc,source,NULL,*(const uint32_t *)table);
+        return;
+    }
     if(!strcmp(event,"read.target")) {
         if(selection_calls) {
             if(public_target || !node)exit(90);
@@ -2599,7 +2624,9 @@ int main(int argc, char **argv)
                 if(!duplicate_tree(nodes[b],LYD_CTX(nodes[b]),NULL,0,0,&mapped,&producer_visits))return 4;
                 src=(const void*)nodes[b];
             }
+            any_target=nodes[a];any_source=b?nodes[b]:NULL;
             rc=lyd_any_copy_value(nodes[a],src?src->child:NULL,src?src->value:value,src?src->hints:0);
+            any_target=any_source=NULL;
         }
         else if(!strcmp(cmd,"prefix-replace")) {
             if(a>=4096 || b>=4096 || !require_handle(a) || !require_handle(b) ||
@@ -2845,7 +2872,25 @@ int main(int argc, char **argv)
         else if(!strcmp(cmd,"rewind")) {if(a>=4096||!require_handle(a))return 4;refresh=1;nodes[a]=lyd_first_sibling(nodes[a]);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","read.first-sibling");number(j,"operation",op);number(j,"winner",identity(nodes[a]));emit(j);}
         else if(!strcmp(cmd,"validate")) {if(a>=4096||!require_handle(a)||LYD_CTX(nodes[a])!=ctx||!validation_inputs(nodes[a]))return 4;refresh=1;directed_reuse=begin_directed_reuse();rc=lyd_validate_all(&nodes[a],ctx,LYD_VALIDATE_PRESENT,NULL);}
         else if(!strcmp(cmd,"check-handle")) {if(!require_handle(a))return 4;}
-        else if(!strcmp(cmd,"print")) {if(a>=4096||!require_handle(a))return 4;char *json=NULL;rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","public.result");number(j,"operation",op);number(j,"rc",rc);if(json)raw_bytes_or_null(j,"json",json);emit(j);free(json);}
+        else if(!strcmp(cmd,"print")) {
+            if(a>=4096||!require_handle(a))return 4;
+            char *json=NULL;
+            rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);
+            /* The JSON printer ignores some ly_print_ failures. These log
+             * with a NULL context and never reach the diagnostic queue. */
+            if(!rc) {
+                cJSON *entry;
+                if(!json)return 91;
+                cJSON_ArrayForEach(entry,log_messages) {
+                    const cJSON *level=cJSON_GetObjectItemCaseSensitive(entry,"level");
+                    if(!level || level->valueint==LY_LLERR) {free(json);return 91;}
+                }
+            }
+            cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","public.result");
+            number(j,"operation",op);number(j,"rc",rc);
+            if(json)raw_bytes_or_null(j,"json",json);
+            emit(j);free(json);
+        }
         else if(!strcmp(cmd,"dump")) { /* Snapshot below is the requested result. */ }
         else return 4;
         if(directed_reuse) {

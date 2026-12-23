@@ -256,6 +256,9 @@ def shape(row, snapshot, read_context):
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}
         if event in ('new-path', 'repeat-key', 'key-step', 'any-text', 'any-copy', 'prefix-replace'): required['visits'] = int
+        if event == 'any.cleared':
+            required.update(input_value=opaque_bytes, input_hints=int, input_generation=int)
+        if event == 'prefix.compare': required['options'] = int
         if read_context: required['modules'] = array(module)
         else: optional['modules'] = array(module)
         record(row, required, optional)
@@ -275,7 +278,7 @@ SNAPSHOTS = COMMANDS | (BOUNDARIES - {'boundary.tombstoned-handle'}) | frozenset
     name + phase for name in OBSERVER_FUNCTIONS for phase in ('.before', '.after')) | frozenset((
     'driver.ready.actual-children-callback', 'table.allocate', 'table.retire', 'node.retiring', 'node.free',
     'producer.hash.before', 'producer.hash.after', 'producer.value.before', 'producer.value.after',
-    'producer.rb.select', 'any.cleared', 'any.adopt', 'dup.hash.final', 'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
+    'producer.rb.select', 'prefix.compare', 'any.cleared', 'any.adopt', 'dup.hash.final', 'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
     'prefix.replace.after', 'merge2.back.no-successor', 'merge2.among.exhausted-forward',
     'merge2.among.successor-schema', 'remote.nonlast.before', 'remote.last.before'))
 

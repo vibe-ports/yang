@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 BASE = 'd15e26e4c473a81317e0370717b6316413dbb536'
 
 
-def probe(work, label, source, plain):
+def probe(work, label, source, plain, *, extra=()):
     # Count the actual identity loop, including misses within that loop.
     loop = 'if (identities[i].ptr == ptr) return i;'
     entry = '        if(!strcmp(cmd,"new")) {'
@@ -40,7 +40,7 @@ void *__wrap_malloc(size_t size) {++allocations;return __real_malloc(size);}
     native = ROOT / '.build' / ('source' if plain else 'instrumented')
     library = ROOT / '.build/libyang-unmodified.a' if plain else build / 'libyang.a'
     binary = work / label
-    command = ['gcc', '-DNDEBUG', '-O3', '-std=c11', '-Dlys_find_child=nr_entry_find_child',
+    command = ['gcc', *extra, '-DNDEBUG', '-O3', '-std=c11', '-Dlys_find_child=nr_entry_find_child',
                '-Wl,--wrap=free,--wrap=malloc,--wrap=lyht_remove,--wrap=lyht_remove_with_resize_cb',
                '-Wl,--wrap=lyht_find_next,--wrap=lyht_find_next_with_collision_cb',
                *(['-DNR_UNMODIFIED'] if plain else []),

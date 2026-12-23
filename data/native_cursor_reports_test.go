@@ -110,7 +110,7 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 			return nil, fmt.Errorf("expected observer report object")
 		}
 		if _, ok := row["copy_cases"]; ok {
-			if copies || len(row) != 5 || string(row["copy_cases"]) != "11" || string(row["removed"]) != "75" || string(row["refusals"]) != "17" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
+			if copies || len(row) != 5 || string(row["copy_cases"]) != "11" || string(row["removed"]) != "1443" || string(row["refusals"]) != "17" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
 				return nil, fmt.Errorf("invalid duplication coverage")
 			}
 			copies = true
@@ -210,7 +210,7 @@ func TestNativeCursorReports(t *testing.T) {
 		}
 	}
 	coverage := []byte(`{"producer_cases":11,"two_key_appends":36,"reuse":12,"refusals":17,"admission":9,"modes":2,"builds":2,"deletions":{"anchor":67,"cleanup":63,"flags":17,"keys":127,"repeat":81,"repeat-before":85,"path":68,"remove":134,"value":129,"key-change":150,"sort":157}}` + "\n")
-	copies := []byte(`{"copy_cases":11,"removed":75,"refusals":17,"modes":2,"builds":2}` + "\n")
+	copies := []byte(`{"copy_cases":11,"removed":1443,"refusals":17,"modes":2,"builds":2}` + "\n")
 	good := bytes.Join([][]byte{summary, matrix.Bytes(), extra.Bytes(), copies, coverage}, nil)
 	for _, bad := range [][]byte{bytes.Replace(good, copies, nil, 1), bytes.Join([][]byte{good, copies}, nil), good[:len(good)-len(coverage)], bytes.Join([][]byte{good, coverage}, nil)} {
 		if _, err := nativeObserverReports(bad); err == nil {
@@ -221,7 +221,7 @@ func TestNativeCursorReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
-		{`"copy_cases":11`, `"copy_cases":10`}, {`"removed":75`, `"removed":74`},
+		{`"copy_cases":11`, `"copy_cases":10`}, {`"removed":1443`, `"removed":1442`},
 		{`"two_key_appends":36`, `"two_key_appends":35`}, {`"producer_cases":11`, `"producer_cases":10`}, {`"reuse":12`, `"reuse":0`}, {`"repeat-before":85`, `"repeat-before":84`}, {`"repeat":81`, `"repeat":81.0`}, {`"flags":17`, `"flags":0`}, {"16", "-1"}, {"16", "64"}, {"false", "null"}, {"true", "1"}, {"[3,4]", "[2]"},
 		{"[3,4]", "[1,4]"}, {"[2,4]", "[2,5]"}, {"[2,4]", "[2.0,4]"}, {"[0,1]", "[null,1]"},
 		{"[0,1]", "[0,65]"}, {"[0,1]", "[0,1,1]"}, {"step_max", "bogus"},

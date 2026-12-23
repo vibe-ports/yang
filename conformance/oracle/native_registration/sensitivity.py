@@ -89,6 +89,14 @@ def producer_leaves():
             for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
 
 
+def copy_leaves():
+    live = 'capacity partial keys parents order late suffix payload nested adopt prefix'.split()
+    return {f'TestNativeCopy{kind}/{case}/{role}/{mode}'
+            for kind, cases in (('Live', live), ('Refusals', range(1, 18)), ('Admission', (4, 8, 16)))
+            for case in cases for role in ('instrumented', 'unmodified')
+            for mode in (('--quiet', '--events') if kind == 'Refusals' else ('verbose=false', 'verbose=true'))}
+
+
 def producer_results(records):
     """Check one successful, unskipped data package and the exact replay leaves."""
     pending, passed = set(), set()
@@ -108,14 +116,14 @@ def producer_results(records):
             pending.remove(name)
             passed.add(name)
     assert terminal and not pending, ('unfinished Go evidence', pending)
-    expected = producer_leaves()
+    expected = producer_leaves() | copy_leaves()
     roots = {n.split('/')[0] for n in expected}
     actual = {n for n in passed if n.split('/')[0] in roots and n.count('/') >= 3}
-    assert actual == expected, ('wrong producer leaves', expected ^ actual)
+    assert actual == expected, ('wrong producer or copy leaves', expected ^ actual)
     return len(actual)
 
 
 if __name__ == '__main__':
     import sys
     count = producer_results(decode_json(line) for line in sys.stdin)
-    print(f'{count} producer leaves passed, zero skips')
+    print(f'{count} producer and copy leaves passed, zero skips')

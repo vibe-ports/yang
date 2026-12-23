@@ -38,7 +38,7 @@ func TestNativeOutputByteEmitters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("byte emitter controls: %v\n%s", err, output)
 	}
-	for _, count := range []int{28, 24} {
+	for _, count := range []int{29, 24} {
 		if count == 24 {
 			// Use the independently pinned pre-prefix inventory on both libraries.
 			src, err := nativeCommandOutput(exec.Command("git", "show", "0ddcbfc1ffba5212cb3adf6a104fc2eb83816f95:conformance/oracle/native_registration/driver.c"))
@@ -125,6 +125,12 @@ func TestNativeOutputByteArguments(t *testing.T) {
 	output, err := nativeCommandOutput(cmd)
 	if err != nil {
 		t.Fatalf("byte request controls: %v\n%s", err, output)
+	}
+	rows, err := nativeTranscriptRows(output)
+	want := map[string]int{"non_utf8_request_positions": 27, "byte_controls_both": 81, "modes": 2, "native_replays": 324}
+	var got map[string]int
+	if err != nil || len(rows) != 1 || json.Unmarshal(rows[0], &got) != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("wrong byte argument coverage %v %s", err, output)
 	}
 	t.Log(string(output))
 }

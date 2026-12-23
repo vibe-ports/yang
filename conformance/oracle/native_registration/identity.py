@@ -307,7 +307,37 @@ def copy_observation(row, fields, nodes, old, copies):
         copies[dst] = row['rc']
 
 
-def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
+def ordinary_first(n):
+    assert 'schema' not in n or n['nodetype'] & INNER_NODE_TYPES, 'invalid ordinary parent'
+    return n['first']
+
+
+def owned_first(n):
+    return n.get('first', 0)
+
+
+def conversion_input(value, n, hints):
+    # lyd_create_any_datatree dispatches on the first input byte. This
+    # test excludes impossible conversions without parsing user bytes.
+    return (value is not None and (n['nodetype'] == 96 or not hints & 0xfff)
+            and bytes.fromhex(value).lstrip().startswith((b'{', b'<')))
+
+
+def replacement_decision(before, source, replay, row):
+    for n in (before, source):
+        assert n['alive'] and 'schema' not in n and not n['parent'] and not n['next']
+        assert n['prev'] == n['generation'] and not ordinary_first(n) and not n['tail']
+    assert before['generation'] != source['generation'] and before['opaque_name'] == source['opaque_name']
+    assert source.get('context_generation', 1) == before.get('context_generation', 1)
+    assert source['prefix_format'] != 3 or source['prefix_bound']
+    assert row['visits'] == 3 + len(source['opaque_name']) // 2
+    replay.errors = []
+    same = replay.opaque(source, before)
+    replay.diagnostics(row)
+    return same
+
+
+def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose, pairs=None):
     """Match lyd_dup, lyd_dup_get_local_parent and lyd_dup_r by physical allocation."""
     op = row['operation']
     payload = fields[0] == 'any-copy'
@@ -327,6 +357,9 @@ def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
         assert len(made) < 4096 and d and d not in old and d not in made, 'expected fresh copy'
         made.add(d)
         orig, new = old[s], nodes[d]
+        if pairs is not None: pairs[d] = s
+        if orig.get('nodetype') in (4, 8) and ctx == orig.get('context_generation', 1):
+            assert new['value'] == orig['value'], 'wrong copied canonical bytes'
         assert orig['alive'] and new['alive'] and new['creation_operation'] == op, 'invalid copied allocation'
         assert new['source'] == (s if hooked else 0), 'wrong duplication source'
         assert new.get('context_generation', 1) == ctx, 'wrong duplication context'
@@ -340,7 +373,7 @@ def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
     # A supplied ancestor can terminate the parent walk. All newly made
     # ancestors are shallow list copies, including the complete key prefix.
     def key_prefix(s, d):
-        left, right = old[s].get('first', 0), nodes[d].get('first', 0)
+        left, right = owned_first(old[s]), owned_first(nodes[d])
         while left and old[left].get('key'):
             pair(left, right)
             assert nodes[right]['parent'] == d, 'wrong copied key parent'
@@ -373,7 +406,7 @@ def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
         pending = [(src, dst, target, flags & 1)]
         while pending:
             s, d, ctx, recursive = pending.pop()
-            left, right = old[s].get('first', 0), nodes[d].get('first', 0)
+            left, right = owned_first(old[s]), owned_first(nodes[d])
             if old[s].get('nodetype') in ANY_NODE_TYPES:
                 recursive = True
                 if left: ctx = old[left].get('context_generation', 1)
@@ -382,7 +415,7 @@ def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
                 if not left and right:
                     # Text was parsed in the target context. These are new
                     # parser allocations, without duplication provenance.
-                    assert old[s]['value'] is not None and nodes[d]['value'] is None
+                    assert conversion_input(old[s]['value'], nodes[d], old[s]['hints']) and nodes[d]['value'] is None
                     fresh = [right]
                     while fresh:
                         g = fresh.pop()
@@ -406,7 +439,31 @@ def copy_contract(row, fields, nodes, old, bindings, context, copies, verbose):
     assert copies.keys() <= made, 'unrequested copy event'
 
 
-def prefix_command(row, fields, nodes, old, bindings, context, case):
+def comparison_payloads(old, operands, replay):
+    """candidate_tree and candidate_table inspect both sides even for shallow equality."""
+    pending = [n['generation'] for n in operands]
+    remaining = 4096
+    while pending:
+        g = pending.pop()
+        n = old[g]
+        assert n['alive']
+        if n.get('nodetype') in ANY_NODE_TYPES:
+            assert not n['first'] and n['value'] is None, 'nonempty any comparison'
+        table = n.get('table', {})
+        records = table.get('chains', ())
+        cost = 1 + table.get('size', 0) + len(records)
+        remaining -= cost
+        assert remaining >= 0, 'comparison admission limit'
+        replay.visit(cost)
+        pending.extend(r['generation'] for r in records)
+        child = n.get('first', 0)
+        while child:
+            assert len(pending) < remaining, 'comparison admission limit'
+            pending.append(child)
+            child = old[child]['next']
+
+
+def prefix_command(row, fields, nodes, old, bindings, context, case, has_payload, replay):
     event, g = row['event'], row['output_generation']
     if event == 'parse-xml':
         # The compiled schema decides the layout. Only successful opaque
@@ -436,13 +493,15 @@ def prefix_command(row, fields, nodes, old, bindings, context, case):
         else:
             assert_capture(nodes[g], prefix_operand(chr(0xdcff), None, module='urn:unknown'))
     elif event == 'child':
-        child = old[bindings[int(fields[2])]['generation']]['first']
+        child = ordinary_first(old[bindings[int(fields[2])]['generation']])
         for _ in range(int(fields[3])):
             assert child, 'invalid child index'
             child = old[child]['next']
         assert child and g == child, 'alias selected wrong child'
     elif event == 'equal':
         operands = [old[bindings[int(h)]['generation']] if int(h) else {} for h in fields[1:3]]
+        if has_payload and all(operands):
+            comparison_payloads(old, operands, replay)
         if {v.get('prefix_format') for v in operands} == {3, 4} and not (int(fields[3]) & 4):
             xml = next(v for v in operands if v['prefix_format'] == 3)
             if xml['opaque_value'].startswith('3a'):
@@ -1090,7 +1149,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
     verbose = events if events is not None else any(
         'nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
     compared, history, captures = {}, [], {}
-    prefix_update = None
+    prefix_update = prefix_verdict = None
     replay = comparison or Comparison()
     checking = any(f[0] in ('equal', 'read-instance', 'read-value') for f in req)
     previous, provenance, labels, retired, table_owners, serials = {}, {}, {}, set(), {}, {}
@@ -1461,7 +1520,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         seed_table = seed[0]['table']
         assert seed_table['present'] and seed_table['identity'] == 1 and seed_table['used'] == 5 and seed_table['size'] == 8, 'missing bootstrap table evidence'
         updates = []
+        has_payload = False
         for g, n in nodes.items():
+            if event == 'equal' and n.get('nodetype') in ANY_NODE_TYPES and (n['first'] or n['value'] is not None):
+                has_payload = True
             if command and checking and event not in CURSOR_READS and event not in ('equal', 'read-value', 'child', 'rewind') and g in completed_nodes and completed_nodes[g] != n:
                 updates.append(g)
             assert type(g) is int and g > 0 and n['creation_ordinal'] > 0 and 0 <= n['creation_operation'] <= operation, 'invalid allocation provenance'
@@ -1473,7 +1535,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 creator = fields[0] if operation else None
                 if creator not in (*PAYLOAD_COPIES, 'insert', 'remove') or not instrumented:
                     assert not n['source'], 'unexpected allocation source'
-                if creator in ('new-path', 'repeat-key', 'key-step', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
+                if creator in ('any-text', 'any-copy'):
+                    assert n['attempt'] == 0, 'unexpected any allocation attempt'
+                if creator in ('dup', 'dup-to-context', 'parse', 'parse-xml', 'opaque-invalid-xml', 'new-path', 'repeat-key', 'key-step', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
                     assert n['attempt'] == int(fields[1]), 'wrong allocation attempt'
             origin = (*creation, n['source'], n['attempt'])
             assert provenance.setdefault(g, origin) == origin, 'mutable provenance'
@@ -1643,7 +1707,14 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     assert keys[bs[h]['generation']] == normalized[operation, 'read.first-sibling'][1], 'rewind binding not refreshed'
             else:
                 assert row['output_handle'] == row['output_generation'] == 0, 'unrequested output binding'
+        if event == 'prefix.compare':
+            assert fields[0] == 'prefix-replace' and verbose and instrumented and prefix_verdict is None
+            dst, src = (completed_bindings[int(h)]['generation'] for h in fields[1:])
+            assert (row['node_generation'], row['source_generation'], row['options']) == (src, dst, 0)
+            assert nodes == completed_nodes and row['rc'] in (0, 11)
+            prefix_verdict = row
         if event.startswith('prefix.replace.'):
+            assert prefix_verdict and prefix_verdict['rc'] == 11
             assert fields[0] == 'prefix-replace' and verbose and instrumented and not row['rc'], 'unrequested merge hook'
             dst, src = (completed_bindings[int(h)]['generation'] for h in fields[1:])
             assert (row['node_generation'], row['source_generation']) == (dst, src)
@@ -1661,12 +1732,14 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             before = completed_nodes[dst]
             if event == 'prefix-replace':
                 src = completed_bindings[int(fields[2])]['generation']
-                expected = replaced_value(before, completed_nodes[src])
-                assert dst != src and nodes == completed_nodes | {dst: nodes[dst]}
-                assert nodes[dst] in (before, expected), 'wrong prefix replacement'
+                same = replacement_decision(before, completed_nodes[src], replay, row)
+                expected = before if same else replaced_value(before, completed_nodes[src])
+                assert not row['rc'] and nodes == completed_nodes | {dst: expected}, 'wrong prefix replacement'
                 if verbose and instrumented:
-                    assert prefix_update == (nodes[dst] if nodes[dst] != before else None), 'missing prefix replacement'
-                prefix_update = None
+                    assert prefix_verdict and prefix_verdict['rc'] == (0 if same else 11)
+                    replay.diagnostics(prefix_verdict)
+                    assert prefix_update == (None if same else expected), 'missing prefix replacement'
+                prefix_update = prefix_verdict = None
             else:
                 assert before['nodetype'] in ANY_NODE_TYPES
                 if event == 'any-copy':
@@ -1676,8 +1749,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                         assert s != dst and completed_nodes[s]['nodetype'] in ANY_NODE_TYPES
                     if not src or (not completed_nodes[s]['first'] and completed_nodes[s]['value'] is None):
                         assert nodes[dst] == dict(before, first=0, tail=0, value=None), 'wrong empty copy'
-                elif not row['rc'] and not nodes[dst]['first']:
-                    assert nodes[dst]['value'] == argument(fields[2]), 'wrong payload text'
+                elif not row['rc']:
+                    assert row['visits'] == 1 and not nodes[dst]['hints']
+                    if nodes[dst]['first']:
+                        assert conversion_input(argument(fields[2]), before, 0), 'impossible text conversion'
+                    else:
+                        assert nodes[dst]['value'] == argument(fields[2]), 'wrong payload text'
         if event.startswith('prefix.copy.'):
             assert verbose, 'copy hook outside events mode'
             src = row['source_generation']
@@ -1739,7 +1816,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 if not row['rc'] and (event != 'any-copy' or int(fields[2])):
                     copy_contract(row, fields, nodes, completed_nodes, completed_bindings, context_number, copies, verbose)
                 copies.clear()
-            prefix_command(row, fields, nodes, completed_nodes, completed_bindings, context_number, case)
+            prefix_command(row, fields, nodes, completed_nodes, completed_bindings, context_number, case, has_payload, replay)
             if event in ('equal', 'read-instance'): replay.diagnostics(row)
             if event == 'read-value' and results[operation].get('temporary'):
                 g = results[operation]['temporary']
@@ -1889,7 +1966,10 @@ if __name__ == '__main__':
     events = modes[tuple(options)]
     result = validate(script, payload['rows'], refs, project=bool(payload.get('project')),
                       read_context=payload.get('read_context'), dirty=dirty, events=events)
-    if case == 'refusal':
+    if case and case.startswith('copy/'):
+        from copy_test import profile
+        profile(case[5:], script, payload['rows'], events)
+    elif case == 'refusal':
         from producer_test import setup
         setup(script, payload['rows'])
     elif case is not None:

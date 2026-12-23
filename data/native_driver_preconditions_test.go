@@ -70,10 +70,10 @@ func nativeRefusedPrefixRequest(t *testing.T, script, prefix string, schemaOptio
 
 func nativeRefusalRuns(t *testing.T, script, prefix string, prefixExit int, schemaOptions ...string) {
 	t.Helper()
-	nativeRefusalContract(t, script, prefix, prefixExit, false, schemaOptions...)
+	nativeRefusalContract(t, script, prefix, prefixExit, "", schemaOptions...)
 }
 
-func nativeRefusalContract(t *testing.T, script, prefix string, prefixExit int, producer bool, schemaOptions ...string) {
+func nativeRefusalContract(t *testing.T, script, prefix string, prefixExit int, profile string, schemaOptions ...string) {
 	t.Helper()
 	nativeVerifyConfiguredDriverRoles(t)
 	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
@@ -111,7 +111,7 @@ func nativeRefusalContract(t *testing.T, script, prefix string, prefixExit int, 
 				if !ok || exit.ExitCode() != 4 {
 					t.Fatalf("unsafe native request must exit 4: %v\n%s", err, after)
 				}
-				states, err := nativeRefusalEvidence(prefix, before, after, len(schemaOptions) != 0, i == 0, projections[mode], producer)
+				states, err := nativeRefusalEvidence(prefix, before, after, len(schemaOptions) != 0, i == 0, projections[mode], mode, profile)
 				if err != nil {
 					t.Fatal(err)
 				}

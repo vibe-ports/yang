@@ -22,14 +22,23 @@ const copyModule = `module m {yang-version 1.1;namespace urn:m;prefix m;anydata 
 // Supply already parsed, directly mapped fixtures at the G5 boundary.
 type copyProbe struct {
 	producerUnit
-	t   *testing.T
-	ctx *copyContext
-	top []*schema.Node
+	t     *testing.T
+	ctx   *copyContext
+	parse copyParse
+	top   []*schema.Node
 }
 
 func newCopyProbe(t *testing.T, module string) *copyProbe {
 	t.Helper()
-	return &copyProbe{producerUnit: producerUnit{h: newNativeHarness(&workCounter{visits: true})}, t: t, ctx: &copyContext{id: 2, modules: []nativePrefixModule{{name: "m", namespace: "urn:m", implemented: true, latest: true}}}, top: opIndexModule(t, reviewDiffSet(t, module)).Top}
+	// The G5 boundary supplies a nil forest for an ordinary failed parse.
+	// Keep unsupported fixtures distinct from that result.
+	parse := func(_ *copyContext, value string) (*nativeChild, error) {
+		if value != "plain" {
+			return nil, errInProgress
+		}
+		return nil, nil
+	}
+	return &copyProbe{parse: parse, producerUnit: producerUnit{h: newNativeHarness(&workCounter{visits: true})}, t: t, ctx: &copyContext{id: 2, modules: []nativePrefixModule{{name: "m", namespace: "urn:m", implemented: true, latest: true}}}, top: opIndexModule(t, reviewDiffSet(t, module)).Top}
 }
 
 func (p *copyProbe) node(s *schema.Node, text string) *nativeChild {
@@ -42,8 +51,14 @@ func (p *copyProbe) node(s *schema.Node, text string) *nativeChild {
 		c.binding.prefix = nativePrefixValue{text: text, context: p.ctx.id, modules: p.ctx.modules}
 	}
 	if isAny(s) && text != "" {
-		c.binding.text = &text
+		p.t.Fatal("use anyValue for text")
 	}
+	return c
+}
+
+func (p *copyProbe) anyValue(s *schema.Node, text *string, hints uint32) *nativeChild {
+	c := p.node(s, "")
+	c.binding.text, c.binding.hints = text, hints
 	return c
 }
 
@@ -75,7 +90,7 @@ func (p *copyProbe) dup(src, parent *nativeChild, ctx *copyContext, opts dupOpts
 	p.must(func() error {
 		var status nativeStatus
 		var err error
-		d, status, err = p.duplicate(src, parent, ctx, opts, false)
+		d, status, err = p.duplicate(src, parent, ctx, opts, false, p.parse)
 		if err == nil && (status != nativeOK || d == nil) {
 			p.t.Fatalf("dup status %d", status)
 		}
@@ -96,7 +111,7 @@ func TestNativeCopyLate(t *testing.T) {
 	target.binding.ctx, z.binding.ctx = ctx, ctx
 	nativeModelLink(target, z)
 	p.must(func() error {
-		d, rc, err := p.duplicate(a, target, ctx, 0, true)
+		d, rc, err := p.duplicate(a, target, ctx, 0, true, p.parse)
 		if err == nil && (d != nil || rc != nativeNotFound) {
 			t.Fatalf("late mapping rc=%d", rc)
 		}
@@ -129,7 +144,7 @@ func TestNativeCopyLate(t *testing.T) {
 
 func TestNativeCopyAdopt(t *testing.T) {
 	p := newCopyProbe(t, copyModule)
-	dst, src := p.node(p.top[1], "old"), p.node(p.top[1], "payload")
+	dst, src := p.anyValue(p.top[1], new("old"), 17), p.anyValue(p.top[1], new("payload"), 0)
 	dst.binding.hints = 17
 	c := p.build(p.top[2], "P", "Q", "R", "S")
 	old := c.binding.table
@@ -173,7 +188,7 @@ func TestNativeCopyAdopt(t *testing.T) {
 		t.Fatal("clear destroyed a retained binding")
 	}
 	empty := p.node(p.top[1], "")
-	text := p.node(p.top[1], "plain")
+	text := p.anyValue(p.top[1], new("plain"), 17)
 	text.binding.hints = 17
 	for _, s := range []*nativeChild{text, empty} {
 		p.must(func() error {
@@ -401,5 +416,46 @@ func TestNativeCopyWork(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNativeCopyTextFallback(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(strconv.FormatBool(nested), func(t *testing.T) {
+			p := newCopyProbe(t, copyModule)
+			src := p.anyValue(p.top[1], new("plain"), 0)
+			if nested {
+				parent := p.node(p.top[0], "")
+				nativeModelLink(parent, src)
+				src = parent
+			}
+			d := p.dup(src, nil, p.ctx, 0)
+			if nested {
+				d = d.first
+			}
+			if d.binding.text == nil || *d.binding.text != "plain" || d.binding.hints != 0 || d.first != nil {
+				t.Fatal("lost unhinted text")
+			}
+		})
+	}
+}
+
+func TestNativeCopyMappedLength(t *testing.T) {
+	const module = "module m {yang-version 1.1;namespace urn:m;prefix m;leaf p {type string;}}"
+	p := newCopyProbe(t, module)
+	target := opIndexModule(t, reviewDiffSet(t, module)).Top[0]
+	ctx := &copyContext{id: 3, mapped: map[*schema.Node]*schema.Node{p.top[0]: target}}
+	var previous uint64
+	for _, size := range []uint16{255, 256} {
+		text := strings.Repeat("x", int(size))
+		src := p.node(p.top[0], text)
+		before := p.h.work.hashUsed
+		d := p.dup(src, nil, ctx, 0)
+		work := p.h.work.hashUsed - before
+		t.Logf("canonical bytes=%d work=%d", size, work)
+		if d.node.schema != target || d.node.value.Canonical() != text || work < uint64(size) || previous != 0 && work != previous+1 {
+			t.Fatal("mapped canonical value or charge")
+		}
+		previous = work
 	}
 }

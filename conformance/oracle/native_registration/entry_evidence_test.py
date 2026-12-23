@@ -207,7 +207,7 @@ class EntryEvidence(unittest.TestCase):
 
     def test_producer_invocation(self):
         from producer_test import setup, validation_work
-        from sensitivity import producer_leaves, producer_results
+        from sensitivity import producer_leaves, producer_results, copy_leaves
         validation_work(os.environ['YANG_NATIVE_REGISTRATION_DRIVER'])
         script = 'root 1 c\n'
         for plain in (True, False):
@@ -222,9 +222,11 @@ class EntryEvidence(unittest.TestCase):
                     setup(script, [before, failed])
         pkg = 'github.com/vibe-ports/yang/data'
         records = [dict(Package=pkg, Action=action, Test=test)
-                   for test in sorted(producer_leaves()) for action in ('run', 'pass')]
+                   for test in sorted(producer_leaves() | copy_leaves()) for action in ('run', 'pass')]
         records.append(dict(Package=pkg, Action='pass'))
-        self.assertEqual(producer_results(records), 212)
+        self.assertEqual(producer_results(records), 336)
+        with self.assertRaises(AssertionError):
+            producer_results([r for r in records if r.get('Test') not in copy_leaves()])
         for missing in (records[2:], records[:-1], records[1:], records[:1] + records[2:],
                         records[:2] + records, [dict(records[0], Action='build-fail')] + records,
                         [records[0], dict(records[1], Action='skip')] + records[2:]):

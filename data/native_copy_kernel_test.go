@@ -220,6 +220,9 @@ func (u *producerUnit) copyPayload(dst, src *nativeChild, parse copyParse, depth
 			if parse == nil {
 				return nativeOK, errInProgress
 			}
+			if err := u.h.pay(uint64(len(*b.text)) + 1); err != nil {
+				return nativeOK, err
+			}
 			var err error
 			head, err = parse(next.ctx, *b.text)
 			if err != nil {
@@ -324,7 +327,7 @@ func (u *producerUnit) copyOne(src *nativeChild, ctx *copyContext, opts dupOpts,
 		d.node.hash, d.node.value = src.node.hash, src.node.value
 		if sn != src.node.schema {
 			text := src.node.value.Canonical()
-			if sn.Type.Base != schema.String || len(text) > 255 {
+			if sn.Type.Base != schema.String {
 				return nil, nativeOK, errInProgress
 			}
 			if err = u.h.pay(uint64(len(text))); err != nil {
@@ -457,7 +460,7 @@ func (u *producerUnit) copyLink(parent, d *nativeChild, opts dupOpts) error {
 	return u.insert(t, nil, parent, d, before)
 }
 
-func (u *producerUnit) copyParents(src, parent *nativeChild, ctx *copyContext, opts dupOpts) (top, local *nativeChild, rc nativeStatus, err error) {
+func (u *producerUnit) copyParents(src, parent *nativeChild, ctx *copyContext, opts dupOpts, parse copyParse) (top, local *nativeChild, rc nativeStatus, err error) {
 	if err = u.ancestry(src, nil); err != nil {
 		return
 	}
@@ -477,7 +480,7 @@ func (u *producerUnit) copyParents(src, parent *nativeChild, ctx *copyContext, o
 			return
 		}
 		var next *nativeChild
-		next, rc, err = u.copyOne(x, ctx, opts&(dupWithFlags|dupNoMeta), nil, 0)
+		next, rc, err = u.copyOne(x, ctx, opts&(dupWithFlags|dupNoMeta), parse, 0)
 		if err != nil || rc != nativeOK {
 			return
 		}
@@ -530,7 +533,7 @@ type copyAddition struct {
 
 // Run inside a G4 unit. Native semantic errors commit their cleanup.
 // Journal failures instead abort the entire operation through run.
-func (u *producerUnit) duplicate(src, parent *nativeChild, ctx *copyContext, opts dupOpts, siblings bool) (*nativeChild, nativeStatus, error) {
+func (u *producerUnit) duplicate(src, parent *nativeChild, ctx *copyContext, opts dupOpts, siblings bool, parse copyParse) (*nativeChild, nativeStatus, error) {
 	if !u.running || !u.bound(src) || parent != nil && (!u.bound(parent) || parent.binding.ctx != ctx) {
 		return nil, nativeOK, errInProgress
 	}
@@ -539,7 +542,7 @@ func (u *producerUnit) duplicate(src, parent *nativeChild, ctx *copyContext, opt
 	var err error
 	local := parent
 	if opts&dupWithParents != 0 {
-		top, local, rc, err = u.copyParents(src, parent, ctx, opts)
+		top, local, rc, err = u.copyParents(src, parent, ctx, opts, parse)
 		if err != nil || rc != nativeOK {
 			return nil, rc, err
 		}
@@ -569,7 +572,7 @@ func (u *producerUnit) duplicate(src, parent *nativeChild, ctx *copyContext, opt
 		if key {
 			d, rc, err = u.copyKey(local, sn)
 		} else {
-			d, rc, err = u.copyOne(x, ctx, opts, nil, 0)
+			d, rc, err = u.copyOne(x, ctx, opts, parse, 0)
 			if err == nil && rc == nativeOK {
 				err = u.copyLink(local, d, opts)
 				if err == nil && local != nil && top == nil && siblings {

@@ -29,13 +29,22 @@ func nativeCopyInput(t *testing.T, name string) string {
 	return string(b)
 }
 
+func nativeRefusalParagraphs(script string) []string {
+	return strings.Split(strings.TrimSuffix(script, "\n"), "\n\n")
+}
+
 func TestNativeCopyRefusals(t *testing.T) {
-	requests := strings.Split(strings.TrimSpace(nativeCopyInput(t, "refuse")), "\n\n")
+	// Each copy test has private driver processes and reads immutable fixtures.
+	// Keep the four replays of a request serial for projection comparison.
+	t.Parallel()
+	requests := nativeRefusalParagraphs(nativeCopyInput(t, "refuse"))
 	if len(requests) != 17 {
 		t.Fatal("missing copy refusals")
 	}
 	for i, request := range requests {
-		t.Run(strconv.Itoa(i+1), func(t *testing.T) { nativePreconditionRequest(t, request+"\n") })
+		t.Run(strconv.Itoa(i+1), func(t *testing.T) {
+			nativeRefusalContract(t, request+"\n", nativeRefusalPrefix(request+"\n"), 0, "copy/refuse-"+strconv.Itoa(i+1), "--read-schema")
+		})
 	}
 }
 
@@ -72,8 +81,12 @@ func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[
 			t.Fatalf("operation %d: opaque value or capture", row.Operation)
 		}
 	} else if isAny(p.node.schema) {
-		if n["hints"] != float64(p.binding.hints) || n["table"] != nil {
-			t.Fatal("any hints or table")
+		var want any
+		if p.binding.text != nil {
+			want = hex.EncodeToString([]byte(*p.binding.text))
+		}
+		if value, ok := n["value"]; !ok || value != want || n["hints"] != float64(p.binding.hints) || n["table"] != nil {
+			t.Fatal("any text, hints or table")
 		}
 	} else if p.node.schema.Kind == schema.Leaf || p.node.schema.Kind == schema.LeafList {
 		if n["value"] != hex.EncodeToString([]byte(p.node.value.Canonical())) {
@@ -84,11 +97,19 @@ func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[
 	position := map[any]int{}
 	var nodes []*Node
 	first := n["first"]
+	previous := n["tail"]
+	if p.first == nil && previous != float64(0) {
+		t.Fatal("unexpected tail")
+	}
 	for c := p.first; c != nil; c = c.next {
 		if first == nil || first == float64(0) || position[first] != 0 || c.parent != p || c.prev == nil || c.next == nil && p.first.prev != c {
 			t.Fatal("broken copied links")
 		}
 		child := all[int(first.(float64))-1].(map[string]any)
+		if child["parent"] != n["generation"] || child["prev"] != previous || c.next == nil && first != n["tail"] {
+			t.Fatal("wrong native parent, previous or tail link")
+		}
+		previous = first
 		nodes = append(nodes, c.node)
 		position[first] = len(nodes)
 		checkCopyImage(t, row, c, child)
@@ -223,23 +244,64 @@ func replayCopyModel(t *testing.T, name, script string, rows []nativeDriverResul
 			outer := p.node(p.top[1], "")
 			nativeModelLink(outer, src)
 			nativeModelLink(src, c)
-			check(3, 2, p.dup(outer, nil, p.ctx, 0))
+			d := p.dup(outer, nil, p.ctx, 0)
+			for _, op := range []int{3, 4, 5} {
+				check(op, 2, d)
+			}
+			p.must(func() error { return p.clearPayload(d) })
+			check(6, 2, d)
 			return
 		}
 		if name == "adopt" {
-			dst, value := p.node(p.top[1], "old"), p.node(p.top[1], "json")
-			dst.binding.hints = 17
+			sn := p.top[1]
+			dst := p.anyValue(sn, new("old"), 17)
+			check(2, 1, dst)
 			opaque := p.node(nil, "U")
 			opaque.binding.hints = 17
 			c.prev, c.next, opaque.prev = opaque, opaque, c
-			p.must(func() error {
-				rc, err := p.copyPayload(dst, value, func(*copyContext, string) (*nativeChild, error) { return c, nil }, 0)
-				if rc != nativeOK {
-					t.Fatal(rc)
+			fallback := p.parse
+			p.parse = func(ctx *copyContext, text string) (*nativeChild, error) {
+				if text == `{"m:c":{"p":"P","q":"Q","r":"R","s":"S"},"m:u":"U"}` && ctx == p.ctx {
+					return c, nil
 				}
-				return err
-			})
+				return fallback(ctx, text)
+			}
+			copyValue := func(to, from *nativeChild) {
+				p.must(func() error {
+					rc, err := p.copyPayload(to, from, p.parse, 0)
+					if rc != nativeOK {
+						t.Fatal(rc)
+					}
+					return err
+				})
+			}
+			copyValue(dst, p.anyValue(sn, new(`{"m:c":{"p":"P","q":"Q","r":"R","s":"S"},"m:u":"U"}`), 0))
 			check(3, 1, dst)
+			check(4, 1, dst)
+			copyValue(dst, p.anyValue(sn, new("plain"), 0))
+			check(5, 1, dst)
+			d := p.dup(dst, nil, p.ctx, 0)
+			check(6, 2, d)
+			p.must(func() error { return p.clearPayload(dst) })
+			check(7, 1, dst)
+			copyValue(dst, d)
+			for _, op := range []int{8, 9, 10} {
+				check(op, 1, dst)
+			}
+			hinted := p.anyValue(sn, new("hinted"), 17)
+			check(11, 3, hinted)
+			p.must(func() error { return p.clearPayload(hinted) })
+			check(12, 3, hinted)
+			copyValue(dst, hinted)
+			check(13, 1, dst)
+			for i, x := range []*nativeChild{p.anyValue(sn, new(""), 17), p.anyValue(sn, nil, 64)} {
+				op, id := 14+4*i, 4+2*i
+				check(op, id, x)
+				d = p.dup(x, nil, p.ctx, 0)
+				for k := 1; k <= 3; k++ {
+					check(op+k, id+1, d)
+				}
+			}
 			return
 		}
 		opaque := p.node(nil, "p:x")
@@ -247,10 +309,12 @@ func replayCopyModel(t *testing.T, name, script string, rows []nativeDriverResul
 		opaque.binding.prefix.namespaces = []nativePrefixNamespace{{"", "urn:m"}, {"p", "urn:m"}}
 		opaque.binding.hints = 1
 		nativeModelLink(src, c, opaque)
-		check(3, 2, p.dup(src, nil, p.ctx, 0))
+		local := p.dup(src, nil, p.ctx, 0)
+		check(3, 2, local)
 		target := opIndexModule(t, reviewDiffSet(t, copyModule)).Top[0]
 		ctx := &copyContext{id: 3, mapped: map[*schema.Node]*schema.Node{s: target}}
-		check(5, 3, p.dup(src, nil, ctx, dupNoMeta))
+		mapped := p.dup(src, nil, ctx, dupNoMeta)
+		check(5, 3, mapped)
 		dst := p.node(target, "")
 		dst.binding.ctx = ctx
 		p.must(func() error {
@@ -260,12 +324,28 @@ func replayCopyModel(t *testing.T, name, script string, rows []nativeDriverResul
 			}
 			return err
 		})
-		check(7, 4, dst)
+		for op := 7; op <= 11; op++ {
+			check(op, 2, local)
+			check(op, 3, mapped)
+			check(op, 4, dst)
+		}
 		p.must(func() error { return p.clearPayload(dst) })
 		check(12, 4, dst)
+		check(13, 2, local)
+		check(13, 4, dst)
 	case "late":
-		if states[8].RC != nativeOK || nativeCandidateNodes(states[9])[4]["first"] != nativeCandidateNodes(states[9])[6]["generation"] {
-			t.Fatal("missing successful prefix before late refusal")
+		src := p.node(s, "")
+		nativeModelLink(src, p.node(s.Children[0], "A"), p.node(s.Children[2], "B"))
+		second, _, _ := strings.Cut(strings.Split(script, "\ncontext ")[2], "\n")
+		target := opIndexModule(t, reviewDiffSet(t, second)).Top[0]
+		ctx := &copyContext{id: 3, mapped: map[*schema.Node]*schema.Node{s: target, s.Children[0]: target.Children[0]}}
+		dst, z := p.node(target, ""), p.node(target.Children[1], "Z")
+		dst.binding.ctx, z.binding.ctx = ctx, ctx
+		nativeModelLink(dst, z)
+		p.dup(src.first, dst, ctx, 0)
+		for _, op := range []int{8, 9} {
+			check(op, 4, dst)
+			check(op, 1, src)
 		}
 	case "prefix":
 		xml := func(k, v string) *nativeChild {
@@ -302,18 +382,28 @@ func replayCopyModel(t *testing.T, name, script string, rows []nativeDriverResul
 			wide.binding.prefix.namespaces = append(wide.binding.prefix.namespaces, nativePrefixNamespace{"p" + strconv.Itoa(i), "urn:m"})
 		}
 		check(25, 9, p.dup(wide, nil, &copyContext{id: 3, modules: p.ctx.modules}, 0))
+		left, right := xml("p", "p:a"), xml("p", "p:a")
+		for _, n := range []*nativeChild{left, right} {
+			n.binding.ctx = &copyContext{id: 3, modules: p.ctx.modules}
+			n.binding.prefix.context = 3
+			n.binding.prefix.namespaces[1].uri = "urn:missing"
+		}
+		right.binding.ctx = left.binding.ctx
+		replace(28, 10, left, right)
+		replace(29, 11, right, left)
 	default:
 		t.Fatal("uncovered copy script")
 	}
 }
 
 func TestNativeCopyLive(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"capacity", "partial", "suffix", "keys", "order", "parents", "late", "payload", "nested", "adopt", "prefix"} {
 		t.Run(name, func(t *testing.T) {
 			script := nativeCopyInput(t, name)
 			var expected []any
 			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
-				command, err := nativeCompletedCommandEvidence(script, rows)
+				command, err := nativeReplayCommandEvidence(script, rows, "", "copy/"+name)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -328,6 +418,7 @@ func TestNativeCopyLive(t *testing.T) {
 }
 
 func TestNativeCopyAdmission(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{4, 8, 16} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			values := make([]string, n)
@@ -335,12 +426,118 @@ func TestNativeCopyAdmission(t *testing.T) {
 				values[i] = strconv.Itoa((n - 1 - i) % 7)
 			}
 			input := fmt.Sprintf("context module m {yang-version 1.1;namespace urn:m;prefix m;anydata a;container c {leaf-list ll {type uint32;ordered-by user;}}}\nparse 1 {\"m:a\":{\"m:c\":{\"ll\":[%s]}}}\nparse 2 {\"m:a\":{}}\nany-copy 2 1\n", strings.Join(values, ","))
+			var expected []any
 			nativeCandidateReplay(t, input, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				command, err := nativeReplayCommandEvidence(input, rows, "", "copy/admission")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if expected != nil && !reflect.DeepEqual(expected, command.projection) {
+					t.Fatal("different admission projections")
+				}
+				expected = command.projection
 				last := rows[len(rows)-1]
 				if last.Event != "any-copy" || last.RC != nativeOK || last.raw["visits"] != float64(5+2*n) || len(last.Nodes) != 9+2*n {
 					t.Fatalf("n=%d admission visits=%v nodes=%d", n, last.raw["visits"], len(last.Nodes))
 				}
 			})
 		})
+	}
+}
+
+func TestNativeCopyFraming(t *testing.T) {
+	for _, suffix := range []string{"\r", "\u00a0", "\x1c", "\xff"} {
+		script := "context\nany-text 1 " + suffix
+		if got := nativeRefusalParagraphs("first\n\n" + script + "\n"); len(got) != 2 || got[1] != script {
+			t.Fatal("lost request bytes")
+		}
+	}
+}
+
+func TestNativeCopyParsedStrings(t *testing.T) {
+	const module = "module m {yang-version 1.1;namespace urn:m;prefix m;leaf p {type string;}anyxml b;}"
+	var script strings.Builder
+	fmt.Fprintf(&script, "context %s\n", module)
+	for i, n := range []int{255, 256} {
+		fmt.Fprintf(&script, "parse %d {\"m:p\":\"%s\"}\n", i+1, strings.Repeat("x", n))
+	}
+	fmt.Fprintf(&script, "context %s\ndup-to-context 3 1 0 0\ndup-to-context 4 2 0 0\nparse 5 {\"m:b\":\"old\"}\nany-text 5 %s\n", module, strings.Repeat("x", 255))
+	nativeCandidateReplay(t, script.String(), func(t *testing.T, rows []nativeDriverResult, _ bool) {
+		if _, err := nativeCompletedCommandEvidence(script.String(), rows); err != nil {
+			t.Fatal(err)
+		}
+		nodes := nativeCandidateNodes(rows[len(rows)-1])
+		for i, n := range []int{255, 256, 255} {
+			if nativeByteText(t, nodes[i+3]["value"]) != strings.Repeat("x", n) || nodes[i+3]["context_generation"] != float64(3) {
+				t.Fatalf("wrong length or context for %d", i+3)
+			}
+		}
+	})
+	nativePreconditionRequest(t, script.String()+"any-text 5 "+strings.Repeat("x", 256)+"\n")
+}
+
+func TestNativeCopyEvidence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, event string
+		op          int
+		alter       func(map[string]any)
+	}{
+		{"late", "public.result", 9, func(r map[string]any) { r["json"] = "" }},
+		{"adopt", "dup", 6, func(r map[string]any) { r["rc"] = float64(11) }},
+		{"adopt", "any.adopt", 3, func(r map[string]any) { nativeEvidenceArray(r["nodes"])[5].(map[string]any)["value"] = "6f6c64" }},
+		{"payload", "print", 9, func(r map[string]any) { nativeEvidenceArray(r["nodes"])[12].(map[string]any)["first"] = float64(0) }},
+		{"partial", "dup", 8, func(r map[string]any) { r["logs"] = []any{} }},
+		{"nested", "dup.hash.final", 3, func(r map[string]any) { nativeEvidenceArray(r["nodes"])[15].(map[string]any)["value"] = "51" }},
+		{"keys", "producer.hash.before", 3, func(r map[string]any) { nativeEvidenceArray(r["nodes"])[12].(map[string]any)["hash"] = float64(1234) }},
+		{"prefix", "prefix.compare", 4, func(r map[string]any) { r["rc"] = float64(0) }},
+	} {
+		t.Run(tc.name+"/"+tc.event, func(t *testing.T) {
+			script := nativeCopyInput(t, tc.name)
+			rows := nativeDriverReplayPath(t, script, "", true, os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"))
+			profile := "copy/" + tc.name
+			if _, err := nativeReplayCommandEvidence(script, rows, "", profile); err != nil {
+				t.Fatal(err)
+			}
+			hits := 0
+			changed := nativeG2CloneRows(t, rows, func(r map[string]any) {
+				if r["event"] == tc.event && r["operation"] == float64(tc.op) {
+					tc.alter(r)
+					hits++
+				}
+			})
+			if hits != 1 {
+				t.Fatalf("mutated %d records", hits)
+			}
+			if _, err := nativeReplayCommandEvidence(script, changed, "", profile); err == nil {
+				t.Fatal("accepted contradictory copy evidence")
+			}
+		})
+	}
+}
+
+func TestNativeCopyProjection(t *testing.T) {
+	for _, entries := range [][]any{{}, {map[string]any{"prefix": nil, "uri": "75"}}} {
+		node := nativeCursorRow{"alive": true, "generation": float64(1), "creation_operation": float64(1), "prefix_format": float64(3), "prefix_bound": true, "prefixes": entries, "hints": float64(1)}
+		row := nativeProjectionRow{Nodes: []nativeCursorRow{node}}
+		key := []any{float64(1), float64(1)}
+		payload := make([]any, 24)
+		capture := []any{}
+		if len(entries) != 0 {
+			capture = append(capture, []any{[]any{"prefix", nil}, []any{"uri", "75"}})
+		}
+		payload[9], payload[10], payload[11], payload[23] = float64(3), true, capture, float64(1)
+		check := func() error { return row.checkRefs(nil, map[int]any{1: key}, []any{[]any{key, payload}}) }
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range []int{9, 10, 11} {
+			saved := payload[i]
+			payload[i] = nil
+			if err := check(); err == nil {
+				t.Fatalf("accepted missing prefix field %d", i)
+			}
+			payload[i] = saved
+		}
 	}
 }

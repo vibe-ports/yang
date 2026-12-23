@@ -10,7 +10,7 @@ import sys
 import unittest
 
 from drivers import comparison_driver, native_run, verify_pair
-from transport import decode_rows, read_script
+from transport import decode_rows, read_script, replay_rows
 
 from identity import request_evidence, requests, validate, completion
 from protocol import RESULTS, shape, encoded
@@ -438,7 +438,10 @@ def byte_arguments():
                     result = native_run(driver, instrumented=not plain, options=[mode, *(['--read-schema'] if read else ['--event-schema'])],
                         input=script.encode('utf-8', 'surrogateescape'), capture_output=True, timeout=30, check=False)
                     assert result.returncode == status, (label, plain, result.returncode, result.stderr)
-                    rows = decode_rows(result.stdout)
+                    rows = replay_rows(result.stdout, not plain)
+                    if label == 'any-value':
+                        from copy_contract import check
+                        check('bytes', script, rows, not plain and mode == '--events')
                     if label == 'read-value':
                         target = next(r['typed'] for r in rows if r['event'] == 'read.selection.value')
                         assert target['rc'] or target['values'] == [value.hex()]

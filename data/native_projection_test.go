@@ -229,7 +229,10 @@ func (r nativeProjectionRow) checkRefs(old, current map[int]any, live any) error
 			if !ok || !hints && len(payload) != 23 || hints && (len(payload) != 24 || payload[23] != node["hints"]) {
 				return fmt.Errorf("invalid projected allocation payload")
 			}
-			for i, k := range [...]string{"", "module", "schema", "value", "flags", "", "", "", "", "", "", "", "", "hash", "context", "metadata", "opaque_name", "opaque_module", "opaque_prefix", "opaque_value"} {
+			if !nativeProjectionPrefixes(node, payload[11]) {
+				return fmt.Errorf("wrong projected prefix array")
+			}
+			for i, k := range [...]string{"", "module", "schema", "value", "flags", "", "", "nodetype", "key", "prefix_format", "prefix_bound", "", "", "hash", "context", "metadata", "opaque_name", "opaque_module", "opaque_prefix", "opaque_value"} {
 				if k != "" && !reflect.DeepEqual(payload[i], node[k]) {
 					return fmt.Errorf("wrong projected node %s", k)
 				}
@@ -297,4 +300,23 @@ func projectionKeys(raw json.RawMessage, nested bool) error {
 		}
 	}
 	return nil
+}
+
+func nativeProjectionPrefixes(node nativeCursorRow, projected any) bool {
+	raw, present := node["prefixes"]
+	if !present {
+		return projected == nil
+	}
+	want, ok := raw.([]any)
+	got, array := projected.([]any)
+	if !ok || !array || len(want) != len(got) {
+		return false
+	}
+	for i, entry := range want {
+		pair, ok := entry.(map[string]any)
+		if !ok || !reflect.DeepEqual(got[i], []any{[]any{"prefix", pair["prefix"]}, []any{"uri", pair["uri"]}}) {
+			return false
+		}
+	}
+	return true
 }

@@ -168,7 +168,7 @@ func TestNativeProducerRefusals(t *testing.T) {
 	}
 	for i, request := range requests {
 		t.Run(fmt.Sprint(i+1), func(t *testing.T) {
-			nativeRefusalContract(t, request+"\n", nativeRefusalPrefix(request+"\n"), 0, true, "--read-schema")
+			nativeRefusalContract(t, request+"\n", nativeRefusalPrefix(request+"\n"), 0, "refusal", "--read-schema")
 		})
 	}
 }
@@ -505,7 +505,7 @@ func TestNativeProducerReuse(t *testing.T) {
 	})
 	t.Run("unarmed", func(t *testing.T) {
 		unarmed := strings.Replace(script, "# reuse-free 2 self\n", "", 1)
-		nativeRefusalContract(t, unarmed, nativeRefusalPrefix(unarmed), 0, true)
+		nativeRefusalContract(t, unarmed, nativeRefusalPrefix(unarmed), 0, "refusal")
 	})
 }
 
@@ -521,7 +521,7 @@ func TestNativeProducerGuards(t *testing.T) {
 				status = 100
 			} // EOF with an outstanding allocation reservation.
 			script := request + "\n"
-			nativeRefusalContract(t, script, nativeRefusalPrefix(script), status, true, "--read-schema")
+			nativeRefusalContract(t, script, nativeRefusalPrefix(script), status, "refusal", "--read-schema")
 		})
 	}
 	for name, script := range map[string]string{"identifiers": nativeProducerInput(t, "identifiers"), "comments": nativeProducerInput(t, "repeat") + "# end\n"} {

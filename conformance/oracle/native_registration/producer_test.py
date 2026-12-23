@@ -10,6 +10,7 @@ from drivers import native_run
 from identity import (completion, requests, validate, MIN_ARGUMENTS, MAX_ARGUMENTS,
                       UINT_ARGUMENTS, TOKEN_LIMITS)
 from producer_contract import children, schedule, SCHEDULE
+from transport import read_script
 from protocol import COMMANDS, encoded
 from transport import replay_rows, split_refusal
 
@@ -184,7 +185,7 @@ def validation_work(binary):
                               fields=fields, visits=rows[-1]['visits'])))
 
     for case in TWO_KEYS:
-        script = (Path(__file__).parent / 'cases/producer' / f'two-key-{case}.calls').read_text()
+        script = read_script(Path(__file__).parent / 'cases/producer' / f'two-key-{case}.calls')
         prefix = script.split('key-step', 1)[0]
         proc = native_run(binary, instrumented=True, options=['--quiet', '--read-schema'], input=script, check=True)
         rows = replay_rows(proc.stdout, True)

@@ -279,7 +279,7 @@ func nativeTranscriptRows(output []byte) ([]json.RawMessage, error) {
 
 // Admission controls validate the completed prefix against its own requests,
 // then compare every record including primitive events and reuse notices.
-func nativeRefusalEvidence(script string, before, after []byte, readContext, instrumented bool, peer []any, producer ...bool) ([]any, error) {
+func nativeRefusalEvidence(script string, before, after []byte, readContext, instrumented bool, peer []any, launch ...string) ([]any, error) {
 	if !bytes.Equal(before, after) {
 		return nil, fmt.Errorf("rejected input changed setup evidence")
 	}
@@ -311,11 +311,15 @@ func nativeRefusalEvidence(script string, before, after []byte, readContext, ins
 	if strings.HasPrefix(last.Event, "boundary.") {
 		return nil, fmt.Errorf("unexpected boundary in accepted prefix")
 	}
+	var mode string
 	var profile []string
-	if len(producer) > 0 && producer[0] {
-		profile = []string{"refusal"}
+	if len(launch) == 2 {
+		mode = launch[0]
+		if launch[1] != "" {
+			profile = launch[1:]
+		}
 	}
-	evidence, err := nativeIdentityEvidenceRunMode(script, rows, true, &readContext, "", profile...)
+	evidence, err := nativeIdentityEvidenceRunMode(script, rows, true, &readContext, mode, profile...)
 	if err != nil {
 		return nil, err
 	}

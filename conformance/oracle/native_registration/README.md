@@ -132,7 +132,7 @@ consumer relaxes transport UTF-8 checks or parses/replaces native printer bytes.
 `cases/read/output-invalid-xml.calls` is the reviewer's live printer replay.
 `TestNativeOutputInvalidXML` requires successful printing and the exact `ff`
 byte in both builds. `TestNativeOutputByteEmitters` compiles output-statement
-probes for all 28 replay byte emitters against both native libraries; only the copied
+probes for all 29 replay byte emitters against both native libraries; only the copied
 argument is replaced with a 256-byte pattern containing control bytes, quotes,
 backslashes and malformed UTF-8 (`01 0a 0d 09 22 5c ff fe c0 80`). This covers fields whose native
 syntax forbids malformed UTF-8, without changing native storage or claiming
@@ -3298,7 +3298,7 @@ contexts, values, active chains, free chains and later selections. Each
 invocation runs both driver builds with `--quiet` and `--events`.
 `copy_test.py` checks the intermediate sequence in the instrumented build.
 The other three runs supply independent public-boundary evidence.
-`TestNativeCursorReports` requires all eleven cases, 75 hook deletion
+`TestNativeCursorReports` requires all eleven cases, 1443 callback deletion
 controls and 17 refusals. The custom-schema sweep includes both new multi-input commands in
 the context and alias matrices. The latter covers 18 commands, 110 valid
 pairs and 768 rejected pairs in 3512 runs. An empty accepted prefix contains
@@ -3409,3 +3409,113 @@ lock, UTC and linux/amd64. The container used a writable copy of the
 checkout for make because the oracle build writes a generated binary.
 The staging check required identical Git status, including all new files.
 The remaining checks used the worktree directly.
+
+### G6 input validation and evidence comparison after de20d9de
+
+The tables above describe the original G6 run. The checks below use
+libyang v5.8.6 and the two builds of this test driver. E identifies the
+encoding findings and V identifies the evidence findings. The tests use
+live requests. No corpus manifest or golden changes are required.
+
+| Findings | Contract and sites checked | Failure on de20d9de and regression | Scope |
+| --- | --- | --- | --- |
+| E1, V1 | Pass the parse callback through `duplicate`, `copyParents`, every `copyOne` recursion and `copyPayload`. Charge the input before calling it. | `TestNativeCopyTextFallback` returned `errInProgress` on direct and nested plain text. `TestNativeCopyLive/adopt` now reaches operation 21. | A nil forest means ordinary parse failure. The G5 callback supplies parsed roots. Its errors still propagate. |
+| E6, E8 | Use nullable fixture text and compare presence, bytes and hints in `checkCopyImage`. Keep the 255-byte check at command admission. Charge canonical bytes in the mapped string branch. | The old fixture lost present empty text. Native copies kept empty text with hints 17 and NULL with hints 64. `TestNativeCopyMappedLength` failed at 256. `TestNativeCopyParsedStrings` tests both parsed lengths and both command lengths. | The mapped branch still requires a string schema. |
+| E2, V6 | Observe `lyd_compare_single` inside `lyd_merge_sibling_r`. Check source, target, options, verdict and diagnostics against `Comparison.opaque` and the preceding bindings. | The old events check rejected replacement of identical unresolved XML values. All four accepted the suppressed replacement of unequal operands. `prefix` tests both orders. `TestNativeCopyEvidence` changes the verdict. | The merge control selects a single matched opaque node. |
+| E3, V12, V13 | Check the return, buffer and error log of `lyd_print_mem`. Bind every print to its handle and exact bytes. Check the partial insertion failure and logger at the native failure phase. | A failed final formatting allocation returned success. The previous validator accepted truncated output, a different handle and an altered diagnostic. `printer_probes` fails formatting and growth in both modes and builds. `late` and `partial` test the public results. | Internal error locations retain the two build-specific line numbers. Context startup permits informational logs. |
+| E4, V5, V11, V14 | Record the direct handle generation, child, nullable bytes and hints supplied to `lyd_any_copy_value`. Check clear, parse, adoption, fallback, attempts and final hints in `identity` and `copy_contract`. Bind byte controls to the driver role and expected success. | The old validator accepted stale text, early hints, redirected clears, a substituted parse input, a NULL source and attempt 12. It credited 12 failed byte requests. `adopt`, `nested`, `payload` and `TestNativeOutputByteArguments` cover these paths. | Recursive copies resolve their source through duplication provenance. The byte suite has 27 positions, three byte strings and four replays. |
+| E5, V10, V16 | Use ordinary children for `child` and inspect both non-NULL comparison trees, including retained table candidates. Count and pair mandatory payload copies in `compare_custom` and `copy_contract`. | Old validation accepted eight impossible `nested` reads. Both custom comparison modes rejected valid `nested` and `payload` pairs. `public_reads` checks refusal prefixes and changes the complete read evidence. All eleven cases pass through the custom comparator. | NULL operands retain the native short circuit. Parsed allocations have no duplication source. |
+| V2, V3 | Derive the link, unlink, registration, hash, initialization and table helper sequence in `schedule`. Check operands, storage, completing key, return and order in `phases`. | Missing successful inserts and unlinks, the wrong failed insert, missing storage, an early key, a nonzero initial hash and a repeated final hash passed. The deletion check removes each of 1443 callbacks individually. | The schedule covers the finite scripts. Only the instrumented events run supplies intermediate callbacks. |
+| E7, V4, V7 | Bind every terminal to its source. Check schema ancestry, physical links, flags, hashes, retirement order, live registry and surviving nodes in `copies`, `effects`, `release` and `checkCopyImage`. | Changed canonical bytes, a detached sibling, a wrong tail, changed flags, missing disposal and a live orphan table passed. `TestNativeCopyEvidence` and `copy_mutations` change intermediate and completed records. | The existing journal retains old bindings through rollback. `TestNativeCopyRollback` and `TestNativeCopyRelease` cover restoration and collection. |
+| E9, V8 | Remove one final LF in both refusal readers. Check the named request, successful setup, output, shape, aliases, context and captures before crediting the exact prefix. | The old readers removed a nonbreaking space. An empty successful parse passed four ways. All 17 original refusals already returned 4 with identical prefixes in all 68 executions. `TestNativeCopyFraming` and `TestNativeCopyRefusals` cover both checks. | The demonstrated failure concerns the setup validator. The original C refusal verdicts were correct. |
+| V9, V15 | Bind live, refusal and admission runs to the launch profile before comparing projections. Check driver identity, selected forest, setup, exact stop and counted work in `copy_test.work`. | The old shared replay accepted a missing any history and a changed copy result. All 36 trials accepted empty output with plausible counters. `TestNativeCopyLive`, `TestNativeCopyEvidence` and `TestNativeCopyAdmission` enforce the full contract. | Main omits the payload in its snapshot. The C probe checks the selected input before the measured interval on both revisions. |
+
+The mutation run on the original evidence accepted 91 changes in 33
+groups. A separate input substitution run changed the command and every
+echo together. The original checks accepted all 16 substitutions. The
+new checks rejected all 16. The four live combinations also preserved
+the two-byte value `c2a0`. Removing that value produced exit 4.
+
+The projection check now binds XML format, bound state and ordered
+namespace bytes, including a bound empty set. Producer readers use
+`read_script` for LF framing and byte preservation. Driver selections
+use absolute paths from the launch directory and preserve symlink names.
+The custom report checks require explicit zero skip counts for single
+cases and all sweep sections. The replay inventory includes 212 producer
+leaves and 124 copy leaves. These checks cover E-F1, E-F2, V17, V18 and
+the additional inventory observation.
+
+### G6 work and frozen measurement after the input checks
+
+The admission counts above held in both insertion orders, including
+the duplicate-heavy inputs and the two 4096-visit boundary trials.
+The mapped string check used 2632 charges at 255 bytes and 2633 at 256.
+The private copy operation has no direct implementation on main.
+`TestNativeCopyWork` uses the G4 insertion path as its comparison.
+Each triple gives visits, charges and allocations.
+
+| Children | Repeated | G4 insertions | G6 recursive copy |
+| ---: | --- | ---: | ---: |
+| 64 | No | 3371 / 660313 / 1107 | 3831 / 815205 / 1430 |
+| 64 | Yes | 3588 / 661744 / 1109 | 4048 / 816636 / 1432 |
+| 256 | No | 13435 / 2692867 / 4473 | 15239 / 3303759 / 5756 |
+| 256 | Yes | 14406 / 2664496 / 4439 | 16210 / 3275388 / 5722 |
+
+The first measurement refused a changed harness. Moving the LF helper
+to `copy_test.py` restored the frozen transport file. The one repeat
+measured 92 scenarios and 1100 cells. The baseline digest stayed
+`58cd52dce5c414a6daeb0c4de66c6ab276765e875845d24fb076c3e25895aa3c`.
+
+Candidate SHA-256 `8dbb68a40e85684715febc7e3a02470004f883f6f4008d63a512c0e30ccd51df`
+
+Measured input SHA-256 `6d82aa72fb72cd22c6abca27db5e09a359d09b85ea403f83cc9a51d28173928b`
+
+| Scenario | Total metric | Frozen baseline and ceiling | Original G6 | Measured | Delta from baseline |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `J-bound/rollback-7` | TotalAlloc | 81144 | 81192 | 81320 | +176 |
+| `J-bound/rollback-7` | Mallocs | 224 | 225 | 226 | +2 |
+| `J-bound/rollback-9` | TotalAlloc | 132400 | 132352 | 132352 | −48 |
+| `J-bound/rollback-9` | Mallocs | 252 | 251 | 251 | −1 |
+
+Only the two rollback-7 cells changed from the original G6 run. Both
+exceed the ceiling. The cause remains open. The cost gate stays closed.
+After measurement, the length test changed its two loop constants to
+`uint16` inputs for lint. The first oracle suite reached its 30-minute
+timeout during the custom sweep. Four independent copy tests now use
+the Go test scheduler alongside the other read-only native tests.
+The four comparisons for each request still run in sequence.
+The final compiler input digest is
+`453b89169a3c43a7b696c8049f8ea988cee672bfeff771de2438403afb44c185`.
+The measurement covers the earlier input digest. No baseline, limit,
+production implementation or public API changed.
+
+### Verification of the G6 input checks
+
+All heavy runs used UTC, linux/amd64 and the shared lock. The make
+commands used a writable container copy with matching Git status.
+Each row records the first exit and the only repeat, where applicable.
+
+| Check | First | Repeat | Evidence |
+| --- | ---: | ---: | --- |
+| `build.sh` | 0 | 0 | The repeat kept the existing observer entry point for historical probes. |
+| Focused Go cases | 1 | 0 | Corrected the repeated-key hash phase, opaque insertion, prefix projection and adoption markers. |
+| `copy_test.verify` | 0 | 0 | The repeat included additional evidence mutations and the entry contract. |
+| `cost.py measure` | 1 | 0 | Restored the frozen harness. Two cells remain over the ceiling. |
+| `make ci` | 2 | 0 | Fixed the signed test-length conversion. The data oracle suite finished in 1762.308 seconds. |
+| `make test-oracle oracle-check` | 2 | 2 | The first run timed out during the custom sweep. The repeat finished the data suite in 1757.587 seconds with one allocation failure. |
+| `make oracle-check` | 0 | | Neither combined attempt reached this target. The separate comparison matched all 3236 cases. |
+| `^TestNative\|^TestValuePrefix` with both driver variables | 0 | | 215 top-level tests, 336 required replay leaves, zero skips. |
+| The same selection with the primary variable alone | 0 | | 215 top-level tests, 336 required replay leaves, zero skips. |
+| `sensitivity.py` on each Go stream | 0 | | Both streams contained the full inventory. |
+| `check.py` with both drivers | 0 | | All four reported skip counts were zero. |
+| `g2_mutants.py` | 1 | 0 | Added the missing copy contract to the isolated field test. All 54 controls completed. |
+
+The standalone repeat measured 1425528 bytes in
+`TestNativeOrdinaryWorkBaseline/256/true`. The ceiling is 1425512.
+The saved main run showed the same 16-byte excess. Both selected runs
+with `GOMAXPROCS=1` used 1425512 bytes. All three measurements used
+26608 visits, 44994 charges and 4256 allocations. This check is separate
+from the frozen rollback measurements. Its allocation variation remains
+open. The last change after CI added one Python dependency to the G2
+test directory. The isolated field control and the complete G2 repeat
+exercised that change.

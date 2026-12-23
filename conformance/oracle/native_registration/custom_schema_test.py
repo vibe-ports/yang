@@ -391,7 +391,7 @@ if __name__ == '__main__':
     parser.add_argument('--case', choices=('reused-names', 'same-name-ancestors'))
     args = parser.parse_args()
     assert args.driver, 'set native driver'
-    driver = args.driver.resolve()
+    driver = args.driver.absolute()
     plain = comparison_driver(driver, args.comparison_driver)
     verify_pair(driver, plain)
     if args.case:

@@ -30,7 +30,7 @@ HISTORICAL_FIELDS = (
 )
 
 
-FIELDS = HISTORICAL_FIELDS + (('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'), ('j', 'value', 'a->value'))
+FIELDS = HISTORICAL_FIELDS + (('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'), ('j', 'value', 'a->value'), ('j', 'input_value', 'value'))
 
 
 def main():

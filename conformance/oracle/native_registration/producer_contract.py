@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Independent checks for the bounded native producer requests."""
+from transport import read_script
 from protocol import encoded
 
 
@@ -501,7 +502,7 @@ def phases(case, op, old, final, rows):
 def schedule(case, rows, hooks, events=True):
     from pathlib import Path
     from identity import requests, request_evidence
-    script = (Path(__file__).parent / 'cases/producer' / (case+'.calls')).read_text()
+    script = read_script(Path(__file__).parent / 'cases/producer' / (case+'.calls'))
     req = requests(script)
     assert rows[-1]['operation'] == len(req)
     old = {n['generation']: n for n in rows[0]['nodes']}
