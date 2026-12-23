@@ -21,7 +21,7 @@ func parseProbe(t *testing.T, n int) (*producerProbe, *parseTicket, []*schema.No
 	t.Helper()
 	_, _, root, s := nativeModel(t)
 	q := newProducerProbe(t, root.node.schema, n)
-	return q, &parseTicket{producerUnit: &q.producerUnit, parent: q.parent, table: q.table}, s
+	return q, newParseTicket(q, q.parent), s
 }
 
 func TestNativeParsingImmediate(t *testing.T) {
@@ -378,7 +378,7 @@ func TestNativeParsingBudget(t *testing.T) {
 	var trace []uint64
 	// Measure in a separate frame with identical starting membership.
 	other := newProducerProbe(t, q.parent.node.schema, 8)
-	ticket := &parseTicket{producerUnit: &other.producerUnit, parent: other.parent, table: other.table}
+	ticket := newParseTicket(other, other.parent)
 	if err := ticket.parse(nil, func() error {
 		parseRunValues(t, other, ticket, s[3], 4, 8, 6, 9)
 		return nil
@@ -399,4 +399,134 @@ func TestNativeParsingBudget(t *testing.T) {
 		}
 	}
 	t.Logf("%d checkpoints including forward cleanup", len(trace))
+}
+
+func TestNativeParsingEnrollment(t *testing.T) {
+	for _, tc := range []string{"leaf", "aliased", "unrelated", "opaque", "swapped"} {
+		t.Run(tc, func(t *testing.T) {
+			q, p, s := parseProbe(t, 6)
+			switch tc {
+			case "leaf":
+				p.parent = q.makeNode(1, s[0], "P")
+			case "opaque":
+				p.parent = q.makeNode(1, nil, "")
+			case "unrelated":
+				p.table = &nativeTable{owner: p.h}
+			default:
+				list := q.add(1, s[5], "A")
+				nativeModelLink(list, q.makeNode(2, s[5].Keys[0], "A"))
+				p.parent, p.outer = list, q.table
+				if tc == "swapped" {
+					p.outer = &nativeTable{owner: p.h}
+				}
+			}
+			called := false
+			err := p.parse(parseReader(func() error { called = true; return io.EOF }), func() error { return nil })
+			if !errors.Is(err, errInProgress) || called {
+				t.Fatalf("invalid destination enrolled: reader %t err %v", called, err)
+			}
+		})
+	}
+}
+
+func TestNativeParsingMemberCleanup(t *testing.T) {
+	for _, tc := range []string{"conversion", "lexer", "completed", "xml", "retired"} {
+		t.Run(tc, func(t *testing.T) {
+			q, p, s := parseProbe(t, 5)
+			bad := errors.New("bad member")
+			var first, second *nativeChild
+			subtree := &nativeTable{owner: q.h, present: true}
+			err := p.parse(nil, func() error {
+				if tc == "retired" {
+					x := q.makeNode(1, nil, "")
+					if err := p.nodeInsert(x, nil, true, true, subtree); err != nil {
+						return err
+					}
+					if err := p.nodeInsert(q.makeNode(2, s[0], "P"), nil, true, true, nil); err != nil {
+						return err
+					}
+					if err := p.annotate(s[0], 1, &meta{name: "tag"}, x); err != nil {
+						return err
+					}
+					return bad
+				}
+				if err := p.nodeInsert(q.makeNode(1, s[0], "P"), nil, false, true, nil); err != nil {
+					return err
+				}
+				first, second = q.makeNode(2, s[3], "4"), q.makeNode(3, s[3], "8")
+				if err := p.nodeInsert(first, nil, false, tc == "xml", nil); err != nil {
+					return err
+				}
+				if err := p.nodeInsert(second, nil, false, tc == "xml" || tc == "completed", nil); err != nil {
+					return err
+				}
+				return bad
+			})
+			if !errors.Is(err, bad) {
+				t.Fatal(err)
+			}
+			if tc == "retired" && subtree.present {
+				t.Fatal("retained resolved placeholder table")
+			}
+			if tc == "xml" || tc == "retired" {
+				if q.parent.first != nil {
+					t.Fatal("unreleased parsed member")
+				}
+			} else if q.parent.first != first || first.next != nil || second.parent != nil {
+				t.Fatal("current JSON node survived failure")
+			}
+		})
+	}
+}
+
+func TestNativeParsingSeparator(t *testing.T) {
+	for _, forward := range []bool{false, true} {
+		for _, missing := range []bool{false, true} {
+			q, p, s := parseProbe(t, 6)
+			if err := p.parse(nil, func() error {
+				var holder *nativeChild
+				if forward {
+					holder = q.makeNode(1, nil, "")
+					if err := p.nodeInsert(holder, nil, true, true, nil); err != nil {
+						return err
+					}
+				}
+				for _, x := range []*nativeChild{q.makeNode(2, s[3], "2"), q.makeNode(3, nil, "")} {
+					if err := p.nodeInsert(x, nil, true, true, nil); err != nil {
+						return err
+					}
+				}
+				if !missing {
+					if err := p.nodeInsert(q.makeNode(4, s[3], "4"), nil, true, true, nil); err != nil {
+						return err
+					}
+				}
+				err := p.annotate(s[3], 2, &meta{name: "tag"}, holder)
+				var ordinary *opError
+				if missing || !forward {
+					if !errors.As(err, &ordinary) {
+						t.Fatalf("backward or missing target accepted: %v", err)
+					}
+					return nil
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestNativeParsingSubtreeAlias(t *testing.T) {
+	q, p, s := parseProbe(t, 3)
+	table := &nativeTable{owner: q.h}
+	err := p.parse(nil, func() error {
+		if err := p.nodeInsert(q.makeNode(1, s[0], "P"), nil, true, true, table); err != nil {
+			return err
+		}
+		return p.nodeInsert(q.makeNode(2, s[1], "Q"), nil, true, true, table)
+	})
+	if !errors.Is(err, errInProgress) || q.parent.first != nil {
+		t.Fatalf("shared subtree table: %v", err)
+	}
 }

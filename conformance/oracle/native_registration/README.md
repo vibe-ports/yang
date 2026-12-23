@@ -3548,13 +3548,17 @@ Use `parse-op OUT PARENT MODE TEXT` with a vacant output slot. The driver
 passes the rest of the line as one borrowed buffer. It binds the actual tree
 result, including a NULL result or an envelope returned with a parse error.
 The mode table above specifies all six combinations. Mode 6 accepts only
-the literal key in `parsing/key.calls` and ends the trace.
+the literal key in `parsing/key.calls` and ends the trace. The driver
+records the resolved generation, context, format, operation type and options
+in `parse_parent`, `parse_context`, `parse_format`, `parse_type` and
+`parse_options`. The validator compares these observations with the request
+and the preceding bindings before checking the affected subtree.
 
 `TestNativeParsingLive` and `parsing_test.py` require four matching projections
 per case. The instrumented events also check insertion order, sorting metadata,
 retirements and the linked state at removal. Each Go insertion checks the
 physical chain, stored hashes, flags, active slots, bucket chains, free chain
-and retained root against the corresponding native observation when present.
+and retained tree against the corresponding native observation when present.
 All cases below are deterministic live requests in `cases/parsing/`.
 
 | Cases | Observation |
@@ -3565,8 +3569,9 @@ All cases below are deterministic live requests in `cases/parsing/`.
 | `forward`, `backward` | Both documents tag physical instances 2 and 4. Only the forward document creates and retires two opaque containers and their annotation children. |
 | `partial` | The build stops with LY_EINT after three registrations. JSON still attaches the tag to the unregistered z and returns success. |
 | `fail-json`, `fail-rest`, `fail-xml` | All report LY_EVALID at `/m:r`. JSON removes 1 and Q, leaving 2, 4, 6 and 8. XML removes 1, 6, 2, 8, 4 and Q. RESTCONF retains the input envelope. |
-| `key` | Hashing the saved parent stops with LY_EINT. Parsing returns LY_EVALID. Cleanup logs LY_EINVAL and retains both attached keys. |
+| `key` | Hashing the saved parent succeeds. Registration of that parent returns LY_EINT. Parsing returns LY_EVALID. Cleanup logs LY_EINVAL and retains both attached keys. |
 | `refuse` | Each of 17 rejected suffixes exits 4 after a successful prefix. Both modes of both builds reproduce the exact prefix bytes. |
+| `guards` | Four more suffixes cover a second sorting leader, operation ancestry, key syntax after a free and a remote duplicate continuation. |
 
 The ticket enrolls the existing parent before a Reader can run. Sorted
 neighbours determine registration immediately. The append-order slots have
@@ -3587,15 +3592,68 @@ The main drivers exit 4 on all nine new operation requests. A driver control
 that accepts mode 7 fails the first refusal in both builds and both modes.
 Separate compiler overlays omit opaque placement, use appended neighbours,
 select annotations by table winner or omit reverse cleanup. Each makes its
-corresponding Go regression fail. The event checker also removes an observation
-of each applicable kind and requires rejection.
+corresponding Go regression fail. The event checker removes each
+of the 1050 observations in turn and requires rejection. Only an
+instrumented events run can supply those callbacks.
+
+Feed the complete Go JSON stream to `python3 sensitivity.py --parsing`
+from this directory. The inventory requires 212 producer leaves and
+140 parsing leaves. The latter comprise 56 live cases, 68 refusal runs
+and 16 guard runs. The checker rejects skips and incomplete packages.
+Use the same inventory with both driver variables and with only the
+primary variable. The Go core observer also requires the parsing summary.
+
+### G5 review checks
+
+A identifies admission findings, B identifies encoding findings and E
+identifies evidence findings. The last six follow-ups are marked separately.
+The original revision is `524151a4`. An overlay restores the old predicate
+with the new test still present. A source comparison identifies a coverage
+gap where the original revision had no corresponding check. The test names
+starting with `Parsing` below have the Go prefix `TestNative`.
+
+| Findings | Sites checked and change | Regression and original result | Scope limit |
+| --- | --- | --- | --- |
+| A1 | `run_input`, `candidate_table` and `parse_inputs` now cover the winner after promotion as well as the initial sorting leader. | `ParsingGuards/0` originally exited 0 with the values 2, 4, 1, 8. `ParsingNeighbors` retains two valid minima and a repeated full hash. | A full instance record does not compete for a schema lookup. Other producers keep their own checks. |
+| A2, A4 | `parse_syntax` precedes lifetime handling. `parse_inputs` and `parse_effect` follow actual parents, membership, compiled parents and context for `lyd_parser_find_operation`. | `ParsingGuards/1` formerly dispatched under an RPC. Case 2 stopped at a lifetime boundary before checking the literal. Both exited 0. `ParsingLive/key` still reaches key cleanup. | Valid dead handles retain the existing terminal boundary. Mode 6 accepts only the fixed key. |
+| A3, E12 | `parseTicket.nodeInsert` and `parse` track the active JSON member separately. The live adapter enrolls each XML element. The ledger releases the active node before completed entries. | `ParsingMemberCleanup` originally retained 8 after conversion and lexer errors. `ParsingUnfinishedLive` retains only 4. Restoring the old grouping fails `ParsingLive/xml`, `rest-xml` and `opaque`. `ParsingXMLCleanup` appends a late error after five good elements. | The Go ticket receives typed events. Native parsers supply the text conversion and lexer results. |
+| A5 | `newParseTicket`, `enroll` and `nodeInsert` bind the destination, enclosing table and child tables to distinct owners before use. | All five `ParsingEnrollment` controls reached the Reader on the original. Removing the child-table check fails `ParsingSubtreeAlias`. The live key case uses two distinct tables. | These are private model layouts. The C driver owns actual native tables. |
+| A6 | `physical`, `annotate` and cleanup distinguish consecutive backward instances from deferred lookup. Resolved placeholders leave the cleanup ledger. | `ParsingSeparator` formerly crossed an opaque sibling. `ParsingMemberCleanup/retired` attempted a second removal. `ParsingSeparatorLive` confirms missing instance 2. | Deferred lookup can cross the separator. Table winners do not select annotations. |
+| A7, E10 | The directive reader and `validate` track node and table reservations through parser entry, terminal keys and EOF. Go and Python pass the expected producer prefix status. | Original validation accepted injected node and table directives before JSON and an outstanding directive after the key. `parsing_test.controls` rejects each. | Two producer and two node-kind prefixes explicitly expect exit 100 and require a held reservation. A terminal boundary stops input consumption. |
+| E1, A8, E8 | `parse_operation`, `protocol.shape`, `parse_effect` and `ParsingLive` bind actual `lyd_parse_op` operands, insertion subtree and returned JSON/XML envelope. | All four original runs accepted the two-RPC substitution. Original validation accepted changed modes and a changed late RESTCONF module. `ParsingNeighbors` covers the other parent, a qualified XML name, choice and case, and the active context. | Choice and case are schema-only. Input and output remain distinct. A late failure can return an envelope. |
+| E2, E3, E4 | `check.py` core, Go command replay, `schedule` and `call_history` now enforce one parsing profile. Hashing succeeds on the parent with the new key as source. Registration then fails. | The old checker accepted missing hash calls, a different source, a missing retirement and a false successful add. `ParsingEvidenceMutations` and `TestNativeCursorReports` challenge the profile and summary. | Quiet and unmodified runs provide no instrumented callback history. Their completed states must agree. |
+| E5 | `storage_history`, `registered`, `phases` and `checkParseImage` validate event storage, owners, occurrences, physical links and retained tree edges and colors. | Original checks accepted an empty bucket head, a missing event table and a self-linked root. Controls also replace a retained key occurrence, a serial across a resize and a predecessor at unlink. | Occurrence numbers are local to one allocation history. Peer comparison uses semantic identities. |
+| B1, E6 | `channels`, `check` and `checkParsingOutcome` check command and print status, bytes, diagnostics and logs at the expected phase. | Original predicates accepted a failed print with retained bytes, changed app-tag, changed log path and a failed setup root. The Go generic replay overlay misses the print and diagnostic changes. | Only the existing native source-location normalization applies. The key trace has no print command. |
+| B2 | `nativeReplayCommandEvidence` includes operation parses in the prefix inventory used by paid comparisons. | `ParsingEnvelopeReads` previously failed all eight RESTCONF and NETCONF XML replays at the comparison. Both `equal` and `read-instance` now complete. | The read path uses observed prefix bindings. No public codec changes. |
+| B3, E9 | `validate`, `opaque_bytes`, `phases` and `checkParsingOpaque` cover birth attempts, flags, XML text binding, temporary annotation children, retirement and tag cardinality. | The original accepted a NULL-to-empty prefix change, different temporary value, zero attempt, cleared default and duplicate tag. Controls check tag publication at unlink and retirement of the placeholder table. | Temporary nodes occur only in observed allocation histories. Completed output checks use physical order. |
+| A9, B4, E7 | `nativeRefusalProfile`, `nativeRefusalEvidence` and `setup` require effective context, constructor, removal, record, free and parse commands in every prefix. | The original accepted a copied root without any parsed children in all four runs. `ParsingFailedSetup` fails with the generic profile restored. | This stricter success condition is for admission prefixes. A live negative parse still reports its actual error. |
+| B5 | `parsingScripts`, `parsingOptions`, `requests` and `split_refusal` preserve the final operand and select the schema from the accepted commands. | Restoring `TrimSpace` fails `ParsingRefusalBytes` for CR, space and nonbreaking space. Controls also cover malformed UTF-8 and all five ASCII separators. | Only the final LF frames a line. Comments and the rejected suffix cannot select the schema. |
+| B6, E11 | `request_substitutions`, `byte_arguments`, `ParsingRequestEvidence`, Go raw-argument and framing tests exercise both peers and check exact parse failure, messages and unchanged state. | The old byte sweep accepted substituted successful parses in all 12 executions. A source comparison found no G5 substitution call. The checks include interior spaces, CR, EOF, LF and 1023/1024-byte lines. | Requests after a terminal stop do not execute. The byte probes use ff, fe and c0 80. |
+| B7, E14 | `candidateMatrix` derives physical, bucket, record, destination, path and parse work from the coordinates. It checks refusal independently. | The old reader accepted 0/3/16 and 4097/4097/4097 in place of 102/105/118. `TestNativeCandidateWork` first accepts the re-encoded unchanged report. | 4097 is the first excess visit. The older revisions lack some admission paths. |
+| E13 | `ParsingLive` counts all four executions. `sensitivity.py --parsing` requires the full named inventory and successful package completion. | Selecting only the instrumented quiet JSON leaf originally passed. It now fails in the JSON parent with one execution. Dropping all parsing tests or one leaf, a skip, a build failure and a failed leaf all fail the inventory. | The default producer-only inventory remains available for G4. Standalone partial invocations cannot qualify G5. |
+| A10 follow-up | `candidate_table` validates physical continuations selected by `lyd_find_sibling_first` in the shared comparison walk on both operands and recursive calls. | `ParsingGuards/3` originally stopped abnormally on each build and mode. `ParsingComparisonOrder` also rejects both recursive operand orders that previously exited 0. The probe checks the first and last duplicate. | The walk stops at a different schema. It shares the existing visit limit. |
+| A11 follow-up | `request_contract` matches C constructor sizes, equality modes and incompatible terminal flags. | The original accepted size 3, equality mode 3 and terminal flags 6 and 8. The request controls now reject all four. | Native dispatch already enforced the limits. |
+| Encoding F1 follow-up | Producer schedule and two-key readers now use `read_script` like the main runner. | The original schedule lost a trailing context CR and rejected a comment containing ff. Both inputs now pass on both builds in both modes. | Pure source-code reads retain text mode. |
+| Encoding F2 follow-up | `json_inputs` checks allocation failure through the cJSON allocator and restores the default hooks. | The old first allocation failure reached the dispatch marker. `round8_encoding_test.py` requires exit 91 at each injected position in both builds. | Ordinary syntax errors still go to the native parser for diagnostics. |
+| Evidence follow-ups | `nativeCommandOutput` anchors configured child paths before a directory change. Reuse and schema sweep launchers select the sibling beside the supplied primary. | `TestNativeComparisonDriverRelativeChild` fails with the original child environment. It checks sibling fallback and an explicit comparison path. | ABI and distinct-role checks still resolve actual executables. Explicit missing paths still fail. |
+
+All four new guard suffixes exit 4 with the exact successful prefix on
+each build in each mode. The comparison with the original prefix omits
+only the five new call fields. The 17 earlier refusal cases remain intact.
+The original predicates accepted 22 altered transcripts in a separate
+replay. The revised predicates rejected all 22. A control that compared
+only the first four request fields failed the JSON payload substitution.
 
 ### G5 counted work
 
 `TestNativeCandidateWork` compiles the admission probe from `a557da4c`
 and the worktree. Main measures the existing destination walk on the same
 RPC. The new guard checks each physical child once before that walk.
-Both share the 4096-visit limit. The count 4097 means refusal. Both
+Both share the 4096-visit limit.
+The leader check uses a fixed bit set on those same bucket visits.
+The key case pays one additional visit for its enclosing container
+(45 instead of 44). The comparison walk charges each newly reachable
+continuation through the same candidate traversal. The count 4097 means refusal. Both
 directions of insertion give the same counts with zero admission allocations.
 
 | Children | Extra records | Main visits | G5 visits |
@@ -3607,6 +3665,22 @@ directions of insertion give the same counts with zero admission allocations.
 | 253 | 515 | 4096 | 4097 |
 | 1024 | 0 | 4097 | 4097 |
 
+The comparison probe adds a remote schema record to the RPC table.
+Main pays for the buckets and twice the record count. The new walk also
+follows the local duplicate run and any remote continuation. Each extra
+node costs one visit. None of these walks allocate. The probe checks the
+exact allowance and one visit less for each admitted walk.
+It then repeats the schema record once per child. Only the first winner
+starts a continuation. With 16 children and 16 added schema records,
+main uses 132 visits. G5 uses 162 for the first target and 147 for the last.
+
+| Children | Extra full records | Main visits | G5 remote first | G5 remote last |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0 | 68 | 98 | 83 |
+| 64 | 0 | 260 | 386 | 323 |
+| 256 | 0 | 1028 | 1538 | 1283 |
+| 256 | 512 | 3588 | 4097 | 3843 |
+
 `TestNativeParsingWork` compares the G4 sorted producer and a single G5
 parse of the same descending typed values. The control against the original
 G4 file uses a compiler overlay of `a557da4c`. Both G4 measurements match
@@ -3617,13 +3691,15 @@ allocation counts separately from the ticket overhead.
 Each pair below shows main / G5 on amd64. G5 funds the reverse ledger,
 undo for retained placements and the physical permutation. The work counter
 includes the final publication. Node construction is outside the sample.
+The additional enrollment check costs one visit and one charge per root
+ticket compared with `524151a4`. Allocation counts are unchanged.
 
 | Input | Visits | Hash charges | Allocations |
 | --- | ---: | ---: | ---: |
-| 64 distinct | 11186 / 12323 | 701020 / 982493 | 1258 / 1635 |
-| 64 modulo 7 | 8930 / 10037 | 685822 / 967265 | 1235 / 1612 |
-| 256 distinct | 48854 / 53597 | 3414430 / 5344837 | 5688 / 7217 |
-| 256 modulo 7 | 38795 / 43358 | 2877303 / 4807530 | 4974 / 6503 |
+| 64 distinct | 11186 / 12324 | 701020 / 982494 | 1258 / 1635 |
+| 64 modulo 7 | 8930 / 10038 | 685822 / 967266 | 1235 / 1612 |
+| 256 distinct | 48854 / 53598 | 3414430 / 5344838 | 5688 / 7217 |
+| 256 modulo 7 | 38795 / 43359 | 2877303 / 4807531 | 4974 / 6503 |
 
 ### Frozen public measurements
 
@@ -3646,3 +3722,33 @@ first run. On the repeat, only the 16-byte excess shown above remained
 over ceiling. Its cause is unresolved. The repeat candidate SHA-256 is
 `c98fe4eaef3e5bfa658a1f13b39aacc6621b42a6c32dd728a78b84f0db7c771c`.
 Measurement success does not open the public replacement gate.
+
+Before the interruption, the G5 review pass ran the same frozen
+`cost.py measure`. It exited
+0 with 92 scenarios and 1100 cells. Candidate SHA-256 was
+`9463dd96d05796cf0c185b26f5c22edeefa60c9dc1b932513acd2a06098b1b20`.
+Four cells changed against the frozen baseline. The two higher cells
+exceeded their ceilings. All visit and charge cells matched.
+
+| Scenario | Baseline bytes / allocations | Review bytes / allocations | Change over three calls |
+| --- | ---: | ---: | ---: |
+| `J-bound/rollback-9` | 132400 / 252 | 132352 / 251 | −48 / −1 |
+| `J-whole/rollback` | 699928 / 896 | 699976 / 897 | +48 / +1 |
+
+After resumption the first measurement exited 1 in
+`TestNativeRegistrationCost`. The retained output tail did not identify
+the failing subtest. No report was published. The single rerun used the
+same harness with extra failure logging. It exited 0 with 92 scenarios
+and 1100 cells. Candidate SHA-256 was
+`63370d701c3579936374253c8ac3f89657cdebec934b5b9aacfb7b95b4106681`.
+All visit and charge totals matched the frozen baseline. Six allocation
+cells changed. Four exceeded their ceilings.
+
+| Scenario | Baseline bytes / allocations | Final bytes / allocations | Change over three calls |
+| --- | ---: | ---: | ---: |
+| `J-bound/rollback-7` | 81144 / 224 | 81272 / 226 | +128 / +2 |
+| `J-bound/rollback-9` | 132400 / 252 | 132352 / 251 | −48 / −1 |
+| `F-edge/failure-miss` | 15624 / 271 | 15704 / 272 | +80 / +1 |
+
+The source of the allocation variation remains unresolved. The measurement
+does not establish a cost improvement or compliance with all ceilings.

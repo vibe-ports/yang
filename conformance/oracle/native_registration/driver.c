@@ -58,6 +58,9 @@ static uint32_t table_sizes[LIMIT];
 #endif
 static unsigned pending_script, output_handle, output_generation;
 static unsigned producer_visits;
+static struct {
+    unsigned parent, context, format, type, options;
+} parse_entry;
 static int unsafe_snapshot;
 static const struct lyd_node *reuse_target;
 static unsigned reuse_generation;
@@ -666,6 +669,13 @@ static void snapshot_args(const char *event, const void *node, const struct ly_h
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
     if(!strcmp(event,"any-text") || !strcmp(event,"any-copy") || !strcmp(event,"prefix-replace") || !strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step") || !strcmp(event,"parse-op"))number(j,"visits",producer_visits);
+    if(!strcmp(event,"parse-op")) {
+        number(j,"parse_parent",parse_entry.parent);
+        number(j,"parse_context",parse_entry.context);
+        number(j,"parse_format",parse_entry.format);
+        number(j,"parse_type",parse_entry.type);
+        number(j,"parse_options",parse_entry.options);
+    }
     number(j,"node_count",identity_count);number(j,"table_count",table_identity_count);
 #ifdef NR_UNMODIFIED
     cJSON_AddStringToObject(j,"allocation_scope","survivors-and-observed-frees");
@@ -1000,7 +1010,7 @@ static int require_parent(unsigned handle)
 struct candidate_walk {
     unsigned visits;
     const struct ly_ctx *context;
-    int foreign, opaque, validating;
+    int foreign, opaque, validating, parsing;
     int recursive, indexed, zero_member;
     const struct lysc_node *no_lyds;
     /* Relative producer paths use the same physical and indexed walk. */
@@ -1141,6 +1151,7 @@ static int candidate_table(const struct ly_ht *ht, const struct lyd_node *owner,
         int comparison, struct candidate_walk *walk)
 {
     if(!ht)return 1;
+    uint64_t leaders[4]={0};
     for(uint32_t bucket=0;bucket<ht->size;++bucket) {
         if(++walk->visits>4096)return 0;
         for(uint32_t slot=ht->hlists[bucket].first;slot!=LYHT_NO_RECORD;) {
@@ -1153,6 +1164,25 @@ static int candidate_table(const struct ly_ht *ht, const struct lyd_node *owner,
              * candidate must belong to the destination being modified. */
             if(!comparison && (lyd_parent(candidate)!=owner || LYD_CTX(candidate)!=LYD_CTX(owner)))return 0;
             if(!candidate_tree(candidate,comparison,walk))return 0;
+            /* Account for each schema once, on the charged chain visit.
+             * Full instance records do not select a schema winner. */
+            if(((walk->parsing && lyds_is_supported(candidate)) ||
+                    (comparison && lysc_is_dup_inst_list(candidate->schema))) &&
+                    rec->hash==schema_lookup_hash(candidate->schema)) {
+                unsigned id=schema_identity(candidate->schema);
+                uint64_t bit=UINT64_C(1)<<(id%64);
+                int seen=(leaders[id/64]&bit)!=0;
+                leaders[id/64]|=bit;
+                /* run_input checked the initial parse winner. A second
+                 * record can displace it after a minimum is promoted. */
+                if(walk->parsing && seen)return 0;
+                /* A read cannot promote a new winner. Follow only the
+                 * first one's physical run, even on a remote parent. */
+                if(comparison && !seen) {
+                    for(const struct lyd_node *n=candidate->next;n && n->schema==candidate->schema;n=n->next)
+                        if(!candidate_tree(n,1,walk))return 0;
+                }
+            }
             slot=rec->next;
         }
     }
@@ -1311,18 +1341,54 @@ static int producer_inputs(const struct lyd_node *parent, const char *path, int 
 /* The parser can select an existing leader both on insertion and on
  * error cleanup. Restrict key refusal to one terminal XML control with
  * the same parent and prefix requirements as repeat-key. */
+static int parse_syntax(unsigned mode, const char *text)
+{
+    return mode && mode<=6 && (mode!=6 || !strcmp(text,"<k xmlns=\"urn:m\">B</k>"));
+}
+
 static int parse_inputs(const struct lyd_node *parent, unsigned mode, const char *text, unsigned *visits)
 {
+    if(!parse_syntax(mode,text))return 0;
     if(mode==6) {
-        return !strcmp(text,"<k xmlns=\"urn:m\">B</k>") &&
-                producer_inputs(parent,"k",1,visits) && !strcmp(parent->schema->module->ns,"urn:m");
+        if(!producer_inputs(parent,"k",1,visits) || strcmp(parent->schema->module->ns,"urn:m"))return 0;
+        /* producer_inputs verified list membership. Follow the same actual
+         * parents as lyd_parser_find_operation above the container. */
+        for(const struct lyd_node *n=lyd_parent(parent);n;n=lyd_parent(n)) {
+            if(++*visits>4096 || !node_kind(n,LYS_CONTAINER|LYS_LIST) || LYD_CTX(n)!=ctx)return 0;
+            const struct lyd_node *up=lyd_parent(n);
+            if(!up)return !lysc_data_parent(n->schema);
+            if(!node_kind(up,LYS_CONTAINER|LYS_LIST) || lysc_data_parent(n->schema)!=up->schema)return 0;
+            const struct lyd_node *child=lyd_child(up);
+            for(;child;child=child->next) {
+                if(++*visits>4096)return 0;
+                if(child==n)break;
+            }
+            if(!child)return 0;
+        }
+        return 0;
     }
     *visits=0;
     if(!node_kind(parent,LYS_RPC) || lyd_parent(parent) || LYD_CTX(parent)!=ctx)return 0;
     for(const struct lyd_node *n=lyd_child(parent);n;n=n->next) {
         if(++*visits>4096 || !n->schema || lysc_data_parent(n->schema)!=parent->schema)return 0;
     }
-    return destination_tree(parent,visits);
+    struct candidate_walk walk={.visits=*visits,.parsing=1};
+    int valid=candidate_tree(parent,0,&walk);
+    *visits=walk.visits;
+    return valid;
+}
+
+/* Capture the actual call operands, independently of the request echo. */
+static LY_ERR parse_operation(struct ly_ctx *context, unsigned generation, struct lyd_node *parent, struct ly_in *in,
+        LYD_FORMAT format, enum lyd_type type, uint32_t options, struct lyd_node **tree)
+{
+    if(identities[generation].ptr!=parent || !identities[generation].alive)exit(91);
+    parse_entry.parent=generation;
+    parse_entry.context=context_identity(context);
+    parse_entry.format=format;
+    parse_entry.type=type;
+    parse_entry.options=options;
+    return lyd_parse_op(context,parent,in,format,type,options,tree,NULL);
 }
 
 /* A parsed two-key instance supplies the exact compiled leaves and values.
@@ -2217,10 +2283,22 @@ static int json_order(const cJSON *object, const struct lysc_node *parent, unsig
     return 1;
 }
 
+/* cJSON reports both syntax errors and allocation failure as NULL.
+ * This single-threaded driver uses the standard allocator outside admission. */
+static void *json_allocate(size_t size)
+{
+    void *p=malloc(size);
+    if(!p)exit(91);
+    return p;
+}
+
 static int json_inputs(const char *text, uint32_t *options)
 {
     unsigned visits=0;
+    cJSON_Hooks hooks={json_allocate,free};
+    cJSON_InitHooks(&hooks);
     cJSON *object=cJSON_ParseWithOpts(text,NULL,1);
+    cJSON_InitHooks(NULL);
     /* Preserve native diagnostics on malformed input. Never promise
      * ordered insertion when the member sequence cannot be established. */
     *options=cJSON_IsObject(object)?LYD_PARSE_ONLY|LYD_PARSE_ORDERED:LYD_PARSE_ONLY;
@@ -2510,13 +2588,17 @@ int main(int argc, char **argv)
         int moving=!strcmp(cmd,"read-cursor");
         int repeat=!strcmp(cmd,"repeat-key"), path=!strcmp(cmd,"new-path");
         if((path || repeat) && (!available_output(a) || !b || b>=4096 || !producer_syntax(name,repeat)))return 4;
-        if(parsing && (!available_output(a) || !b || b>=4096 || !c || c>6 ||
+        if(parsing && (!available_output(a) || !b || b>=4096 || !parse_syntax(c,request.payload) ||
                 reuse_target || reuse_reserved || table_reuse_target || table_reuse_reserved))return 4;
         if(!pending_inputs(cmd,b,fields,d))return 4;
         int selecting=!moving && !strncmp(cmd,"read-",5);
         unsigned retired=0;
         if(moving && !cursor_inputs(&position,name))return 4;
         if(selecting && !selection_inputs(cmd,a,b,c,&retired))return 4;
+        int dead_record=!moving && tombstoned_occurrence();
+        unsigned visits=0;
+        if(parsing && !dead_record && !((handle_generations[b]) && !identities[handle_generations[b]].alive) &&
+                (!live_handle(b) || !parse_inputs(nodes[b],c,request.payload,&visits)))return 4;
         int creating=0,refresh=0;
         cJSON_Delete(request_arguments);request_arguments=cJSON_CreateArray();
         for(unsigned i=0;i<=fields;++i) {
@@ -2529,7 +2611,7 @@ int main(int argc, char **argv)
         rc=LY_SUCCESS;
         if(retired && !require_handle(retired))return 4;
         /* Movement uses live physical links, never retained table records. */
-        if(!moving && tombstoned_occurrence() && (!strcmp(cmd,"any-text") || !strcmp(cmd,"any-copy") || !strcmp(cmd,"prefix-replace") || parsing || path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
+        if(dead_record && (!strcmp(cmd,"any-text") || !strcmp(cmd,"any-copy") || !strcmp(cmd,"prefix-replace") || parsing || path || repeat || !strcmp(cmd,"instance") || !strcmp(cmd,"opaq-find") || !strcmp(cmd,"null-reads") || selecting || !strcmp(cmd,"equal") || !strcmp(cmd,"record") || !strcmp(cmd,"record-as") || !strcmp(cmd,"child") || !strcmp(cmd,"schema") || !strcmp(cmd,"validate") || !strcmp(cmd,"rewind") || !strcmp(cmd,"print") || !strcmp(cmd,"attach") || !strcmp(cmd,"before") || !strcmp(cmd,"change") || !strcmp(cmd,"find-next-loop") || !strcmp(cmd,"root") || !strcmp(cmd,"term") || !strcmp(cmd,"dup") || !strcmp(cmd,"dup-to-context") || !strcmp(cmd,"unlink") || !strcmp(cmd,"detach-siblings") || !strcmp(cmd,"free") || !strcmp(cmd,"free-root") || !strcmp(cmd,"opaque") || !strcmp(cmd,"opaque-invalid-xml") || !strcmp(cmd,"parse") || !strcmp(cmd,"parse-xml") || !strcmp(cmd,"list") || !strcmp(cmd,"frontier"))) {snapshot("boundary.tombstoned-semantic-probe",NULL,generic,0,NULL);return 0;}
         if(!strcmp(cmd,"new")) {
             if(a>32768 || (a&(a-1)) || b>1)return 4;
             if(generic) {
@@ -2665,15 +2747,15 @@ int main(int argc, char **argv)
         else if(!strcmp(cmd,"detach-siblings")) {if(a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],1))return 4;rc=lyd_unlink_siblings(nodes[a]);}
         else if(!strcmp(cmd,"change")) {if(a>=4096||!require_kind(a,LYD_NODE_TERM)||!change_inputs(nodes[a]))return 4;rc=lyd_change_term(nodes[a],value);}
         else if(parsing) {
-            if(!require_handle(b) || !parse_inputs(nodes[b],c,request.payload,&producer_visits) ||
-                    !prepare_output(a))return 4;
+            if(!require_handle(b) || !prepare_output(a))return 4;
+            producer_visits=visits;
             LYD_FORMAT format=(c==1 || c==3)?LYD_JSON:LYD_XML;
             enum lyd_type type=c==5?LYD_TYPE_REPLY_NETCONF:
                     (c==3 || c==4)?LYD_TYPE_RPC_RESTCONF:LYD_TYPE_RPC_YANG;
             struct ly_in *in=NULL;
             if(ly_in_new_memory(request.payload,&in))return 91;
             creating=1;pending_script=a;
-            rc=lyd_parse_op(ctx,nodes[b],in,format,type,LYD_PARSE_STRICT,&nodes[a],NULL);
+            rc=parse_operation(ctx,handle_generations[b],nodes[b],in,format,type,LYD_PARSE_STRICT,&nodes[a]);
             ly_in_free(in,0);
             if(c==6)terminal=1;
         }

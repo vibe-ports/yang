@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -212,6 +213,21 @@ func (w *nativeCapture) Write(p []byte) (int, error) {
 // Every native and projection subprocess uses this capture before decoding. The
 // pipes remain separate so diagnostics cannot masquerade as evidence records.
 func nativeCommandOutput(cmd *exec.Cmd) ([]byte, error) {
+	// A Python launcher may run from the fixture directory. Resolve
+	// configured paths in the caller's directory, keeping symlink names.
+	if cmd.Dir != "" {
+		cmd.Env = cmd.Environ()
+		for i, entry := range cmd.Env {
+			key, value, ok := strings.Cut(entry, "=")
+			if ok && value != "" && (key == "YANG_NATIVE_REGISTRATION_DRIVER" || key == "YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER") {
+				path, err := filepath.Abs(value)
+				if err != nil {
+					return nil, err
+				}
+				cmd.Env[i] = key + "=" + path
+			}
+		}
+	}
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = time.Second
 	}

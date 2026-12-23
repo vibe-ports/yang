@@ -30,7 +30,7 @@ func TestNativeOutputAllocationFailures(t *testing.T) {
 
 func TestNativeParserRequestFraming(t *testing.T) {
 	nativeVerifyConfiguredDriverRoles(t)
-	for _, script := range []string{"parse 1 {", "parse-xml 1 <", "context module x {"} {
+	for _, script := range []string{"parse 1 {", "parse-xml 1 <", "context module x {", "context " + strings.Join(strings.Fields(parsingModule), " ") + "\nroot 1 r\nparse-op 2 1 1 {\"a\":\"a b\"}\r"} {
 		t.Run(strings.Fields(script)[0], func(t *testing.T) {
 			for _, driver := range []string{os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"), nativeComparisonDriver()} {
 				if driver == "" {

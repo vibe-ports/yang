@@ -433,6 +433,7 @@ def byte_arguments():
             script = template.replace('@', value.decode('utf-8', 'surrogateescape'))
             peers = []
             for mode in ('--quiet', '--events'):
+                parse_peers = []
                 for plain in (False, True):
                     driver = comparison_driver() if plain else os.environ['YANG_NATIVE_REGISTRATION_DRIVER']
                     read = any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in requests(script))
@@ -443,6 +444,14 @@ def byte_arguments():
                     if label == 'any-value':
                         from copy_contract import check
                         check('bytes', script, rows, not plain and mode == '--events')
+                    if label == 'parse-op-value':
+                        before, final = [r for r in rows if r['event'] in ('root','parse-op')]
+                        msg = encoded(f'Invalid character 0x{value[0]:02x}.')
+                        assert before['rc'] == 0 and final['rc'] == 7 and not final['output_generation']
+                        assert final['diagnostics'] == [dict(code=7, context_generation=1, msg=msg)]
+                        assert final['logs'] == [dict(code=7, level=0, line=1, msg=msg)]
+                        assert final['nodes'] == before['nodes'] and final['tables'] == before['tables']
+                        parse_peers.append(rows)
                     if label == 'read-value':
                         target = next(r['typed'] for r in rows if r['event'] == 'read.selection.value')
                         assert target['rc'] or target['values'] == [value.hex()]
@@ -456,6 +465,8 @@ def byte_arguments():
                         assert rows[-1]['rc'] == 7 and not rows[-1]['output_generation']
                     completion(prefix, rows)
                     peers.append(validate(prefix, rows, read_context=read, events=mode == '--events'))
+                if parse_peers:
+                    request_substitutions(script, *parse_peers)
             assert all(peer == peers[0] for peer in peers[1:]), ('non-UTF-8 peers differ', label, value)
             count += 1
     print(json.dumps({'non_utf8_request_positions': len(BYTE_REQUESTS), 'byte_controls_both': count, 'modes': 2, 'native_replays': 4 * count}), flush=True)

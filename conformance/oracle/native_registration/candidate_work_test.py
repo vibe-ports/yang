@@ -80,6 +80,7 @@ int main(int argc,char **argv) {
     const char *text="module w {yang-version 1.1;namespace urn:w;prefix w;import ietf-yang-metadata {prefix md;}"
             "md:annotation a {type string;}md:annotation b {type string;}"
             "container c {leaf-list ll {type string;}list item {key k;leaf k {type string;}leaf-list value {type string;}}leaf probe {type string;}}"
+            "container d {leaf-list same {config false;type string;}}"
             "rpc r {input {leaf-list ll {type string;}}}}";
     if(ly_ctx_new(ly_yang_module_dir(),LY_CTX_NO_YANGLIBRARY,&ctx) ||
             lys_parse_mem(ctx,text,LYS_IN_YANG,&module) || lyd_new_inner(NULL,module,"c",0,&root))return 102;
@@ -111,6 +112,45 @@ int main(int argc,char **argv) {
 #endif
     admitting=0;
     if(allocations!=before_parse || parse_ok!=(parse_visits<=4096))return 140;
+    if(n<=256 && (!aliases || aliases==2*n)) {
+        /* A schema record on a different parent can start a physical
+         * continuation. The last duplicate has no continuation. */
+        struct lyd_node *remote=NULL,*duplicate=NULL;
+        if(lyd_new_inner(NULL,module,"d",0,&remote))return 141;
+        for(unsigned i=0;i<n;++i)if(lyd_new_term(remote,module,"same","X",0,&duplicate))return 142;
+        struct lyd_node *target=reverse?duplicate:lyd_child(remote);
+        if(!lysc_is_dup_inst_list(target->schema) || (reverse && target->next) ||
+                lyht_insert_no_check(rht,&target,schema_lookup_hash(target->schema),NULL))return 143;
+        unsigned expected=rht->size+2*rht->used;
+#ifdef PARSING_PROBE
+        /* The RPC input also has a duplicate-instance schema record. */
+        if(!lysc_is_dup_inst_list(rpc_item->schema))return 150;
+        expected+=n-1;
+        if(!reverse)expected+=n-1;
+#endif
+        struct candidate_walk walk={0};
+        admitting=1;
+        if(candidate_table(rht,rpc,1,&walk)!=(expected<=4096))return 145;
+        if(walk.visits!=(expected<=4096?expected:4097))return 146;
+        if(expected<=4096) {
+            struct candidate_walk exact={.visits=4096-expected},short_walk={.visits=4097-expected};
+            if(!candidate_table(rht,rpc,1,&exact) || exact.visits!=4096)return 147;
+            if(candidate_table(rht,rpc,1,&short_walk) || short_walk.visits!=4097)return 148;
+        }
+        if(allocations!=before_parse)return 149;
+        admitting=0;
+        /* Repeated schema records pay the ordinary per-record cost,
+         * without multiplying the continuation by the alias count. */
+        unsigned continuation=expected-(rht->size+2*rht->used);
+        for(unsigned i=0;i<n;++i)
+            if(lyht_insert_no_check(rht,&target,schema_lookup_hash(target->schema),NULL))return 151;
+        expected=rht->size+2*rht->used+continuation;
+        struct candidate_walk repeated={0};
+        admitting=1;
+        if(candidate_table(rht,rpc,1,&repeated)!=(expected<=4096))return 152;
+        if(repeated.visits!=(expected<=4096?expected:4097) || allocations!=before_parse)return 153;
+        admitting=0;
+    }
 #endif
     unsigned validation_visits=0, promotion_visits=0, key_visits=0, json_allocations=0, canon_allocations=0;
     unsigned typed_allocations=0, typed_visits=0;

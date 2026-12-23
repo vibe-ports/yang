@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 r
+term 2 1 a A
+term 3 1 a2 Q
+term 4 1 v 4
+term 5 1 v 8
+record 1 5 3096147493 0
+parse-op 6 1 1 {"v":[2,1]}
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;rpc r {input {container c {list l {key k;ordered-by user;leaf k {type string;}}}}}}
+root 1 r
+parse-op 2 1 1 {"c":{"l":[{"k":"A"}]}}
+child 3 1 0
+child 4 3 0
+parse-op 5 4 6 <k xmlns="urn:m">B</k>
+
+root 1 r
+free 1
+parse-op 2 1 6 nope
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {leaf-list p {type string;ordered-by user;}list j {config false;anyxml a;}}}
+parse 1 {"m:c":{"p":["a","b","c","d"]}}
+child 2 1 0
+parse 10 {"m:c":{"j":[{},{"a":"A"}]}}
+child 11 10 0
+parse 20 {"m:c":{"j":[{"a":{}}]}}
+child 21 20 0
+record 1 11 2529407610 0
+read-instance 2 21 1

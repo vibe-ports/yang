@@ -1285,8 +1285,8 @@ def main():
         if args.suite == "all":
             from custom_schema_test import sweep
             sweep(binary, plain)
-            from parsing_test import verify as parsing_controls
-            parsing_controls(binary, plain, request_script, run)
+        from parsing_test import verify as parsing_controls
+        parsing_controls(binary, plain, request_script, run)
         from cursor_work_test import verify as cursor_work
         cursor_work()
         cursor_controls()

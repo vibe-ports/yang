@@ -259,6 +259,8 @@ def shape(row, snapshot, read_context):
         if event == 'any.cleared':
             required.update(input_value=opaque_bytes, input_hints=int, input_generation=int)
         if event == 'prefix.compare': required['options'] = int
+        if event == 'parse-op':
+            required.update(dict.fromkeys(('parse_parent', 'parse_context', 'parse_format', 'parse_type', 'parse_options'), int))
         if read_context: required['modules'] = array(module)
         else: optional['modules'] = array(module)
         record(row, required, optional)

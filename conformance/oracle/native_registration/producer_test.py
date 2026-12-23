@@ -10,9 +10,8 @@ from drivers import native_run
 from identity import (completion, requests, validate, MIN_ARGUMENTS, MAX_ARGUMENTS,
                       UINT_ARGUMENTS, TOKEN_LIMITS)
 from producer_contract import children, schedule, SCHEDULE
-from transport import read_script
 from protocol import COMMANDS, encoded
-from transport import replay_rows, split_refusal
+from transport import read_script, replay_rows, split_refusal
 
 
 def inventory():
@@ -245,7 +244,7 @@ def verify(binary, plain, request_script, replay):
                 assert before.stdout == refused.stdout, 'changed producer prefix'
                 rows = replay_rows(before.stdout, role)
                 completion(prefix, rows)
-                result = validate(prefix, rows, read_context=True, events=mode == '--events')
+                result = validate(prefix, rows, read_context=True, events=mode == '--events', pending_eof=index >= 24)
                 setup(prefix, rows)
                 assert expected is None or expected == result, 'different producer prefixes'
                 expected = result

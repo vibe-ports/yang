@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 // Live-oracle requests for unchecked native preconditions. Each last command
 // used to enter native code on 1b41fab; rejection must preserve the exact prefix.
 func TestNativeDriverPreconditions(t *testing.T) {
+	t.Parallel()
 	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
 	if driver == "" {
 		t.Skip("set native drivers")
@@ -75,6 +77,16 @@ func nativeRefusalRuns(t *testing.T, script, prefix string, prefixExit int, sche
 
 func nativeRefusalContract(t *testing.T, script, prefix string, prefixExit int, profile string, schemaOptions ...string) {
 	t.Helper()
+	// Both the node-kind and producer fixtures can deliberately stop
+	// at EOF with a held target. Check the actual driver status first.
+	if prefixExit == 100 {
+		profile = "pending"
+	}
+	nativeRefusalProfile(t, script, prefix, prefixExit, profile, schemaOptions...)
+}
+
+func nativeRefusalProfile(t *testing.T, script, prefix string, prefixExit int, profile string, schemaOptions ...string) {
+	t.Helper()
 	nativeVerifyConfiguredDriverRoles(t)
 	driver := os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER")
 	projections := make(map[string][]any)
@@ -114,6 +126,9 @@ func nativeRefusalContract(t *testing.T, script, prefix string, prefixExit int, 
 				states, err := nativeRefusalEvidence(prefix, before, after, len(schemaOptions) != 0, i == 0, projections[mode], mode, profile)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if profile == "parsing=refusal" && mode == "--events" && !reflect.DeepEqual(states, projections["--quiet"]) {
+					t.Fatal("parsing prefix differs across modes")
 				}
 				if i == 0 {
 					projections[mode] = states

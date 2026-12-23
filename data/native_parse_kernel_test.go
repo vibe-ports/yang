@@ -19,12 +19,69 @@ import (
 // each instance until a reader requests publication.
 type parseTicket struct {
 	*producerUnit
-	parent             *nativeChild
-	table, outer       *nativeTable
-	parsed             *parsedEntry
-	undoParse          *parseUndo
-	run                parseRun
-	refused, published int
+	parent       *nativeChild
+	table, outer *nativeTable
+	// Enrolled allocations are fixed when the sibling sets are supplied.
+	destination, enclosing parseSet
+	parsed                 *parsedEntry
+	current                parsedEntry
+	opaque                 map[*nativeChild]*parsedEntry
+	subtrees               map[*nativeTable]*nativeChild
+	undoParse              *parseUndo
+	run                    parseRun
+	refused, published     int
+}
+
+type parseSet struct {
+	owner *nativeChild
+	table *nativeTable
+	node  *Node
+	sn    *schema.Node
+}
+
+func parseDestination(owner *nativeChild, table *nativeTable) parseSet {
+	set := parseSet{owner: owner, table: table}
+	if owner != nil && owner.node != nil {
+		set.node, set.sn = owner.node, owner.node.schema
+	}
+	return set
+}
+
+// The fixture owns one root set. An attached list has its own empty
+// child table, while its parent registration stays in the root set.
+func newParseTicket(q *producerProbe, parent *nativeChild) *parseTicket {
+	dst := parseDestination(q.parent, q.table)
+	var outer parseSet
+	if parent != q.parent {
+		outer = dst
+		dst = parseDestination(parent, &nativeTable{owner: q.h})
+	}
+	return &parseTicket{producerUnit: &q.producerUnit, parent: parent, table: dst.table, outer: outer.table,
+		destination: dst, enclosing: outer}
+}
+
+func (p *parseTicket) enroll() error {
+	if err := p.ancestry(p.parent, nil); err != nil {
+		return err
+	}
+	if p.destination != parseDestination(p.parent, p.table) || p.enclosing != parseDestination(p.parent.parent, p.outer) ||
+		p.table == p.outer || (p.parent.parent == nil) != (p.outer == nil) {
+		return errInProgress
+	}
+	for n := p.parent; n != nil; n = n.parent {
+		if err := p.h.pay(1); err != nil {
+			return err
+		}
+		sn := n.node.schema
+		if sn == nil || sn.Kind != schema.Container && sn.Kind != schema.List && sn.Kind != schema.RPC ||
+			n.parent == nil && sn.Parent != nil || sn.Kind == schema.RPC && n != p.parent {
+			return errInProgress
+		}
+		if n.first != nil && (!p.member(n, n.first) || !p.member(n, n.first.prev)) {
+			return errInProgress
+		}
+	}
+	return nil
 }
 
 type parsedEntry struct {
@@ -259,20 +316,47 @@ func (p *parseTicket) nodeInsert(n, anchor *nativeChild, ordered, memberEnd bool
 			x = x.next
 		}
 	}
+	if subtree != nil {
+		if p.subtrees[subtree] != nil {
+			return errInProgress
+		}
+		if err = p.h.alloc(256, 2); err != nil {
+			return err
+		}
+		if p.subtrees == nil {
+			p.subtrees = make(map[*nativeTable]*nativeChild)
+		}
+		p.subtrees[subtree] = n
+	}
 	var entry *parsedEntry
 	if memberEnd {
 		if err = p.h.alloc(uint64(unsafe.Sizeof(parsedEntry{})), 1); err != nil {
 			return err
 		}
 		entry = &parsedEntry{prev: p.parsed, child: n, subtree: subtree}
+		if sn == nil {
+			if err = p.h.alloc(256, 2); err != nil {
+				return err
+			}
+			if p.opaque == nil {
+				p.opaque = make(map[*nativeChild]*parsedEntry)
+			}
+			p.opaque[n] = entry
+		}
 	}
 	mark, child, parent := p.undo, p.childRC, p.parentRC
 	defer func() {
-		if err != nil {
+		switch {
+		case err != nil:
 			p.restoreTo(mark)
 			p.childRC, p.parentRC = child, parent
-		} else if entry != nil {
+		case entry != nil:
 			p.parsed = entry
+			p.current = parsedEntry{}
+		default:
+			// lydjson_subtree_r replaces its local node only after a
+			// successful conversion. Earlier array instances stay linked.
+			p.current = parsedEntry{child: n, subtree: subtree}
 		}
 	}()
 	d := p.parent.retained
@@ -346,9 +430,27 @@ func (p *parseTicket) physical(sn *schema.Node, instance int) (*nativeChild, err
 // The fixture decoder supplies one already converted annotation per
 // instance. Only forward references have an opaque container to release.
 func (p *parseTicket) annotate(sn *schema.Node, instance int, tag *meta, placeholder *nativeChild) error {
-	x, err := p.physical(sn, instance)
+	ordinal := instance
+	if placeholder == nil && instance > 1 {
+		ordinal = 1
+	}
+	x, err := p.physical(sn, ordinal)
 	if err != nil {
 		return err
+	}
+	// lydjson_meta_attr advances one physical edge per entry. Only
+	// deferred metadata may scan across a separator.
+	for ; x != nil && ordinal < instance; ordinal++ {
+		if err = p.h.pay(1); err != nil {
+			return err
+		}
+		x = x.next
+		if x != nil && !p.member(p.parent, x) {
+			return errInProgress
+		}
+		if x != nil && x.node.schema != sn {
+			x = nil
+		}
 	}
 	if x == nil {
 		return &opError{"LY_EVALID", "Missing JSON data instance."}
@@ -371,10 +473,21 @@ func (p *parseTicket) annotate(sn *schema.Node, instance int, tag *meta, placeho
 	x.node.meta = []*meta{tag}
 	if placeholder != nil {
 		mark := p.undo
-		if err = p.removeParsed(placeholder, nil); err != nil {
+		entry := p.opaque[placeholder]
+		if p.current.child == placeholder {
+			entry = &p.current
+		}
+		var subtree *nativeTable
+		if entry != nil {
+			subtree = entry.subtree
+		}
+		if err = p.removeParsed(placeholder, subtree); err != nil {
 			p.restoreTo(mark)
 			x.node.meta = old
 			return err
+		}
+		if entry != nil {
+			entry.child, entry.subtree = nil, nil
 		}
 	}
 	return nil
@@ -447,7 +560,7 @@ func (p *parseTicket) removeParsed(x *nativeChild, subtree *nativeTable) error {
 // A Reader runs only after enrollment. Input and typed events are supplied
 // separately so no second JSON/XML implementation is needed in this model.
 func (p *parseTicket) parse(reader io.Reader, body func() error) (result error) {
-	if p.running || p.h == nil || p.h.work == nil || !p.owned(p.parent) || p.table == nil || p.table.owner != p.h || p.outer != nil && p.outer.owner != p.h {
+	if p.producerUnit == nil || p.running || p.h == nil || p.h.work == nil || !p.owned(p.parent) || p.table == nil || p.table.owner != p.h || p.outer != nil && p.outer.owner != p.h {
 		return errInProgress
 	}
 	saved := p.h.ctx
@@ -465,10 +578,11 @@ func (p *parseTicket) parse(reader io.Reader, body func() error) (result error) 
 			}
 		}
 		p.parsed, p.undoParse, p.run = nil, nil, parseRun{}
+		p.current, p.opaque, p.subtrees = parsedEntry{}, nil, nil
 	}()
 	var sealed error
 	err := p.producerUnit.run(func() error {
-		if err := p.ancestry(p.parent, nil); err != nil {
+		if err := p.enroll(); err != nil {
 			return err
 		}
 		if reader != nil {
@@ -498,7 +612,13 @@ func (p *parseTicket) parse(reader io.Reader, body func() error) (result error) 
 		p.h.ctx = context.WithoutCancel(saved)
 		p.publishDirty()
 		if sealed != nil {
-			for e := p.parsed; e != nil; e = e.prev {
+			// Free the unfinished member first, then completed members
+			// in reverse order. Resolved placeholders already retired.
+			p.current.prev = p.parsed
+			for e := &p.current; e != nil; e = e.prev {
+				if e.child == nil {
+					continue
+				}
 				if err := p.removeParsed(e.child, e.subtree); err != nil {
 					var ordinary *opError
 					if errors.As(err, &ordinary) && !errors.Is(err, errInProgress) {

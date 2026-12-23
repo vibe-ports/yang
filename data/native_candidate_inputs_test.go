@@ -17,6 +17,7 @@ import (
 
 // Check the admitted singleton updates and the exact prefix of each refusal.
 func TestNativeDriverCandidateInputs(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "candidates", "*.calls"))
 	if err != nil || len(files) != 29 {
 		t.Fatalf("candidate case inventory: %d, %v", len(files), err)
@@ -280,6 +281,31 @@ func TestNativeCandidateWork(t *testing.T) {
 			t.Fatal("accepted substituted work report")
 		}
 	}
+	var report map[string][]map[string]any
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range report["candidate_work"] {
+		if r["revision"] != "head" || r["nodes"] != float64(16) || r["aliases"] != float64(0) {
+			continue
+		}
+		found = true
+		for _, n := range []int{102, 0, 4097} {
+			r["destination_visits"], r["path_visits"], r["parse_visits"] = n, min(n+3, 4097), min(n+16, 4097)
+			b, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if accepted := candidateMatrix(append(b, '\n')) == nil; accepted != (n == 102) {
+				t.Errorf("coordinated visit substitution %d accepted=%v", n, accepted)
+			}
+		}
+		break
+	}
+	if !found {
+		t.Fatal("missing count control")
+	}
 	t.Log(string(out))
 }
 
@@ -332,14 +358,23 @@ change_ok unlink_ok detach_ok validate_ok`)
 		for records*4 >= size*3 {
 			size *= 2
 		}
+		visits, destination := 0, 0
+		if key.revision != "main" {
+			visits = min(4097, 1+key.nodes+size+2*records)
+			destination = min(4097, visits+3+key.nodes)
+		}
+		if counts["visits"] != visits || counts["accepted"] != 1-visits/4097 ||
+			counts["destination_visits"] != destination || counts["destination_ok"] != 1-destination/4097 {
+			return fmt.Errorf("invalid admission work %+v", key)
+		}
 		path := 0
 		parse := 0
 		if key.revision == "parsing-main" || key.revision == "head" {
-			parse = counts["destination_visits"]
+			parse = destination
 			if key.revision == "head" {
 				parse = min(4097, parse+key.nodes)
 			}
-			path = min(4097, counts["destination_visits"]+3)
+			path = min(4097, destination+3)
 		}
 		if counts["buckets"] != size || counts["records"] != records || counts["path_visits"] != path || counts["parse_visits"] != parse || counts["allocations"] != 0 {
 			return fmt.Errorf("invalid work cell %+v", key)

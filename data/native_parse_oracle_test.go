@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,18 +28,134 @@ func nativeParsingInput(t *testing.T, name string) string {
 	return string(b)
 }
 
-func TestNativeParsingRefusal(t *testing.T) {
-	scripts := strings.Split(strings.TrimSpace(nativeParsingInput(t, "refuse")), "\n\n")
-	if len(scripts) != 17 {
+func parsingOptions(prefix string) []string {
+	for line := range strings.SplitSeq(prefix, "\n") {
+		line = strings.TrimLeft(line, " \t\r\v\f")
+		if i := strings.IndexAny(line, " \t\r\v\f"); i >= 0 {
+			line = line[:i]
+		}
+		if line == "context" || line == "context-keyless" {
+			return []string{"--read-schema"}
+		}
+	}
+	return nil
+}
+
+func parsingScripts(input string) []string {
+	return strings.Split(strings.TrimSuffix(input, "\n"), "\n\n")
+}
+
+func parsingRefusals(t *testing.T, name string, count int) {
+	t.Helper()
+	scripts := parsingScripts(nativeParsingInput(t, name))
+	if len(scripts) != count {
 		t.Fatal("refusal inventory")
 	}
 	for i, script := range scripts {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			var opts []string
-			if strings.Contains(script, "context ") {
-				opts = []string{"--read-schema"}
+			prefix := nativeRefusalPrefix(script)
+			nativeRefusalProfile(t, script+"\n", prefix, 0, "parsing=refusal", parsingOptions(prefix)...)
+		})
+	}
+}
+
+func TestNativeParsingRefusal(t *testing.T) {
+	t.Parallel()
+	parsingRefusals(t, "refuse", 17)
+}
+
+func TestNativeParsingGuards(t *testing.T) {
+	t.Parallel()
+	parsingRefusals(t, "guards", 4)
+}
+
+func TestNativeParsingComparisonOrder(t *testing.T) {
+	t.Parallel()
+	guards := parsingScripts(nativeParsingInput(t, "guards"))
+	prefix := nativeRefusalPrefix(guards[len(guards)-1])
+	for _, operands := range []string{"1 20", "20 1"} {
+		t.Run(operands, func(t *testing.T) {
+			nativeRefusalProfile(t, prefix+"equal "+operands+" 1\n", prefix, 0, "parsing=refusal", parsingOptions(prefix)...)
+		})
+	}
+}
+
+func TestNativeParsingFailedSetup(t *testing.T) {
+	script := "root 1 r\nparse-op 2 1 1 {\"bad\":0}\n"
+	nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+		if _, err := nativeCompletedCommandEvidence(script, rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows[len(rows)-1].RC != 7 {
+			t.Fatal("expected a completed parse error")
+		}
+		if _, err := nativeReplayCommandEvidence(script, rows, "", "parsing=refusal"); err == nil || !strings.Contains(err.Error(), "failed setup") {
+			t.Fatalf("unsuccessful refusal prefix: %v", err)
+		}
+	})
+}
+
+func TestNativeParsingRequestEvidence(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"json", "key"} {
+		t.Run(name, func(t *testing.T) {
+			script := nativeParsingInput(t, name)
+			rows := nativeDriver(t, script)
+			if _, err := nativeCompletedCommandEvidence(script+"# ordinary comment\n", rows); err != nil {
+				t.Fatal(err)
 			}
-			nativeRefusalContract(t, script+"\n", nativeRefusalPrefix(script), 0, false, opts...)
+			for _, directive := range []string{"# reuse-free 2 self\n", "# reuse-table-next 1\n", "# reuse-next self\n"} {
+				bad := script + directive
+				if name == "json" {
+					bad = strings.Replace(script, "parse-op", directive+"parse-op", 1)
+				}
+				if _, err := nativeCompletedCommandEvidence(bad, rows); err == nil {
+					t.Fatal("accepted invalid reuse directive")
+				}
+			}
+		})
+	}
+	for _, bad := range []string{"\xff", "\xfe", "\xc0\x80"} {
+		t.Run(hex.EncodeToString([]byte(bad)), func(t *testing.T) {
+			script := "root 1 r\nparse-op 2 1 1 {\"a\":\"" + bad + "\"}\n"
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				if _, err := nativeCompletedCommandEvidence(script, rows); err != nil {
+					t.Fatal(err)
+				}
+				final := rows[len(rows)-1]
+				want := hex.EncodeToString([]byte(fmt.Sprintf("Invalid character 0x%02x.", bad[0])))
+				if final.RC != 7 || cursorNumber(final.raw, "output_generation") != 0 ||
+					!reflect.DeepEqual(final.raw["nodes"], rows[len(rows)-2].raw["nodes"]) {
+					t.Fatal("incorrect invalid byte result")
+				}
+				for _, field := range []string{"logs", "diagnostics"} {
+					items := nativeEvidenceArray(final.raw[field])
+					if len(items) != 1 || items[0].(map[string]any)["msg"] != want {
+						t.Fatalf("wrong invalid byte %s", field)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestNativeParsingRefusalBytes(t *testing.T) {
+	for _, sep := range []string{" ", "\t", "\r", "\v", "\f"} {
+		if len(parsingOptions("context"+sep+"module\n")) != 1 || parsingOptions("# context module\nparse 1 context x\n") != nil {
+			t.Fatal("context selection")
+		}
+	}
+	key := strings.Replace(nativeParsingInput(t, "key"), "context ", "context\t", 1)
+	for i, tail := range []string{"\r", " ", "\u00a0", "\xff"} {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			input := strings.TrimSuffix(key, "\n") + tail + "\n"
+			scripts := parsingScripts(input)
+			if len(scripts) != 1 || scripts[0]+"\n" != input {
+				t.Fatal("changed refusal payload")
+			}
+			script := scripts[0] + "\n"
+			prefix := nativeRefusalPrefix(script)
+			nativeRefusalProfile(t, script, prefix, 0, "parsing=refusal", parsingOptions(prefix)...)
 		})
 	}
 }
@@ -89,6 +206,23 @@ func checkParseImage(t *testing.T, q *producerProbe, row nativeDriverResult, roo
 				if owner || ids[generation] != leader || ids[int(rb)] != d.root.node {
 					t.Fatal("different sorting metadata owner or root")
 				}
+				edges := nativeEvidenceArray(n["rb"])
+				if len(edges) != len(d.nodes) {
+					t.Fatal("incomplete RB topology")
+				}
+				for _, edge := range edges {
+					rawEdge := edge.(map[string]any)
+					x := d.nodes[ids[cursorNumber(rawEdge, "node")]]
+					if x == nil || x.red != (cursorNumber(rawEdge, "color") == 1) {
+						t.Fatal("RB node or color")
+					}
+					for field, ptr := range map[string]*dirtyOrderNode{"left": x.left, "right": x.right, "parent": x.parent} {
+						g := cursorNumber(rawEdge, field)
+						if (ptr == nil) != (g == 0) || ptr != nil && ids[g] != ptr.node {
+							t.Fatalf("RB %s mismatch", field)
+						}
+					}
+				}
 				owner = true
 			}
 		}
@@ -122,6 +256,8 @@ const parsingModule = `module m {yang-version 1.1; namespace urn:m; prefix m;
 rpc r {input {leaf a {type string;} leaf a2 {type string;} leaf-list v {type uint32;}} output {leaf o {type string;}}}}`
 
 func TestNativeParsingLive(t *testing.T) {
+	t.Parallel()
+	nativeVerifyConfiguredDriverRoles(t)
 	rpc := opIndexModule(t, reviewDiffSet(t, parsingModule)).Top[0]
 	for _, tc := range []struct {
 		name, existing, incoming string
@@ -138,8 +274,9 @@ func TestNativeParsingLive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			script := nativeParsingInput(t, tc.name)
 			var expected []any
+			count := 0
 			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, hooks bool) {
-				result, err := nativeCompletedCommandEvidence(script, rows)
+				result, err := nativeReplayCommandEvidence(script, rows, "", "parsing="+tc.name)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -147,6 +284,7 @@ func TestNativeParsingLive(t *testing.T) {
 					t.Fatal("different parse results across modes/builds")
 				}
 				expected = result.projection
+				count++
 				var final nativeDriverResult
 				for _, r := range rows {
 					if r.Event == "parse-op" || r.Event == "parse" || r.Event == "parse-xml" {
@@ -156,6 +294,7 @@ func TestNativeParsingLive(t *testing.T) {
 				if final.Event == "" || tc.fail && final.RC != 7 || !tc.fail && final.RC != nativeOK {
 					t.Fatalf("parse RC %v", final.RC)
 				}
+				checkParsingOutcome(t, tc.name, rows, final, hooks)
 				if tc.name == "key" {
 					checkParsingKey(t, final)
 					return
@@ -165,10 +304,10 @@ func TestNativeParsingLive(t *testing.T) {
 				var p *parseTicket
 				var s []*schema.Node
 				if tc.existing != "" {
-					root = cursorNumber(nativeCandidateNodes(final)[1], "generation")
+					root = cursorNumber(final.raw, "parse_parent")
 					q = newProducerProbe(t, rpc, 12)
 					q.parent.node.flags = FlagNew
-					p = &parseTicket{producerUnit: &q.producerUnit, parent: q.parent, table: q.table}
+					p = newParseTicket(q, q.parent)
 					s = rpc.Children[0].Children
 				} else {
 					q, p, s = parseProbe(t, 12)
@@ -237,7 +376,8 @@ func TestNativeParsingLive(t *testing.T) {
 						if ch == '@' {
 							placeholders = append(placeholders, x)
 						}
-						end := tc.name == "fail-xml" || ch == 'Q' || i == len(tc.incoming)-1
+						xml := final.Event == "parse-xml" || cursorNumber(final.raw, "parse_format") == 1
+						end := xml || ch < '0' || ch > '9' || i == len(tc.incoming)-1 || tc.incoming[i+1] < '0' || tc.incoming[i+1] > '9'
 						ordered := tc.existing == "" && tc.name != "opaque"
 						if e := p.nodeInsert(x, anchor, ordered, end, nil); e != nil {
 							return e
@@ -257,6 +397,15 @@ func TestNativeParsingLive(t *testing.T) {
 							if leader == nil || leader != p.parent.first && leader.prev.node.schema == x.node.schema {
 								t.Fatalf("logical insertion %d lost leader", i)
 							}
+						}
+					}
+					if final.Event == "parse-xml" || cursorNumber(final.raw, "parse_format") == 1 {
+						enrolled := 0
+						for e := p.parsed; e != nil; e = e.prev {
+							enrolled++
+						}
+						if enrolled != len(tc.incoming) {
+							t.Fatal("XML element missing from parsed set")
 						}
 					}
 					if tc.fail {
@@ -292,13 +441,16 @@ func TestNativeParsingLive(t *testing.T) {
 				}
 				checkParseImage(t, q, final, root, ids)
 			})
+			if count != 4 {
+				t.Fatalf("incomplete parsing replay: %d of 4", count)
+			}
 		})
 	}
 }
 
 func checkParsingKey(t *testing.T, final nativeDriverResult) {
 	t.Helper()
-	q, p, s := parseProbe(t, 6)
+	q, _, s := parseProbe(t, 6)
 	q.add(1, s[0], "P")
 	q.add(2, s[1], "Q")
 	q.add(3, s[4], "Z")
@@ -306,7 +458,7 @@ func checkParsingKey(t *testing.T, final nativeDriverResult) {
 	a := q.makeNode(5, s[5].Keys[0], "A")
 	nativeModelLink(list, a)
 	b := q.makeNode(6, s[5].Keys[0], "B")
-	p.outer, p.table, p.parent = q.table, &nativeTable{owner: q.h}, list
+	p := newParseTicket(q, list)
 	late := errors.New("missing operation")
 	err := p.parse(nil, func() error {
 		if err := p.nodeInsert(b, nil, false, true, nil); err != nil {
@@ -317,5 +469,387 @@ func checkParsingKey(t *testing.T, final nativeDriverResult) {
 	if !errors.Is(err, late) || p.refused != 1 || p.parentRC != nativeInternal || a.next != b || b.parent != list {
 		t.Fatalf("attached key cleanup: %v rc %d", err, p.parentRC)
 	}
-	checkParseImage(t, q, final, cursorNumber(nativeCandidateNodes(final)[1], "generation"), map[int]*Node{})
+	parent := cursorNumber(final.raw, "parse_parent")
+	raw := nativeEvidenceArray(final.raw["nodes"])
+	item := raw[parent-1].(map[string]any)
+	for _, edge := range []string{"first", "tail"} {
+		k := raw[cursorNumber(item, edge)-1].(map[string]any)
+		want := "41"
+		if edge == "tail" {
+			want = "42"
+		}
+		if k["key"] != true || k["value"] != want || cursorNumber(k, "parent") != parent {
+			t.Fatal("wrong surviving key")
+		}
+	}
+	checkParseImage(t, q, final, cursorNumber(item, "parent"), map[int]*Node{})
+}
+
+func TestNativeParsingEnvelopeReads(t *testing.T) {
+	for _, name := range []string{"rest-xml", "netconf"} {
+		t.Run(name, func(t *testing.T) {
+			script := "context " + strings.Join(strings.Fields(parsingModule), " ") + "\n" + nativeParsingInput(t, name) + "equal 6 6 0\nread-instance 6 6 1\n"
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				if _, err := nativeG2Evidence(script, rows); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+// Opaque nodes have no typed Go value. Compare their wire bytes before
+// temporary annotation nodes disappear and after XML text is bound.
+func checkParsingOpaque(t *testing.T, name string, rows []nativeDriverResult, final nativeDriverResult, hooks bool) {
+	t.Helper()
+	check := func(n map[string]any, local, module, value string, format int, prefix any, bound bool) {
+		t.Helper()
+		if n["opaque_name"] != hex.EncodeToString([]byte(local)) || n["opaque_module"] != hex.EncodeToString([]byte(module)) ||
+			n["opaque_value"] != hex.EncodeToString([]byte(value)) || cursorNumber(n, "prefix_format") != format ||
+			n["opaque_prefix"] != prefix || n["prefix_bound"] != bound {
+			t.Fatalf("wrong opaque %s representation", local)
+		}
+	}
+	g := cursorNumber(final.raw, "output_generation")
+	raw := nativeEvidenceArray(final.raw["nodes"])
+	switch name {
+	case "rest-json", "fail-rest", "rest-xml", "netconf":
+		if g <= 0 || g > len(raw) {
+			t.Fatal("missing returned envelope")
+		}
+		n := raw[g-1].(map[string]any)
+		switch name {
+		case "netconf":
+			check(n, "rpc-reply", "urn:ietf:params:xml:ns:netconf:base:1.0", "", 3, nil, false)
+		case "rest-xml":
+			check(n, "input", "urn:m", "", 3, nil, false)
+		default:
+			check(n, "input", "m", "", 4, "6d", false)
+		}
+	case "opaque":
+		i := 0
+		child := cursorNumber(raw[g-1].(map[string]any), "first")
+		for steps := 0; child != 0; steps++ {
+			if child < 1 || child > len(raw) || steps >= len(raw) {
+				t.Fatal("invalid opaque chain")
+			}
+			n := raw[child-1].(map[string]any)
+			if n["opaque_name"] != nil {
+				if i >= 3 {
+					t.Fatal("extra XML opaque child")
+				}
+				check(n, "uuw"[i:i+1], "urn:m", "ABW"[i:i+1], 3, nil, true)
+				i++
+			}
+			child = cursorNumber(n, "next")
+		}
+		if i != 3 {
+			t.Fatal("missing XML opaque child")
+		}
+	case "forward", "partial":
+		if !hooks {
+			return
+		}
+		holder, tags := "@v", []string{"one", "two"}
+		if name == "partial" {
+			holder, tags = "@z", []string{"end"}
+		}
+		for _, r := range rows {
+			if r.Operation != final.Operation || r.Event != "lyd_insert_hash.after" {
+				continue
+			}
+			nodes := nativeEvidenceArray(r.raw["nodes"])
+			child := nodes[cursorNumber(r.raw, "node_generation")-1].(map[string]any)
+			if child["opaque_name"] != "746167" {
+				continue
+			}
+			if len(tags) == 0 {
+				t.Fatal("extra temporary annotation")
+			}
+			check(child, "tag", "m", tags[0], 4, "6d", false)
+			check(nodes[cursorNumber(child, "parent")-1].(map[string]any), holder, "m", "", 4, nil, false)
+			tags = tags[1:]
+		}
+		if len(tags) != 0 {
+			t.Fatal("missing temporary annotation")
+		}
+	}
+}
+
+func checkParsingOutcome(t *testing.T, name string, rows []nativeDriverResult, final nativeDriverResult, hooks bool) {
+	t.Helper()
+	checkParsingOpaque(t, name, rows, final, hooks)
+	const annotated = "{\"m:c\":{\"p\":\"P\",\"v\":[2,4,6],\"@v\":[{\"m:tag\":\"one\"},{\"m:tag\":\"two\"},null]}}"
+	const rest = "{\"m:r\":{\"a\":\"A\",\"v\":[2,4,6,8,9]}}"
+	const failure = "{\"m:r\":{\"a\":\"A\",\"v\":[2,4,6,8]}}"
+	prints := map[string]string{
+		"forward": annotated, "backward": annotated, "rest-json": rest, "rest-xml": rest,
+		"fail-json": failure, "fail-rest": failure, "fail-xml": "{\"m:r\":{\"a\":\"A\"}}",
+		"json":    "{\"m:r\":{\"a\":\"A\",\"v\":[1,2,4,6,6,8,9]}}",
+		"xml":     "{\"m:r\":{\"a\":\"A\",\"a2\":\"Q\",\"v\":[1,2,4,6,6,8,9]}}",
+		"netconf": "{\"m:r\":{\"a\":\"A\",\"a2\":\"Q\",\"v\":[4,8],\"o\":\"O\"}}",
+		"ordered": "{\"m:c\":{\"p\":\"P\",\"v\":[4,3,2,1]}}",
+		"opaque":  "{\"m:c\":{\"p\":\"P\",\"v\":[2,4,8],\"u\":[\"A\",\"B\"],\"w\":\"W\"}}",
+		"partial": "{\"m:c\":{\"p\":\"P\",\"q\":\"Q\",\"ll\":[\"KpfzBg==\"],\"z\":\"Z\",\"@z\":{\"m:tag\":\"end\"}}}",
+	}
+	var removed []string
+	printed := false
+	for _, r := range rows {
+		if r.Operation != final.Operation && r.RC != nativeOK {
+			t.Fatalf("unsuccessful %s: %d", r.Event, r.RC)
+		}
+		switch r.Event {
+		case "public.result":
+			if r.raw["json"] != hex.EncodeToString([]byte(prints[name])) {
+				t.Fatal("different native print")
+			}
+			printed = true
+		case "lyd_unlink_hash.before":
+			if r.Operation == final.Operation {
+				g := cursorNumber(r.raw, "node_generation")
+				n := nativeEvidenceArray(r.raw["nodes"])[g-1].(map[string]any)
+				if s, ok := n["value"].(string); ok {
+					removed = append(removed, s)
+				}
+			}
+		}
+	}
+	if printed != (name != "key") {
+		t.Fatal("wrong print count")
+	}
+	if hooks && strings.HasPrefix(name, "fail-") {
+		want := []string{"31", "51"}
+		if name == "fail-xml" {
+			want = []string{"31", "36", "32", "38", "34", "51"}
+		}
+		if !slices.Equal(removed, want) {
+			t.Fatalf("native removal order %v", removed)
+		}
+	}
+	var codes []int
+	switch name {
+	case "fail-json", "fail-rest", "fail-xml":
+		codes = []int{7}
+	case "key":
+		codes = []int{6, 7, 3}
+	case "partial":
+		codes = []int{6}
+	}
+	for _, channel := range []string{"logs", "diagnostics"} {
+		items := nativeEvidenceArray(final.raw[channel])
+		if len(items) != len(codes) {
+			t.Fatalf("%s count", channel)
+		}
+		for i, code := range codes {
+			item := items[i].(map[string]any)
+			msg, err := hex.DecodeString(item["msg"].(string))
+			if err != nil || cursorNumber(item, "code") != code || item["apptag"] != nil {
+				t.Fatalf("wrong %s entry %d", channel, i)
+			}
+			ctx, line := 2, 0
+			if code == 7 {
+				line = 1
+				if name != "key" {
+					ctx = 1
+				}
+			}
+			if channel == "logs" && (cursorNumber(item, "level") != 0 || cursorNumber(item, "line") != line || item["schema_path"] != nil) ||
+				channel == "diagnostics" && cursorNumber(item, "context_generation") != ctx ||
+				ctx == 2 && item["path"] != nil {
+				t.Fatalf("wrong %s provenance %d", channel, i)
+			}
+			switch code {
+			case 7:
+				want := "Missing the operation node."
+				if name != "key" {
+					want = "Node \"bad\" not found as a child of \"r\" node."
+					if item["path"] != "2f6d3a72" {
+						t.Fatal("operation path")
+					}
+				}
+				if string(msg) != want {
+					t.Fatalf("wrong failure %q", msg)
+				}
+			case 6:
+				if !strings.HasPrefix(string(msg), "Internal error (") || (!strings.HasSuffix(string(msg), "tree_data_hash.c:160).") && !strings.HasSuffix(string(msg), "tree_data_hash.c:159).")) {
+					t.Fatalf("wrong registration failure %q", msg)
+				}
+			case 3:
+				if string(msg) != "Cannot free a list key \"k\", free the list instance instead." {
+					t.Fatal("wrong key cleanup")
+				}
+			}
+		}
+	}
+	for _, v := range nativeEvidenceArray(final.raw["nodes"]) {
+		n := v.(map[string]any)
+		if !n["alive"].(bool) || cursorNumber(n, "creation_operation") != final.Operation {
+			continue
+		}
+		tags := 0
+		for _, m := range nativeEvidenceArray(n["metadata"]) {
+			if m == "746167" {
+				tags++
+			}
+		}
+		want := (name == "forward" || name == "backward") && (n["value"] == "32" || n["value"] == "34") || name == "partial" && n["value"] == "5a"
+		if tags > 1 || want != (tags == 1) {
+			t.Fatal("wrong annotation target")
+		}
+	}
+}
+
+func TestNativeParsingXMLCleanup(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"xml", "rest-xml"} {
+		t.Run(name, func(t *testing.T) {
+			script := nativeParsingInput(t, name)
+			end, want := "</v>\nschema", `{"m:r":{"a":"A","a2":"Q","v":[4,8]}}`
+			if name == "rest-xml" {
+				end, want = "</v></input>", `{"m:r":{"a":"A"}}`
+			}
+			script = strings.Replace(script, end, `</v><bad xmlns="urn:m"/>`+end[len("</v>"):], 1)
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				if _, err := nativeCompletedCommandEvidence(script, rows); err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range rows {
+					if r.Event == "parse-op" && r.RC != 7 || r.Event == "public.result" && (r.RC != 0 || r.raw["json"] != hex.EncodeToString([]byte(want))) {
+						t.Fatal("late XML failure retained a new element")
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestNativeParsingUnfinishedLive(t *testing.T) {
+	for name, payload := range map[string]string{"conversion": "{\"v\":[4,8,-1]}", "lexer": "{\"v\":[4,8,}"} {
+		t.Run(name, func(t *testing.T) {
+			script := "root 1 r\nparse-op 2 1 1 " + payload + "\nprint 1\n"
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				if _, err := nativeCompletedCommandEvidence(script, rows); err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range rows {
+					if r.Event == "parse-op" && r.RC != 7 || r.Event == "public.result" && (r.RC != 0 || r.raw["json"] != hex.EncodeToString([]byte("{\"m:r\":{\"v\":[4]}}"))) {
+						t.Fatal("wrong native current member cleanup")
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestNativeParsingEvidenceMutations(t *testing.T) {
+	for _, name := range []string{"forward", "key", "fail-rest", "rest-xml", "partial", "json"} {
+		t.Run(name, func(t *testing.T) {
+			script := nativeParsingInput(t, name)
+			rows := nativeDriverReplayPath(t, script, "", true, os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"))
+			check := func(r []nativeDriverResult) error {
+				_, err := nativeReplayCommandEvidence(script, r, "", "parsing="+name)
+				return err
+			}
+			if err := check(rows); err != nil {
+				t.Fatal(err)
+			}
+			changed := false
+			bad := nativeG2CloneRows(t, rows, func(r map[string]any) {
+				switch name {
+				case "forward":
+					if r["event"] == "public.result" || r["event"] == "print" {
+						r["rc"] = float64(1)
+						changed = true
+					}
+				case "key":
+					if r["event"] == "producer.hash.before" && r["operation"] == float64(7) {
+						r["source_generation"] = float64(11)
+						changed = true
+					}
+				case "partial":
+					if r["event"] == "lyd_insert_hash_add.after" && r["rc"] == float64(6) {
+						r["rc"] = float64(0)
+						changed = true
+					}
+				case "fail-rest":
+					if r["event"] == "parse-op" {
+						r["diagnostics"].([]any)[0].(map[string]any)["apptag"] = "00"
+						changed = true
+					}
+				case "rest-xml":
+					if !changed && r["event"] == "lyd_insert_hash.after" && r["operation"] == float64(3) {
+						r["nodes"].([]any)[7].(map[string]any)["opaque_prefix"] = ""
+						changed = true
+					}
+				case "json":
+					if r["event"] == "lyd_insert_hash.after" && r["table"] != nil {
+						delete(r, "table")
+						changed = true
+					}
+				}
+			})
+			if !changed || check(bad) == nil {
+				t.Fatal("missing or accepted parsing mutation")
+			}
+		})
+	}
+}
+
+func TestNativeParsingNeighbors(t *testing.T) {
+	t.Parallel()
+	guard := strings.Split(strings.TrimSuffix(nativeParsingInput(t, "guards"), "\n"), "\n\n")[0]
+	prefix := nativeRefusalPrefix(guard)
+	line := "parse-op 2 1 1 {}"
+	long := line + strings.Repeat(" ", 1023-len(line))
+	t.Run("limit", func(t *testing.T) {
+		nativeRefusalProfile(t, "root 1 r\n"+long+" \n", "root 1 r\n", 0, "parsing=refusal")
+	})
+	for name, script := range map[string]string{
+		"prefixed":        "root 1 r\nparse-op 2 1 4 <!-- <input/> --><x:input xmlns:x=\"urn:m\"><a xmlns=\"urn:m\">A</a></x:input>\n",
+		"limit-ok":        "root 1 r\n" + long + "\n",
+		"minima":          strings.Replace(guard, "record 1 5 3096147493 0\n", "", 1) + "\n",
+		"full-hash":       strings.Replace(prefix, "3096147493", "292046001", 1) + "parse-op 6 1 1 {\"v\":[2,1]}\n",
+		"second":          "root 1 r\nparse-op 2 1 1 {\"v\":[4,8,2]}\nparse-op 3 1 1 {\"v\":[1]}\n",
+		"current-context": "context " + strings.Join(strings.Fields(parsingModule), " ") + "\nroot 1 r\nparse-op 2 1 1 {\"a\":\"A\"}\n",
+		"choice":          "context module m {yang-version 1.1;namespace urn:m;prefix m;rpc r {input {choice c {case a {leaf a {type string;}}}}}}\nroot 1 r\nparse-op 2 1 1 {\"a\":\"A\"}\n",
+		"other-parent":    "root 1 r\nterm 2 1 a A\nroot 3 r\nterm 4 3 a A\nparse-op 6 3 1 {\"v\":[4,8,2]}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				if _, err := nativeCompletedCommandEvidence(script, rows); err != nil {
+					t.Fatal(err)
+				}
+				r := rows[len(rows)-1]
+				if r.Event != "parse-op" || r.RC != nativeOK {
+					t.Fatal("valid neighbor refused")
+				}
+				if name == "other-parent" {
+					bad := strings.Replace(script, "6 3 1", "6 1 1", 1)
+					altered := nativeG2CloneRows(t, rows, func(m map[string]any) {
+						if cursorNumber(m, "operation") == 5 {
+							m["request"].([]any)[2] = "31"
+						}
+					})
+					if _, err := nativeCompletedCommandEvidence(bad, altered); err == nil {
+						t.Fatal("accepted parent substitution")
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestNativeParsingSeparatorLive(t *testing.T) {
+	prefix := strings.Split(nativeParsingInput(t, "backward"), "parse 1 ")[0]
+	script := prefix + "parse 1 {\"m:c\":{\"v\":[2],\"@z\":{\"m:tag\":\"z\"},\"v\":[4],\"@v\":[{\"m:tag\":\"one\"},{\"m:tag\":\"two\"}],\"z\":\"Z\"}}\n"
+	nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+		r := rows[len(rows)-1]
+		if r.Event != "parse" || r.RC != 7 || cursorNumber(r.raw, "output_generation") != 0 {
+			t.Fatal("separator accepted")
+		}
+		diag := nativeEvidenceArray(r.raw["diagnostics"])
+		if len(diag) != 1 || diag[0].(map[string]any)["msg"] != hex.EncodeToString([]byte("Missing JSON data instance #2 of m:v to be coupled with metadata.")) {
+			t.Fatal("missing instance diagnostic")
+		}
+	})
 }

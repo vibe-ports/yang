@@ -53,7 +53,9 @@ def main():
     source = args.source.read_text()
     with tempfile.TemporaryDirectory(dir=ROOT / '.build/round8') as temporary:
         work = pathlib.Path(temporary)
-        (work / 'driver.c').write_text(source)
+        # Inject through the admission allocator only. Historical probes
+        # without this hook retain their original cJSON allocation path.
+        (work / 'driver.c').write_text(source.replace('void *p=malloc(size);', 'void *p=probe_malloc(size);'))
         (work / 'probe.c').write_text(r'''#define _POSIX_C_SOURCE 200809L
 #include <stdlib.h>
 #include <stdio.h>
@@ -75,6 +77,12 @@ int main(int argc,char **argv) {
         if(lys_parse_mem(ctx,schema,LYS_IN_YANG,&module))return 103;
         cJSON_Delete(log_messages);log_messages=NULL;
         calls=bytes=0;cJSON_InitHooks(&hooks);
+        if(!strcmp(argv[2],"admission")) {
+            uint32_t options=0;
+            if(json_inputs("{\"m:c\":{\"z\":\"Z\",\"p\":\"P\"}}",&options))return 104;
+            fprintf(stderr,"%zu\n",calls);
+            return 0;
+        }
         LY_ERR rc=lyd_new_inner(NULL,module,"nonexistent",0,&node);
         if(!rc)return 103;
         snapshot("native.root-rejected",NULL,NULL,rc,NULL);
@@ -114,6 +122,12 @@ int main(int argc,char **argv) {
             if 'code' in live_row['logs'][-1]:
                 assert live_row['logs'][-1]['code'] == live_row['diagnostics'][-1]['code']
             if not args.work_only:
+                admission = run([binary, '0', 'admission'], check=True, capture_output=True)
+                positions = int(admission.stderr)
+                assert 0 < positions < 64
+                for index in range(1, positions+1):
+                    failed = run([binary, str(index), 'admission'], capture_output=True)
+                    assert failed.returncode == 91 and not failed.stdout, ('admission allocation', plain, index, failed.returncode)
                 live_failed = run([binary, '1', 'native'], capture_output=True)
                 assert live_failed.returncode == 91, ('native logger allocation certified evidence', plain, live_failed.returncode, live_failed.stdout)
 
