@@ -265,7 +265,8 @@ func TestNativeParsingLive(t *testing.T) {
 	}{
 		{"json", "A", "4826916", false}, {"xml", "AQ48", "26916", false},
 		{"rest-json", "A", "48629", false}, {"rest-xml", "A", "48962", false},
-		{"netconf", "AQ48", "O", false}, {"fail-rest", "A", "Q48261", true},
+		{"netconf", "AQ48", "O", false}, {"netconf-ok", "AQ48", "", false},
+		{"netconf-error", "AQ48", "", false}, {"fail-rest", "A", "Q48261", true},
 		{"fail-json", "A", "Q48261", true}, {"fail-xml", "A", "Q48261", true},
 		{"ordered", "", "P4321", false}, {"opaque", "", "AWBP482", false},
 		{"forward", "", "@@P246", false}, {"backward", "", "P246", false},
@@ -486,7 +487,7 @@ func checkParsingKey(t *testing.T, final nativeDriverResult) {
 }
 
 func TestNativeParsingEnvelopeReads(t *testing.T) {
-	for _, name := range []string{"rest-xml", "netconf"} {
+	for _, name := range []string{"rest-xml", "netconf", "netconf-ok", "netconf-error"} {
 		t.Run(name, func(t *testing.T) {
 			script := "context " + strings.Join(strings.Fields(parsingModule), " ") + "\n" + nativeParsingInput(t, name) + "equal 6 6 0\nread-instance 6 6 1\n"
 			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
@@ -496,6 +497,15 @@ func TestNativeParsingEnvelopeReads(t *testing.T) {
 			})
 		})
 	}
+}
+
+func parsingLink(t *testing.T, nodes []any, n map[string]any, edge string) map[string]any {
+	t.Helper()
+	g := cursorNumber(n, edge)
+	if g <= 0 || g > len(nodes) {
+		t.Fatalf("missing envelope edge %s", edge)
+	}
+	return nodes[g-1].(map[string]any)
 }
 
 // Opaque nodes have no typed Go value. Compare their wire bytes before
@@ -513,14 +523,35 @@ func checkParsingOpaque(t *testing.T, name string, rows []nativeDriverResult, fi
 	g := cursorNumber(final.raw, "output_generation")
 	raw := nativeEvidenceArray(final.raw["nodes"])
 	switch name {
-	case "rest-json", "fail-rest", "rest-xml", "netconf":
+	case "rest-json", "fail-rest", "rest-xml", "netconf", "netconf-ok", "netconf-error":
 		if g <= 0 || g > len(raw) {
 			t.Fatal("missing returned envelope")
 		}
 		n := raw[g-1].(map[string]any)
 		switch name {
-		case "netconf":
-			check(n, "rpc-reply", "urn:ietf:params:xml:ns:netconf:base:1.0", "", 3, nil, false)
+		case "netconf", "netconf-ok", "netconf-error":
+			const ns = "urn:ietf:params:xml:ns:netconf:base:1.0"
+			check(n, "rpc-reply", ns, "", 3, nil, false)
+			// Follow the envelope independently of the RPC insertion ledger.
+			follow := func(edge, local, module, value string, bound bool) {
+				t.Helper()
+				n = parsingLink(t, raw, n, edge)
+				check(n, local, module, value, 3, nil, bound)
+			}
+			switch name {
+			case "netconf-ok":
+				follow("first", "ok", ns, "", false)
+			case "netconf-error":
+				follow("first", "rpc-error", ns, "", true)
+				follow("first", "error-type", ns, "application", true)
+				follow("next", "error-tag", ns, "operation-failed", true)
+				follow("next", "error-severity", ns, "error", true)
+				follow("next", "error-info", ns, "", true)
+				follow("first", "detail", "urn:detail", "reason", true)
+			}
+			if cursorNumber(n, "first") != 0 || cursorNumber(n, "next") != 0 {
+				t.Fatal("unexpected envelope child")
+			}
 		case "rest-xml":
 			check(n, "input", "urn:m", "", 3, nil, false)
 		default:
@@ -582,7 +613,9 @@ func checkParsingOutcome(t *testing.T, name string, rows []nativeDriverResult, f
 	const annotated = "{\"m:c\":{\"p\":\"P\",\"v\":[2,4,6],\"@v\":[{\"m:tag\":\"one\"},{\"m:tag\":\"two\"},null]}}"
 	const rest = "{\"m:r\":{\"a\":\"A\",\"v\":[2,4,6,8,9]}}"
 	const failure = "{\"m:r\":{\"a\":\"A\",\"v\":[2,4,6,8]}}"
+	const unchanged = `{"m:r":{"a":"A","a2":"Q","v":[4,8]}}`
 	prints := map[string]string{
+		"netconf-ok": unchanged, "netconf-error": unchanged,
 		"forward": annotated, "backward": annotated, "rest-json": rest, "rest-xml": rest,
 		"fail-json": failure, "fail-rest": failure, "fail-xml": "{\"m:r\":{\"a\":\"A\"}}",
 		"json":    "{\"m:r\":{\"a\":\"A\",\"v\":[1,2,4,6,6,8,9]}}",
@@ -801,10 +834,17 @@ func TestNativeParsingNeighbors(t *testing.T) {
 	prefix := nativeRefusalPrefix(guard)
 	line := "parse-op 2 1 1 {}"
 	long := line + strings.Repeat(" ", 1023-len(line))
+	// A schema-backed error detail resolves from the module root, even
+	// though the operation itself has no such output.
+	const fields = "<error-type>rpc</error-type><error-tag>operation-failed</error-tag><error-severity>error</error-severity>"
+	const reply = "root 1 r\n" + `parse-op 2 1 5 <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="7">` +
+		"<rpc-error>" + fields + `<error-info><c xmlns="urn:m"><p>P</p></c></error-info></rpc-error>` +
+		"<rpc-error>" + fields + "</rpc-error></rpc-reply>\n"
 	t.Run("limit", func(t *testing.T) {
 		nativeRefusalProfile(t, "root 1 r\n"+long+" \n", "root 1 r\n", 0, "parsing=refusal")
 	})
 	for name, script := range map[string]string{
+		"multiple-errors": reply,
 		"prefixed":        "root 1 r\nparse-op 2 1 4 <!-- <input/> --><x:input xmlns:x=\"urn:m\"><a xmlns=\"urn:m\">A</a></x:input>\n",
 		"limit-ok":        "root 1 r\n" + long + "\n",
 		"minima":          strings.Replace(guard, "record 1 5 3096147493 0\n", "", 1) + "\n",
@@ -822,6 +862,16 @@ func TestNativeParsingNeighbors(t *testing.T) {
 				r := rows[len(rows)-1]
 				if r.Event != "parse-op" || r.RC != nativeOK {
 					t.Fatal("valid neighbor refused")
+				}
+				if name == "multiple-errors" {
+					nodes := nativeEvidenceArray(r.raw["nodes"])
+					first := parsingLink(t, nodes, nativeCandidateNodes(r)[2], "first")
+					info := parsingLink(t, nodes, first, "tail")
+					detail := parsingLink(t, nodes, info, "first")
+					if parsingLink(t, nodes, first, "next")["opaque_name"] != first["opaque_name"] ||
+						detail["schema"] != "63" || parsingLink(t, nodes, detail, "first")["value"] != "50" {
+						t.Fatal("missing second rpc-error or typed detail")
+					}
 				}
 				if name == "other-parent" {
 					bad := strings.Replace(script, "6 3 1", "6 1 1", 1)

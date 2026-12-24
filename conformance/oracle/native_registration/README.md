@@ -3566,6 +3566,7 @@ All cases below are deterministic live requests in `cases/parsing/`.
 | `ordered`, `opaque` | Ordered JSON preserves 4, 3, 2, 1. XML puts the repeated u after its anchor, ahead of w. Schema children precede the opaque block. |
 | `json`, `rest-json`, `rest-xml` | The fourth child builds the table with a new minimum, middle or maximum respectively. The two values of 6 in plain JSON keep distinct identities. |
 | `xml`, `netconf` | The existing table and retained tree survive insertion. The reply uses the output branch and returns the rpc-reply envelope. |
+| `netconf-ok`, `netconf-error` | The RPC and its table stay unchanged. The returned envelope contains an empty ok or an rpc-error with nested error-info. |
 | `forward`, `backward` | Both documents tag physical instances 2 and 4. Only the forward document creates and retires two opaque containers and their annotation children. |
 | `partial` | The build stops with LY_EINT after three registrations. JSON still attaches the tag to the unregistered z and returns success. |
 | `fail-json`, `fail-rest`, `fail-xml` | All report LY_EVALID at `/m:r`. JSON removes 1 and Q, leaving 2, 4, 6 and 8. XML removes 1, 6, 2, 8, 4 and Q. RESTCONF retains the input envelope. |
@@ -3588,17 +3589,25 @@ D-0121 refusal keeps the completed prefix. `TestNativeParsingBudget` replays
 the measured debit sequence through cleanup with one unit missing at each
 checkpoint.
 
-The main drivers exit 4 on all nine new operation requests. A driver control
+For mode 5, `lydxml_env_netconf_reply` keeps a single ok or a sequence
+of rpc-error elements under rpc-reply (`parser_xml.c:1370-1448`).
+`lydxml_subtree_opaq` links each opaque error node before binding its
+value and prefixes (`parser_xml.c:651-744`). The instrumented checks
+follow this order. The completed checks follow physical links because
+the builds can discover siblings in different orders. The multiple-errors
+control also checks schema data under error-info.
+
+The main drivers exit 4 on the original nine operation requests. A driver control
 that accepts mode 7 fails the first refusal in both builds and both modes.
 Separate compiler overlays omit opaque placement, use appended neighbours,
 select annotations by table winner or omit reverse cleanup. Each makes its
 corresponding Go regression fail. The event checker removes each
-of the 1050 observations in turn and requires rejection. Only an
+of the 1092 observations in turn and requires rejection. Only an
 instrumented events run can supply those callbacks.
 
 Feed the complete Go JSON stream to `python3 sensitivity.py --parsing`
 from this directory. The inventory requires 212 producer leaves and
-140 parsing leaves. The latter comprise 56 live cases, 68 refusal runs
+148 parsing leaves. The latter comprise 64 live runs, 68 refusal runs
 and 16 guard runs. The checker rejects skips and incomplete packages.
 Use the same inventory with both driver variables and with only the
 primary variable. The Go core observer also requires the parsing summary.

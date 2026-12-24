@@ -12,6 +12,11 @@ from transport import replay_rows, split_refusal
 ANNOTATED = '{"m:c":{"p":"P","v":[2,4,6],"@v":[{"m:tag":"one"},{"m:tag":"two"},null]}}'
 REST = '{"m:r":{"a":"A","v":[2,4,6,8,9]}}'
 SURVIVORS = '{"m:r":{"a":"A","v":[2,4,6,8]}}'
+UNCHANGED = '{"m:r":{"a":"A","a2":"Q","v":[4,8]}}'
+NETCONF = 'urn:ietf:params:xml:ns:netconf:base:1.0'
+REPLY_CHILDREN = {'netconf': (), 'netconf-ok': ('ok',), 'netconf-error': ('rpc-error',)}
+ERROR_FIELDS = {'error-type': 'application', 'error-tag': 'operation-failed',
+                'error-severity': 'error', 'error-info': ''}
 # Public JSON, occupied records and destination visits. A missing visit
 # count denotes a fresh parse with no existing destination.
 EXPECTED = {
@@ -19,6 +24,7 @@ EXPECTED = {
     'xml': ('{"m:r":{"a":"A","a2":"Q","v":[1,2,4,6,6,8,9]}}', 10, 37),
     'rest-json': (REST, 7, 3), 'rest-xml': (REST, 7, 3),
     'netconf': ('{"m:r":{"a":"A","a2":"Q","v":[4,8],"o":"O"}}', 6, 37),
+    'netconf-ok': (UNCHANGED, 5, 37), 'netconf-error': (UNCHANGED, 5, 37),
     'ordered': ('{"m:c":{"p":"P","v":[4,3,2,1]}}', 6, None),
     'opaque': ('{"m:c":{"p":"P","v":[2,4,8],"u":["A","B"],"w":"W"}}', 5, None),
     'forward': (ANNOTATED, 5, None), 'backward': (ANNOTATED, 5, None),
@@ -30,7 +36,7 @@ EXPECTED = {
 
 # The five bootstrap allocations precede every fixture. The helpers below
 # expand each native call to both phases, even inside resize and cleanup.
-MODES = {'json': 1, 'xml': 2, 'rest-json': 3, 'rest-xml': 4, 'netconf': 5,
+MODES = {'json': 1, 'xml': 2, 'rest-json': 3, 'rest-xml': 4, **dict.fromkeys(REPLY_CHILDREN, 5),
          'fail-json': 1, 'fail-xml': 2, 'fail-rest': 3, 'key': 6}
 
 
@@ -58,6 +64,11 @@ def schedule(case):
                 register(10, add(10, grow + duplicate, 6), 6))
     if case == 'netconf':
         return last(12, 6, 10, add(12, grow))
+    if case == 'netconf-ok':
+        return last(12, 11)
+    if case == 'netconf-error':
+        return (last(12, 11) + last(13, 12) + last(14, 12, 13) + last(15, 12, 14) +
+                last(16, 12, 15) + last(17, 16))
     if case == 'json':
         return (last(8, 6, 7) + after(9, 8) + before(10, 8, build(10, 7, 10, 8, 9), True) +
                 after(11, 8, add(11, grow)) + after(12, 9, add(12)) +
@@ -133,6 +144,25 @@ def opaque_bytes(n, name, value, xml=False, bound=False):
     assert n.get('prefixes') == ([dict(prefix=None, uri=encoded('urn:m'))] if bound else None)
 
 
+def reply_bytes(n, name, bound):
+    module = encoded('urn:detail' if name == 'detail' else NETCONF)
+    value = 'reason' if name == 'detail' else ERROR_FIELDS.get(name, '')
+    assert n['opaque_name'] == encoded(name) and n['opaque_module'] == module
+    assert n['opaque_value'] == encoded(value if bound else '') and n['opaque_prefix'] is None
+    assert n['prefix_format'] == 3 and n['prefix_bound'] == bound
+    assert n.get('prefixes') == ([dict(prefix=None, uri=module)] if bound else None)
+
+
+def reply_tree(case, nodes, root):
+    # Discovery order differs between builds. Follow physical edges.
+    groups = {'rpc-reply': REPLY_CHILDREN[case], 'rpc-error': ERROR_FIELDS, 'error-info': ('detail',)}
+    pending = [(root, 'rpc-reply')]
+    while pending:
+        g, name = pending.pop()
+        reply_bytes(nodes[g], name, name not in ('rpc-reply', 'ok'))
+        pending.extend(zip(children(nodes, g), groups.get(name, ()), strict=True))
+
+
 def storage_history(row, previous):
     current = {}
     owners = {}
@@ -199,6 +229,9 @@ def phases(case, trace, previous):
     phase = 0
     links = {}
     xml_values = set()
+    if case in REPLY_CHILDREN:
+        # The instrumented driver assigns generations at allocation.
+        reply_names = ('rpc-reply', *REPLY_CHILDREN[case], *ERROR_FIELDS, 'detail')
     tagged = set()
     rehashed = False
     for r in trace:
@@ -251,14 +284,11 @@ def phases(case, trace, previous):
                     name, value = {7: ('u', 'A'), 8: ('w', 'W'), 9: ('u', 'B')}[k]
                     bound = k in xml_values
                     opaque_bytes(n, name, value if bound else '', True, bound)
-                if case in ('rest-xml', 'netconf', 'rest-json', 'fail-rest'):
-                    assert n['opaque_prefix'] == (encoded('m') if case in ('rest-json','fail-rest') else None)
-                    assert n['opaque_value'] == '' and not n['prefix_bound']
-                    if case == 'netconf':
-                        assert n['opaque_name'] == encoded('rpc-reply') and n['prefix_format'] == 3
-                        assert n['opaque_module'] == encoded('urn:ietf:params:xml:ns:netconf:base:1.0')
-                    else:
-                        opaque_bytes(n, 'input', '', case == 'rest-xml')
+                if case in REPLY_CHILDREN and event not in COMMANDS:
+                    k = n['generation']
+                    reply_bytes(n, reply_names[k-11], k in xml_values)
+                if case in ('rest-xml', 'rest-json', 'fail-rest'):
+                    opaque_bytes(n, 'input', '', case == 'rest-xml')
                 if case in ('partial', 'forward'):
                     if n['generation'] in (8, 10):
                         opaque_bytes(n, 'tag', 'end' if case == 'partial' else 'one' if n['generation'] == 8 else 'two')
@@ -276,7 +306,14 @@ def phases(case, trace, previous):
         if event == 'lyd_insert_hash.after':
             if case == 'opaque' and g in (7, 8, 9):
                 xml_values.add(g)
-            if case in ('forward', 'partial') and g in (8, 10) and 'opaque_name' in n:
+            if REPLY_CHILDREN.get(case):
+                owner = {12: 11, 17: 16}.get(g, 12)
+                assert n['parent'] == owner and children(nodes, owner)[-1] == g
+                # The next callback sees the completed leaf. error-info,
+                # detail and rpc-error finish together before parse-op.
+                if g in (13, 14, 15):
+                    xml_values.add(g)
+            elif case in ('forward', 'partial') and g in (8, 10) and 'opaque_name' in n:
                 assert n['parent'] == g-1 and children(nodes, g-1) == [g]
             elif g != 6:
                 assert n['parent'] == (10 if case == 'key' and g == 12 else 6)
@@ -406,7 +443,9 @@ def check(case, rows, hooks, script):
     root = final['output_generation']
     if case in MODES:
         assert fields[0] == 'parse-op' and int(fields[3]) == MODES[case]
-        assert bool(root) == (case in ('rest-json', 'rest-xml', 'netconf', 'fail-rest'))
+        assert bool(root) == (MODES[case] in (3, 4, 5))
+        if case in REPLY_CHILDREN:
+            reply_tree(case, nodes, root)
         root, = (b['generation'] for b in earlier[-1]['bindings'] if b['handle'] == int(fields[2]))
         assert final['parse_parent'] == root
         if case == 'key':
@@ -479,6 +518,22 @@ def controls(case, script, rows, hooks):
         changed = script.replace(' 1 3 {', ' 1 4 {').replace(' 1 1 {', ' 1 2 {')
         echo = request_evidence(requests(changed)[final['operation']-1])
         rejects(validate, changed, [r | dict(request=echo) if r['operation'] == final['operation'] else r for r in rows])
+    if REPLY_CHILDREN.get(case):
+        # Stop at parse-op so subsequent print snapshots cannot reject
+        # these mutations on behalf of the envelope validator.
+        prefix = script.removesuffix('print 1\n')
+        def altered_reply(g, **updates):
+            nodes = [n | updates if n['generation'] == g else n for n in final['nodes']]
+            rejects(validate, prefix, rows[:rows.index(final)] + [final | dict(nodes=nodes)])
+        altered_reply(final['parse_parent'], flags=0)
+        root = final['nodes'][final['output_generation']-1]
+        altered_reply(root['first'], opaque_name=encoded('output'))
+        if case == 'netconf-error':
+            info = next(n for n in final['nodes'] if n.get('opaque_name') == encoded('error-info'))
+            altered_reply(info['generation'], first=0, tail=0)
+            nodes = deepcopy(final['nodes'])
+            nodes[info['first']-1]['opaque_value'] = encoded('changed')
+            change(final, nodes=nodes)
     trace = [r for r in rows if r['operation'] == final['operation'] and r is not final]
     if not hooks:
         rejects(call_history, case, [dict(event='lyd_insert_hash.after', node_generation=6, source_generation=0, rc=0)], False)
