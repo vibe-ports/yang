@@ -107,6 +107,11 @@ int main(int argc,char **argv) {
     admitting=1;
 #ifdef PARSING_PROBE
     int parse_ok=parse_inputs(rpc,1,"{}",&parse_visits);
+    /* A reply with unknown output uses the same bounded destination walk. */
+    unsigned reply_visits=0;
+    const char *reply="<rpc-reply xmlns='urn:ietf:params:xml:ns:netconf:base:1.0'>"
+            "<extra xmlns='urn:m'>x</extra></rpc-reply>";
+    if(parse_inputs(rpc,5,reply,&reply_visits)!=parse_ok || reply_visits!=parse_visits)return 154;
 #else
     int parse_ok=destination_tree(rpc,&parse_visits);
 #endif

@@ -1098,27 +1098,31 @@ def node_reservation(reserved, directives, fields, old, bindings, nodes, current
     return None
 
 
-def reply_descendant(node, owner, envelope, context, schemas, branch_parent):
-    # lydxml_env_netconf_reply inserts one empty ok or a run of rpc-error
-    # subtrees. lydxml_subtree_get_snode can resolve schema data inside
-    # error-info, starting at the schema root below an opaque parent.
-    assert node['creation_operation'] == envelope['creation_operation'] and not node['id']
+def reply_descendant(node, owner, row, context, schemas, branch_parent):
+    # lydxml_env_netconf_reply enables opaque XML for the whole reply.
+    # Only ok and rpc-error are children of the returned envelope.
+    assert node['creation_operation'] == row['operation'] and not node['id']
     assert node['context'] and node.get('context_generation', 1) == context
-    if owner is envelope:
-        assert node.get('opaque_module') == envelope['opaque_module']
+    if owner['generation'] == row['output_generation']:
+        assert node.get('opaque_module') == owner['opaque_module']
         if node['opaque_name'] == argument('ok'):
-            assert envelope['first'] == envelope['tail'] and not node['first'] and not node['tail']
+            assert owner['first'] == owner['tail'] and not node['first'] and not node['tail']
             assert node['prefix_format'] == 3 and not node['prefix_bound'] and not node['opaque_value']
             return
         assert node['opaque_name'] == argument('rpc-error'), 'wrong NETCONF reply child'
     if 'schema_identity' in node:
-        assert branch_parent(schemas[node['schema_identity']]) == owner.get('schema_identity', 0)
+        parent = branch_parent(schemas[node['schema_identity']])
+        if owner['generation'] == row['parse_parent']:
+            assert parent and schemas[parent]['nodetype'] == 8192, 'expected RPC output'
+            parent = schemas[parent]['parent']
+        # lydxml_subtree_get_snode starts at the schema root below an opaque parent.
+        assert parent == owner.get('schema_identity', 0), 'wrong reply schema parent'
     else:
-        assert node['prefix_format'] == 3 and node['prefix_bound'], 'incomplete rpc-error XML'
+        assert node['prefix_format'] == 3 and node['prefix_bound'], 'incomplete reply XML'
         if not node['opaque_prefix'] and node['opaque_module']:
             assert node['prefixes'] and node['prefixes'][0] == dict(prefix=None, uri=node['opaque_module'])
         assert not node['first'] or not node['opaque_value']
-    assert bool(node.get('first')) == bool(node.get('tail')), 'inconsistent rpc-error children'
+    assert bool(node.get('first')) == bool(node.get('tail')), 'inconsistent reply children'
 
 
 def parse_effect(fields, row, old, bindings, nodes, schemas):
@@ -1233,11 +1237,12 @@ def parse_effect(fields, row, old, bindings, nodes, schemas):
         for g in children(nodes, owner):
             assert len(reachable) < 4096 and g not in reachable
             reachable.add(g)
-            if envelope_only:
-                reply_descendant(nodes[g], nodes[owner], nodes[out], desc['context'], schemas, branch_parent)
+            if mode == 5 and (envelope_only or g not in old):
+                reply_descendant(nodes[g], nodes[owner], row, desc['context'], schemas, branch_parent)
             elif owner == parent and g not in old and mode != 6:
+                assert 'schema_identity' in nodes[g], 'expected RPC input schema'
                 branch = schemas[branch_parent(schemas[nodes[g]['schema_identity']])]
-                assert branch['parent'] == n['schema_identity'] and branch['nodetype'] == (8192 if mode == 5 else 4096)
+                assert branch['parent'] == n['schema_identity'] and branch['nodetype'] == 4096
             if nodes[g].get('first'):
                 pending.append(g)
     assert all(g == out or not nodes[g]['alive'] or g in reachable for g in nodes.keys() - old), 'wrong insertion destination'
@@ -1759,7 +1764,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     captures.pop(g, None)
                 elif g in captures:
                     assert n.get('context_generation') == captures[g].get('context_generation'), 'capture context drift'
-                    # lydxml_subtree_opaq links an rpc-error node before
+                    # lydxml_subtree_opaq links an opaque reply node before
                     # binding its text and prefixes, after all its children.
                     if (not captures[g]['prefix_bound'] and n.get('prefix_bound') and n['parent'] and
                             n['creation_operation'] == operation and fields[0] == 'parse-op' and int(fields[3]) == 5):

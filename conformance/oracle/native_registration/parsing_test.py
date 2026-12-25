@@ -14,7 +14,7 @@ REST = '{"m:r":{"a":"A","v":[2,4,6,8,9]}}'
 SURVIVORS = '{"m:r":{"a":"A","v":[2,4,6,8]}}'
 UNCHANGED = '{"m:r":{"a":"A","a2":"Q","v":[4,8]}}'
 NETCONF = 'urn:ietf:params:xml:ns:netconf:base:1.0'
-REPLY_CHILDREN = {'netconf': (), 'netconf-ok': ('ok',), 'netconf-error': ('rpc-error',)}
+REPLY_CHILDREN = {'netconf': (), 'netconf-opaque': (), 'netconf-ok': ('ok',), 'netconf-error': ('rpc-error',)}
 ERROR_FIELDS = {'error-type': 'application', 'error-tag': 'operation-failed',
                 'error-severity': 'error', 'error-info': ''}
 # Public JSON, occupied records and destination visits. A missing visit
@@ -24,6 +24,7 @@ EXPECTED = {
     'xml': ('{"m:r":{"a":"A","a2":"Q","v":[1,2,4,6,6,8,9]}}', 10, 37),
     'rest-json': (REST, 7, 3), 'rest-xml': (REST, 7, 3),
     'netconf': ('{"m:r":{"a":"A","a2":"Q","v":[4,8],"o":"O"}}', 6, 37),
+    'netconf-opaque': ('{"m:r":{"a":"A","a2":"Q","v":[4,8],"extra":"x"}}', 5, 37),
     'netconf-ok': (UNCHANGED, 5, 37), 'netconf-error': (UNCHANGED, 5, 37),
     'ordered': ('{"m:c":{"p":"P","v":[4,3,2,1]}}', 6, None),
     'opaque': ('{"m:c":{"p":"P","v":[2,4,8],"u":["A","B"],"w":"W"}}', 5, None),
@@ -64,6 +65,8 @@ def schedule(case):
                 register(10, add(10, grow + duplicate, 6), 6))
     if case == 'netconf':
         return last(12, 6, 10, add(12, grow))
+    if case == 'netconf-opaque':
+        return last(12, 6, 10)
     if case == 'netconf-ok':
         return last(12, 11)
     if case == 'netconf-error':
@@ -286,7 +289,10 @@ def phases(case, trace, previous):
                     opaque_bytes(n, name, value if bound else '', True, bound)
                 if case in REPLY_CHILDREN and event not in COMMANDS:
                     k = n['generation']
-                    reply_bytes(n, reply_names[k-11], k in xml_values)
+                    if case == 'netconf-opaque' and k == 12:
+                        opaque_bytes(n, 'extra', '', xml=True)
+                    else:
+                        reply_bytes(n, reply_names[k-11], k in xml_values)
                 if case in ('rest-xml', 'rest-json', 'fail-rest'):
                     opaque_bytes(n, 'input', '', case == 'rest-xml')
                 if case in ('partial', 'forward'):
@@ -472,6 +478,10 @@ def check(case, rows, hooks, script):
     if case == 'opaque':
         for g, name, value in zip(kids[4:], 'uuw', 'ABW', strict=True):
             opaque_bytes(nodes[g], name, value, True, True)
+    if case == 'netconf-opaque':
+        extra, = kids[4:]
+        opaque_bytes(nodes[extra], 'extra', 'x', xml=True, bound=True)
+        assert not children(nodes, extra)
     if case in ('json', 'xml'):
         read, = (r for r in rows if r['event'] == 'read.schema')
         assert read['queried_parent'] == read['current_parent'] == root and read['winner'] == vs[0]
@@ -518,16 +528,29 @@ def controls(case, script, rows, hooks):
         changed = script.replace(' 1 3 {', ' 1 4 {').replace(' 1 1 {', ' 1 2 {')
         echo = request_evidence(requests(changed)[final['operation']-1])
         rejects(validate, changed, [r | dict(request=echo) if r['operation'] == final['operation'] else r for r in rows])
-    if REPLY_CHILDREN.get(case):
+    if case in REPLY_CHILDREN:
         # Stop at parse-op so subsequent print snapshots cannot reject
         # these mutations on behalf of the envelope validator.
         prefix = script.removesuffix('print 1\n')
         def altered_reply(g, **updates):
             nodes = [n | updates if n['generation'] == g else n for n in final['nodes']]
+            if updates.get('prefix_bound') is False:
+                del nodes[g-1]['prefixes']
             rejects(validate, prefix, rows[:rows.index(final)] + [final | dict(nodes=nodes)])
-        altered_reply(final['parse_parent'], flags=0)
-        root = final['nodes'][final['output_generation']-1]
-        altered_reply(root['first'], opaque_name=encoded('output'))
+        rpc = final['nodes'][final['parse_parent']-1]
+        if case == 'netconf-opaque':
+            altered_reply(rpc['tail'], prefix_bound=False)
+            altered_reply(rpc['tail'], prefixes=[])
+            nodes = deepcopy(final['nodes'])
+            nodes[rpc['tail']-1]['opaque_value'] = encoded('changed')
+            change(final, nodes=nodes)
+        elif case == 'netconf':
+            leaf = final['nodes'][rpc['first']-1]
+            altered_reply(rpc['tail'], schema=leaf['schema'], schema_identity=leaf['schema_identity'])
+        else:
+            altered_reply(final['parse_parent'], flags=0)
+            root = final['nodes'][final['output_generation']-1]
+            altered_reply(root['first'], opaque_name=encoded('output'))
         if case == 'netconf-error':
             info = next(n for n in final['nodes'] if n.get('opaque_name') == encoded('error-info'))
             altered_reply(info['generation'], first=0, tail=0)

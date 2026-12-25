@@ -117,7 +117,7 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 			continue
 		}
 		if _, ok := row["parsing_cases"]; ok {
-			if parsing || len(row) != 5 || string(row["parsing_cases"]) != "16" || string(row["refusals"]) != "17" || string(row["guards"]) != "4" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
+			if parsing || len(row) != 5 || string(row["parsing_cases"]) != "17" || string(row["refusals"]) != "17" || string(row["guards"]) != "4" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
 				return nil, fmt.Errorf("invalid parsing coverage")
 			}
 			parsing = true
@@ -221,7 +221,7 @@ func TestNativeCursorReports(t *testing.T) {
 	}
 	coverage := []byte(`{"producer_cases":11,"two_key_appends":36,"reuse":12,"refusals":17,"admission":9,"modes":2,"builds":2,"deletions":{"anchor":67,"cleanup":63,"flags":17,"keys":127,"repeat":81,"repeat-before":85,"path":68,"remove":134,"value":129,"key-change":150,"sort":157}}` + "\n")
 	copies := []byte(`{"copy_cases":11,"removed":1443,"refusals":17,"modes":2,"builds":2}` + "\n")
-	parsing := []byte(`{"parsing_cases":16,"refusals":17,"guards":4,"modes":2,"builds":2}` + "\n")
+	parsing := []byte(`{"parsing_cases":17,"refusals":17,"guards":4,"modes":2,"builds":2}` + "\n")
 	good := bytes.Join([][]byte{parsing, summary, matrix.Bytes(), extra.Bytes(), copies, coverage}, nil)
 	for _, bad := range [][]byte{good[len(parsing):], bytes.Join([][]byte{good, parsing}, nil), bytes.Replace(good, copies, nil, 1), bytes.Join([][]byte{good, copies}, nil), good[:len(good)-len(coverage)], bytes.Join([][]byte{good, coverage}, nil)} {
 		if _, err := nativeObserverReports(bad); err == nil {
@@ -233,7 +233,7 @@ func TestNativeCursorReports(t *testing.T) {
 	}
 	for _, change := range [][2]string{
 		{`"copy_cases":11`, `"copy_cases":10`}, {`"removed":1443`, `"removed":1442`},
-		{`"parsing_cases":16`, `"parsing_cases":14`},
+		{`"parsing_cases":17`, `"parsing_cases":16`},
 		{`"two_key_appends":36`, `"two_key_appends":35`}, {`"producer_cases":11`, `"producer_cases":10`}, {`"reuse":12`, `"reuse":0`}, {`"repeat-before":85`, `"repeat-before":84`}, {`"repeat":81`, `"repeat":81.0`}, {`"flags":17`, `"flags":0`},
 		{`"cursor_work":16`, `"cursor_work":-1`}, {`"cursor_work":16`, `"cursor_work":64`}, {"false", "null"}, {"true", "1"}, {"[3,4]", "[2]"},
 		{"[3,4]", "[1,4]"}, {"[2,4]", "[2,5]"}, {"[2,4]", "[2.0,4]"}, {"[0,1]", "[null,1]"},
