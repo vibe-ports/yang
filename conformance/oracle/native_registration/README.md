@@ -3611,9 +3611,10 @@ of the 1098 observations in turn and requires rejection. Only an
 instrumented events run can supply those callbacks.
 
 Feed the complete Go JSON stream to `python3 sensitivity.py --parsing`
-from this directory. The inventory requires 212 producer leaves and
-152 parsing leaves. The latter comprise 68 live runs, 68 refusal runs
-and 16 guard runs. The checker rejects skips and incomplete packages.
+from this directory. The inventory requires 212 producer leaves,
+124 copy leaves and 152 parsing leaves. The parsing tests cover 68 live
+runs, 68 refusal runs and 16 guard runs. The checker rejects skips and
+incomplete packages.
 Use the same inventory with both driver variables and with only the
 primary variable. The Go core observer also requires the parsing summary.
 

@@ -471,9 +471,41 @@ def comparison_payloads(old, operands, replay):
             child = old[child]['next']
 
 
+XML_SECTION = re.compile(r'<!--|<\?|<!\[CDATA\[')
+
+
+def xml_content(text, *, check_body=True):
+    """Skip leading comments and instructions. Keep the original element intact."""
+    start = pos = 0
+    while section := XML_SECTION.search(text, pos):
+        kind = section[0]
+        leading = start == pos and kind != '<![CDATA[' and not text[pos:section.start()].strip(' \t\r\n')
+        # A late native error can return an envelope with a malformed body.
+        if not leading and not check_body:
+            break
+        # Like xml.c skip_section, scan across line endings. For comments
+        # require the first double hyphen to close the section (XML 1.0 §2.5).
+        if kind == '<!--':
+            end = text.find('--', section.end())
+            assert end >= 0 and text.startswith('-->', end), 'invalid XML comment'
+            end += 3
+        else:
+            # Comment delimiters in CDATA and processing instructions are literal.
+            close = ']]>' if kind == '<![CDATA[' else '?>'
+            end = text.find(close, section.end())
+            assert end >= 0, 'unterminated XML section'
+            end += len(close)
+        if leading:
+            start = end
+        pos = end
+    return text[start:].lstrip(' \t\r\n')
+
+
 def prefix_command(row, fields, nodes, old, bindings, context, case, has_payload, replay):
     event, g = row['event'], row['output_generation']
     if event == 'parse-xml':
+        if not row['rc'] and not g:
+            assert not xml_content(fields[2]), 'missing XML data'
         # The compiled schema decides the layout. Only successful opaque
         # XML allocations store a set, even when no prefix was captured.
         for n in nodes.values():
@@ -1183,8 +1215,8 @@ def parse_effect(fields, row, old, bindings, nodes, schemas):
         prefix = module
         if mode != 3:
             # Envelope construction preserves the literal XML name prefix.
-            text = re.sub(r'<!--.*?-->|<\?.*?\?>', '', fields[4])
-            opening = re.match(r'\s*<(?:([^\s:<>/]+):)?(input|rpc-reply)(?=[\s/>])', text, re.ASCII)
+            text = xml_content(fields[4], check_body=not row['rc'])
+            opening = re.match(r'<(?:([^\s:<>/]+):)?(input|rpc-reply)(?=[\s/>])', text, re.ASCII)
             assert opening and opening[2] == ('rpc-reply' if mode == 5 else 'input'), 'missing XML envelope'
             prefix = argument(opening[1]) if opening[1] else None
         if mode == 5:

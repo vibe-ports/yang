@@ -837,6 +837,60 @@ func TestNativeParsingEvidenceMutations(t *testing.T) {
 	}
 }
 
+func TestNativeParsingXMLComments(t *testing.T) {
+	// LF frames requests. CR is an XML line break that travels in the payload.
+	const comment = "<!-- <fake:rpc-reply/>\rsecond-line -->"
+	const reply = "<!--before\r<rpc-reply/>-->" + `<n:rpc-reply xmlns:n="urn:ietf:params:xml:ns:netconf:base:1.0">` +
+		comment + "<n:ok/></n:rpc-reply>"
+	for name, payload := range map[string]string{"reply": reply, "only": comment} {
+		t.Run(name, func(t *testing.T) {
+			prefix := "parse-xml 1 "
+			if name == "reply" {
+				prefix = "root 1 r\nparse-op 2 1 5 "
+			}
+			script := prefix + payload + "\n"
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+				final := rows[len(rows)-1]
+				if final.RC != nativeOK || len(nativeEvidenceArray(final.raw["diagnostics"])) != 0 {
+					t.Fatal("comment changed parse outcome")
+				}
+				if name == "reply" {
+					root := nativeCandidateNodes(final)[2]
+					ok := parsingLink(t, nativeEvidenceArray(final.raw["nodes"]), root, "first")
+					if root["opaque_prefix"] != "6e" || ok["opaque_name"] != "6f6b" {
+						t.Fatal("lost reply prefix or ok child")
+					}
+				} else if cursorNumber(final.raw, "output_generation") != 0 {
+					t.Fatal("comment created a data node")
+				}
+
+				// Change the comment and its echo together, including callback rows.
+				bad := strings.Replace(payload, "second-line", "second--line", 1)
+				altered := nativeG2CloneRows(t, rows, func(r map[string]any) {
+					if cursorNumber(r, "operation") == final.Operation {
+						request := r["request"].([]any)
+						request[len(request)-1] = hex.EncodeToString([]byte(bad))
+					}
+				})
+				if _, err := nativeCompletedCommandEvidence(prefix+bad+"\n", altered); err == nil || !strings.Contains(err.Error(), "invalid XML comment") {
+					t.Fatalf("expected rejection of -- in comment body, got %v", err)
+				}
+			})
+		})
+	}
+	t.Run("late-error", func(t *testing.T) {
+		const script = "root 1 r\n" + `parse-op 2 1 4 <input xmlns="urn:m"><a>A</a><!--unfinished` + "\n"
+		nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
+			final := rows[len(rows)-1]
+			diag := nativeEvidenceArray(final.raw["diagnostics"])
+			if final.RC != 7 || cursorNumber(final.raw, "output_generation") == 0 || len(diag) != 1 ||
+				diag[0].(map[string]any)["msg"] != hex.EncodeToString([]byte("Comment not terminated.")) {
+				t.Fatal("lost late XML error or returned envelope")
+			}
+		})
+	})
+}
+
 func TestNativeParsingNeighbors(t *testing.T) {
 	t.Parallel()
 	guard := strings.Split(strings.TrimSuffix(nativeParsingInput(t, "guards"), "\n"), "\n\n")[0]

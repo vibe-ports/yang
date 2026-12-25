@@ -497,9 +497,33 @@ def rejects(fn, *args):
     raise AssertionError(('accepted altered parsing evidence', fn.__name__))
 
 
+def xml_comments(script, rows, final):
+    import identity
+    # LF frames a physical request. Exercise LF and CRLF on decoded XML
+    # against each native snapshot without changing the transport.
+    fields = requests(script)[final['operation']-1]
+    previous = next(r for r in reversed(rows) if r['operation'] < final['operation'])
+    args = (final, {n['generation']: n for n in previous['nodes']},
+            {b['handle']: b for b in previous['bindings']},
+            {n['generation']: n for n in final['nodes']}, {s['identity']: s for s in final['schemas']})
+    for newline in ('\n', '\r\n', '\r'):
+        comment = '<!-- <fake:rpc-reply/>' + newline + 'second-line -->'
+        xml = fields[4].replace('<ok/>', comment + '<ok/>')
+        identity.parse_effect(fields[:4] + [comment + xml], *args)
+        assert not identity.xml_content(comment)
+        literal = '<!-- bad--body ' + newline + '-->'
+        identity.parse_effect(fields[:4] + ['<?pi ' + literal + '?>' + xml], *args)
+        cdata = '<![CDATA[' + literal + ']]>'
+        assert identity.xml_content('<v>' + cdata + '</v>') == '<v>' + cdata + '</v>'
+        for invalid in (literal, '<!--trailing--->', '<!--unfinished', cdata):
+            rejects(identity.parse_effect, fields[:4] + [invalid + xml], *args)
+
+
 def controls(case, script, rows, hooks):
     from copy import deepcopy
     final = next(r for r in rows if r['event'].startswith('parse'))
+    if case in ('netconf-ok', 'rest-xml'):
+        xml_comments(script, rows, final)
     def change(row, **fields):
         altered = list(rows)
         altered[rows.index(row)] = row | fields
