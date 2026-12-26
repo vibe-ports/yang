@@ -85,7 +85,7 @@ func (p *nativeIdentityEvidence) check(script string, rows []json.RawMessage) er
 		if op != 0 && !boundary && strings.Contains(event, ".") {
 			continue
 		}
-		if event == "new-path" || event == "repeat-key" || event == "key-step" || event == "any-text" || event == "any-copy" || event == "prefix-replace" {
+		if event == "new-path" || event == "repeat-key" || event == "key-step" || event == "parse-op" || event == "any-text" || event == "any-copy" || event == "prefix-replace" {
 			visits, err := take(op, "producer.visits")
 			if err != nil || len(visits) != 1 || visits[0] != float64(row.Visits) || row.Visits < 1 || row.Visits > 4096 {
 				return fmt.Errorf("wrong producer visits at %d", op)

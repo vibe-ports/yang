@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 r
+term 2 1 a A
+parse-op 6 1 1 {"v":[4,8,2,6,9,1,6]}
+child 7 1 1
+schema 1 7
+print 1

@@ -97,7 +97,18 @@ def copy_leaves():
             for mode in (('--quiet', '--events') if kind == 'Refusals' else ('verbose=false', 'verbose=true'))}
 
 
-def producer_results(records):
+def parsing_leaves():
+    live = ('json xml rest-json rest-xml netconf netconf-opaque netconf-ok netconf-error fail-rest fail-json fail-xml '
+            'ordered opaque forward backward partial key').split()
+    return {f'{test}/{case}/{role}/{mode}'
+            for test, cases, verbose in (('TestNativeParsingLive', live, True),
+                                         ('TestNativeParsingRefusal', range(17), False),
+                                         ('TestNativeParsingGuards', range(4), False))
+            for case in cases for role in ('instrumented', 'unmodified')
+            for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
+
+
+def replay_results(records, expected):
     """Check one successful, unskipped data package and the exact replay leaves."""
     pending, passed = set(), set()
     terminal = False
@@ -116,14 +127,21 @@ def producer_results(records):
             pending.remove(name)
             passed.add(name)
     assert terminal and not pending, ('unfinished Go evidence', pending)
-    expected = producer_leaves() | copy_leaves()
     roots = {n.split('/')[0] for n in expected}
     actual = {n for n in passed if n.split('/')[0] in roots and n.count('/') >= 3}
-    assert actual == expected, ('wrong producer or copy leaves', expected ^ actual)
+    assert actual == expected, ('wrong replay leaves', expected ^ actual)
     return len(actual)
+
+
+def producer_results(records):
+    return replay_results(records, producer_leaves() | copy_leaves())
 
 
 if __name__ == '__main__':
     import sys
-    count = producer_results(decode_json(line) for line in sys.stdin)
-    print(f'{count} producer and copy leaves passed, zero skips')
+    assert sys.argv[1:] in ([], ['--parsing'])
+    required = producer_leaves() | copy_leaves()
+    if sys.argv[1:]:
+        required |= parsing_leaves()
+    count = replay_results((decode_json(line) for line in sys.stdin), required)
+    print(f'{count} required leaves passed, zero skips')

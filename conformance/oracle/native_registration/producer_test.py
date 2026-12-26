@@ -10,9 +10,8 @@ from drivers import native_run
 from identity import (completion, requests, validate, MIN_ARGUMENTS, MAX_ARGUMENTS,
                       UINT_ARGUMENTS, TOKEN_LIMITS)
 from producer_contract import children, schedule, SCHEDULE
-from transport import read_script
 from protocol import COMMANDS, encoded
-from transport import replay_rows, split_refusal
+from transport import read_script, replay_rows, split_refusal
 
 
 def inventory():
@@ -21,7 +20,7 @@ def inventory():
     formats = re.findall(r'\{"([^"]+)",(\d+),"([^"]*)"\}', text)
     doc = (root/'README.md').read_text().split('| Command family | Driver command(s) |')[1].split('\n\n')[0]
     commands = {c for row in doc.splitlines()[2:] for c in re.findall(r'`([\w-]+)`', row.split('|')[2])}
-    assert len(formats) == 50 and {c for c, _, _ in formats} == commands == COMMANDS
+    assert len(formats) == 51 and {c for c, _, _ in formats} == commands == COMMANDS
     from evidence_test import BYTE_REQUESTS
     covered = {(f[0], i) for _, script, _ in BYTE_REQUESTS for f in requests(script)
                for i, arg in enumerate(f) if '@' in arg}
@@ -245,7 +244,7 @@ def verify(binary, plain, request_script, replay):
                 assert before.stdout == refused.stdout, 'changed producer prefix'
                 rows = replay_rows(before.stdout, role)
                 completion(prefix, rows)
-                result = validate(prefix, rows, read_context=True, events=mode == '--events')
+                result = validate(prefix, rows, read_context=True, events=mode == '--events', pending_eof=index >= 24)
                 setup(prefix, rows)
                 assert expected is None or expected == result, 'different producer prefixes'
                 expected = result

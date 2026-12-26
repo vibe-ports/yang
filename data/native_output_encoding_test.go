@@ -127,7 +127,7 @@ func TestNativeOutputByteArguments(t *testing.T) {
 		t.Fatalf("byte request controls: %v\n%s", err, output)
 	}
 	rows, err := nativeTranscriptRows(output)
-	want := map[string]int{"non_utf8_request_positions": 27, "byte_controls_both": 81, "modes": 2, "native_replays": 324}
+	want := map[string]int{"non_utf8_request_positions": 28, "byte_controls_both": 84, "modes": 2, "native_replays": 336}
 	var got map[string]int
 	if err != nil || len(rows) != 1 || json.Unmarshal(rows[0], &got) != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("wrong byte argument coverage %v %s", err, output)

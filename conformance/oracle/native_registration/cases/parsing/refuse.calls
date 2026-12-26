@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 r
+parse-op 2 1 7 <a xmlns="urn:m">A</a>
+
+root 1 r
+parse-op 2 1 0 {}
+
+root 1 r
+parse-op 0 1 1 {}
+
+root 1 r
+parse-op 1 1 1 {}
+
+root 1 r
+parse-op 2 0 1 {}
+
+root 1 r
+parse-op 2 3 1 {}
+
+root 1 r
+parse-op 2 1 1
+
+root 1 r
+parse-op 2 1 1x {}
+
+root 1 c
+parse-op 2 1 1 {}
+
+opaque 1 0 u A
+parse-op 2 1 1 {}
+
+root 1 r
+term 2 1 a A
+parse-op 3 2 1 {}
+
+root 1 r
+opaque 2 1 u A
+parse-op 3 1 1 {}
+
+root 1 r
+term 2 1 a A
+term 3 1 a2 Q
+term 4 1 v 4
+term 5 1 v 8
+U 4
+parse-op 6 1 1 {"v":[6]}
+
+root 1 r
+parse-op 2 1 6 <k xmlns="urn:m">B</k>
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;rpc r {input {leaf a {type string;}}}}
+root 1 r
+term 2 1 a A
+context module other {yang-version 1.1;namespace urn:other;prefix x;container c {leaf p {type string;}}}
+parse-op 3 1 1 {}
+
+context module m {yang-version 1.1;namespace urn:m;prefix m;container c {list l {key k;ordered-by user;leaf k {type string;}}}}
+root 1 c
+list 2 1 l A
+parse-op 3 2 6 <k xmlns="urn:m">C</k>
+
+root 1 r
+parse-op 2 1 1 {"v":[4,8,2]}
+parse-op 3 1 7 {}

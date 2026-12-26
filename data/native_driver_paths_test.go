@@ -138,3 +138,32 @@ func TestNativeComparisonDriverSeparateDirectories(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeComparisonDriverRelativeChild(t *testing.T) {
+	directory := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(directory, "elsewhere", "driver"), filepath.Join(directory, "driver")); err != nil {
+		t.Fatal(err)
+	}
+	primary, err := filepath.Rel(cwd, filepath.Join(directory, "driver"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YANG_NATIVE_REGISTRATION_DRIVER", primary)
+	for _, comparison := range []string{"", filepath.Join("second", "plain")} {
+		t.Setenv("YANG_NATIVE_REGISTRATION_COMPARISON_DRIVER", comparison)
+		want, err := filepath.Abs(nativeComparisonDriver())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("python3", "-c", "from drivers import comparison_driver; print(comparison_driver())")
+		cmd.Dir = filepath.Join("..", "conformance", "oracle", "native_registration")
+		out, err := nativeCommandOutput(cmd)
+		if err != nil || string(out) != want+"\n" {
+			t.Fatalf("relative comparison %q want %q: %v", out, want, err)
+		}
+	}
+}

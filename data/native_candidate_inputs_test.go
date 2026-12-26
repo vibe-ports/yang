@@ -17,6 +17,7 @@ import (
 
 // Check the admitted singleton updates and the exact prefix of each refusal.
 func TestNativeDriverCandidateInputs(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("..", "conformance", "oracle", "native_registration", "cases", "candidates", "*.calls"))
 	if err != nil || len(files) != 29 {
 		t.Fatalf("candidate case inventory: %d, %v", len(files), err)
@@ -280,6 +281,31 @@ func TestNativeCandidateWork(t *testing.T) {
 			t.Fatal("accepted substituted work report")
 		}
 	}
+	var report map[string][]map[string]any
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range report["candidate_work"] {
+		if r["revision"] != "head" || r["nodes"] != float64(16) || r["aliases"] != float64(0) {
+			continue
+		}
+		found = true
+		for _, n := range []int{102, 0, 4097} {
+			r["destination_visits"], r["path_visits"], r["parse_visits"] = n, min(n+3, 4097), min(n+16, 4097)
+			b, err := json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if accepted := candidateMatrix(append(b, '\n')) == nil; accepted != (n == 102) {
+				t.Errorf("coordinated visit substitution %d accepted=%v", n, accepted)
+			}
+		}
+		break
+	}
+	if !found {
+		t.Fatal("missing count control")
+	}
 	t.Log(string(out))
 }
 
@@ -297,14 +323,14 @@ func candidateMatrix(out []byte) error {
 		nodes, aliases, reverse int
 	}
 	want := map[coordinate]bool{}
-	for _, revision := range []string{"main", "producer-main", "head"} {
+	for _, revision := range []string{"main", "producer-main", "parsing-main", "head"} {
 		for _, n := range [][2]int{{16, 0}, {64, 0}, {256, 0}, {16, 32}, {64, 128}, {256, 508}, {256, 509}, {256, 510}, {256, 512}, {252, 516}, {253, 515}, {254, 514}, {256, 637}, {256, 638}, {1024, 0}} {
 			for reverse := range 2 {
 				want[coordinate{revision, n[0], n[1], reverse}] = true
 			}
 		}
 	}
-	fields := strings.Fields(`nodes aliases reverse buckets records path_visits
+	fields := strings.Fields(`nodes aliases reverse buckets records path_visits parse_visits
 numeric_fields mapped_ok mapped_visits mapped_allocations meta_ok meta_visits
 meta_allocations live_checks retired_checks validation_visits promotion_visits key_visits
 json_allocations canon_allocations typed_allocations typed_visits visits destination_visits
@@ -332,11 +358,25 @@ change_ok unlink_ok detach_ok validate_ok`)
 		for records*4 >= size*3 {
 			size *= 2
 		}
-		path := 0
-		if key.revision == "head" {
-			path = min(4097, counts["destination_visits"]+3)
+		visits, destination := 0, 0
+		if key.revision != "main" {
+			visits = min(4097, 1+key.nodes+size+2*records)
+			destination = min(4097, visits+3+key.nodes)
 		}
-		if counts["buckets"] != size || counts["records"] != records || counts["path_visits"] != path || counts["allocations"] != 0 {
+		if counts["visits"] != visits || counts["accepted"] != 1-visits/4097 ||
+			counts["destination_visits"] != destination || counts["destination_ok"] != 1-destination/4097 {
+			return fmt.Errorf("invalid admission work %+v", key)
+		}
+		path := 0
+		parse := 0
+		if key.revision == "parsing-main" || key.revision == "head" {
+			parse = destination
+			if key.revision == "head" {
+				parse = min(4097, parse+key.nodes)
+			}
+			path = min(4097, destination+3)
+		}
+		if counts["buckets"] != size || counts["records"] != records || counts["path_visits"] != path || counts["parse_visits"] != parse || counts["allocations"] != 0 {
 			return fmt.Errorf("invalid work cell %+v", key)
 		}
 	}

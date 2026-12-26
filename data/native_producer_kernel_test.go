@@ -69,17 +69,7 @@ func (u *producerUnit) run(apply func() error) error {
 		u.running = false
 		if !committed {
 			u.childRC, u.parentRC = childRC, parentRC
-		}
-		for a := u.undo; !committed && a != nil; a = a.previous {
-			if a.link != nil {
-				*a.link = a.links
-			}
-			if a.table != nil {
-				*a.table = a.root
-			}
-			if a.node != nil {
-				a.node.hash, a.node.value, a.node.flags = a.hash, a.value, a.flags
-			}
+			u.restoreTo(nil)
 		}
 		u.undo = nil
 	}()
@@ -94,6 +84,34 @@ func (u *producerUnit) run(apply func() error) error {
 	}
 	committed = true
 	return nil
+}
+
+// A parser can stop during a single insertion. Keep earlier complete
+// insertions journalled for forward cleanup or governing rollback.
+func (u *producerUnit) restoreTo(mark *producerUndo) {
+	for u.undo != mark {
+		a := u.undo
+		u.undo = a.previous
+		if a.link != nil {
+			*a.link = a.links
+		}
+		if a.table != nil {
+			*a.table = a.root
+		}
+		if a.node != nil {
+			a.node.hash, a.node.value, a.node.flags = a.hash, a.value, a.flags
+		}
+	}
+}
+
+// The operation fixtures use direct input and output children.
+func producerChildOf(child, parent *schema.Node) bool {
+	if child == nil || child.Parent == parent {
+		return true
+	}
+	branch := child.Parent
+	return parent != nil && parent.Kind == schema.RPC && branch != nil &&
+		(branch.Kind == schema.Input || branch.Kind == schema.Output) && branch.Parent == parent
 }
 
 func (u *producerUnit) owned(x *nativeChild) bool {
@@ -134,7 +152,7 @@ func (u *producerUnit) ancestry(x, excluded *nativeChild) error {
 		if depth >= 4096 || !u.owned(x) || excluded != nil && x.node == excluded.node {
 			return errInProgress
 		}
-		if x.parent != nil && (!u.member(x.parent, x) || x.node.schema != nil && x.node.schema.Parent != x.parent.node.schema) {
+		if x.parent != nil && (!u.member(x.parent, x) || !producerChildOf(x.node.schema, x.parent.node.schema)) {
 			return errInProgress
 		}
 		x = x.parent
@@ -189,7 +207,7 @@ func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
 		return err
 	}
 	sn := p.node.schema
-	if sn == nil || sn.Kind != schema.Container && sn.Kind != schema.List || c.node.schema != nil && c.node.schema.Parent != sn {
+	if sn == nil || sn.Kind != schema.Container && sn.Kind != schema.List && sn.Kind != schema.RPC || !producerChildOf(c.node.schema, sn) {
 		return errInProgress
 	}
 	first := p.first
@@ -662,6 +680,9 @@ func (u *producerUnit) anchor(t *nativeTable, p, c *nativeChild, b producerBindi
 		return nil, nil
 	}
 	schemas := p.node.schema.Children
+	if p.node.schema.Kind == schema.RPC && producerChildOf(c.node.schema, p.node.schema) {
+		schemas = c.node.schema.Parent.Children
+	}
 	if t.present {
 		found := false
 		for _, s := range schemas {
@@ -734,6 +755,13 @@ func (u *producerUnit) anchor(t *nativeTable, p, c *nativeChild, b producerBindi
 // incoming RB insertion after the data unit succeeds. Failed cold builds own
 // no published topology.
 func (u *producerUnit) sorted(t *nativeTable, p, in *nativeChild, b producerBindings, retained *dirtyOrder) (*dirtyOrder, error) {
+	return u.sortedWith(t, p, in, b, retained, nil)
+}
+
+// The parser already holds the enclosing frame. Its retained order needs
+// undo through the end of the parse, even after a successful insertion.
+func (u *producerUnit) sortedWith(t *nativeTable, p, in *nativeChild, b producerBindings, retained *dirtyOrder,
+	ticket *parseTicket) (*dirtyOrder, error) {
 	d := retained
 	if d == nil {
 		if err := u.h.alloc(uint64(unsafe.Sizeof(dirtyOrder{})), 1); err != nil {
@@ -743,7 +771,7 @@ func (u *producerUnit) sorted(t *nativeTable, p, in *nativeChild, b producerBind
 	}
 	var parent *dirtyOrderNode
 	var left bool
-	err := u.run(func() error {
+	apply := func() error {
 		if !u.h.frontierOwned(in) || in.node.schema == nil || in.node.schema.Kind != schema.LeafList ||
 			!sortedSupported(in.node) || in.node.schema.Type.Base != schema.Uint32 {
 			return errInProgress
@@ -835,10 +863,22 @@ func (u *producerUnit) sorted(t *nativeTable, p, in *nativeChild, b producerBind
 		// link has journalled p. Publish only the tree for this exact run.
 		p.retained = d
 		return nil
-	})
+	}
+	var err error
+	if ticket == nil {
+		err = u.run(apply)
+	} else {
+		err = apply()
+	}
 	if err != nil {
 		return retained, err
 	}
-	d.place(in.node, parent, left)
+	if ticket != nil && retained != nil {
+		if err := ticket.place(d, in.node, parent, left); err != nil {
+			return retained, err
+		}
+	} else {
+		d.place(in.node, parent, left)
+	}
 	return d, nil
 }

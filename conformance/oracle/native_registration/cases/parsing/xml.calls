@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 r
+term 2 1 a A
+term 3 1 a2 Q
+term 4 1 v 4
+term 5 1 v 8
+parse-op 6 1 2 <v xmlns="urn:m">2</v><v xmlns="urn:m">6</v><v xmlns="urn:m">9</v><v xmlns="urn:m">1</v><v xmlns="urn:m">6</v>
+schema 1 4
+print 1

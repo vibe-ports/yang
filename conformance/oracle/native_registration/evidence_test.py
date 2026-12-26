@@ -25,7 +25,7 @@ MANDATORY_INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'null-rea
 MANDATORY_INPUTS |= {'prefix-replace': (1, 2), 'any-copy': (1,), 'any-text': (1,)}
 MANDATORY_INPUTS |= {'record-as': (1, 2, 3), 'frontier': (1, 2, 3, 4, 5), 'child': (2,),
                      'dup': (2,), 'dup-to-context': (2,), 'instance': (2,)}
-MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key', 'key-step')}
+MANDATORY_INPUTS |= {k: (2,) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'new-path', 'repeat-key', 'key-step', 'parse-op')}
 
 
 def timed_out(signum, frame):
@@ -396,6 +396,7 @@ KEY_SETUP = ('context module m {yang-version 1.1;namespace urn:m;prefix m;contai
              'list i {key K;ordered-by user;leaf K {type string;}}}}\nroot 1 c\nlist 2 1 i A\n')
 BYTE_REQUESTS = (
     ('any-value', 'context module m {yang-version 1.1;namespace urn:m;prefix m;anyxml b;}\nparse 1 {"m:b":"old"}\nany-text 1 @\n', 0),
+    ('parse-op-value', 'root 1 r\nparse-op 2 1 1 {"a":"@"}\n', 0),
     ('path-name', 'root 1 c\nnew-path 2 1 @ A\n', 4),
     ('path-value', 'root 1 c\nnew-path 2 1 p @\n', 0),
     ('repeat-name', KEY_SETUP + 'repeat-key 3 2 @ B\n', 4),
@@ -432,6 +433,7 @@ def byte_arguments():
             script = template.replace('@', value.decode('utf-8', 'surrogateescape'))
             peers = []
             for mode in ('--quiet', '--events'):
+                parse_peers = []
                 for plain in (False, True):
                     driver = comparison_driver() if plain else os.environ['YANG_NATIVE_REGISTRATION_DRIVER']
                     read = any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in requests(script))
@@ -442,6 +444,14 @@ def byte_arguments():
                     if label == 'any-value':
                         from copy_contract import check
                         check('bytes', script, rows, not plain and mode == '--events')
+                    if label == 'parse-op-value':
+                        before, final = [r for r in rows if r['event'] in ('root','parse-op')]
+                        msg = encoded(f'Invalid character 0x{value[0]:02x}.')
+                        assert before['rc'] == 0 and final['rc'] == 7 and not final['output_generation']
+                        assert final['diagnostics'] == [dict(code=7, context_generation=1, msg=msg)]
+                        assert final['logs'] == [dict(code=7, level=0, line=1, msg=msg)]
+                        assert final['nodes'] == before['nodes'] and final['tables'] == before['tables']
+                        parse_peers.append(rows)
                     if label == 'read-value':
                         target = next(r['typed'] for r in rows if r['event'] == 'read.selection.value')
                         assert target['rc'] or target['values'] == [value.hex()]
@@ -455,6 +465,8 @@ def byte_arguments():
                         assert rows[-1]['rc'] == 7 and not rows[-1]['output_generation']
                     completion(prefix, rows)
                     peers.append(validate(prefix, rows, read_context=read, events=mode == '--events'))
+                if parse_peers:
+                    request_substitutions(script, *parse_peers)
             assert all(peer == peers[0] for peer in peers[1:]), ('non-UTF-8 peers differ', label, value)
             count += 1
     print(json.dumps({'non_utf8_request_positions': len(BYTE_REQUESTS), 'byte_controls_both': count, 'modes': 2, 'native_replays': 4 * count}), flush=True)

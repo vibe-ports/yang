@@ -435,7 +435,7 @@ func nativeIdentityEvidenceRunContext(script string, rows []json.RawMessage, pro
 	return nativeIdentityEvidenceRunMode(script, rows, project, readContext, "")
 }
 
-func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, project bool, readContext *bool, mode string, producer ...string) (nativeIdentityEvidence, error) {
+func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, project bool, readContext *bool, mode string, profile ...string) (nativeIdentityEvidence, error) {
 	var result nativeIdentityEvidence
 	payload, err := nativeEvidencePayload(script, rows, project, readContext, nativeStdoutBudget)
 	if err != nil {
@@ -448,8 +448,12 @@ func nativeIdentityEvidenceRunMode(script string, rows []json.RawMessage, projec
 	if mode != "" {
 		cmd.Args = append(cmd.Args, mode)
 	}
-	if len(producer) > 0 {
-		cmd.Args = append(cmd.Args, "--producer="+producer[0])
+	if len(profile) > 0 && profile[0] != "" {
+		if strings.HasPrefix(profile[0], "parsing=") {
+			cmd.Args = append(cmd.Args, "--"+profile[0])
+		} else {
+			cmd.Args = append(cmd.Args, "--producer="+profile[0])
+		}
 	}
 	cmd.Stdin = bytes.NewReader(payload)
 	out, err := nativeCommandOutput(cmd)

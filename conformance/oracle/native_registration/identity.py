@@ -30,7 +30,7 @@ def requests(script, *, directives=None):
             continue
         # These native commands pass the remainder to a parser. Whitespace
         # inside a JSON/XML/YANG string is data, unlike token separators.
-        limit = 2 if fields[0] in ('parse', 'parse-xml') else 1 if fields[0] in ('context', 'context-keyless') else -1
+        limit = 4 if fields[0] == 'parse-op' else 2 if fields[0] in ('parse', 'parse-xml') else 1 if fields[0] in ('context', 'context-keyless') else -1
         if limit < 0:
             result.append(fields)
         else:
@@ -88,7 +88,7 @@ INPUTS = {k: (1,) for k in ('unlink', 'detach-siblings', 'change', 'I', 'U', 'fr
     'free-root', 'rewind', 'validate', 'check-handle', 'print', 'find-next-loop', 'opaq-find')}
 INPUTS |= {k: (1, 2) for k in ('attach', 'before', 'schema', 'equal', 'null-reads', 'instance', 'record')}
 INPUTS |= {k: (2, 3) for k in ('dup', 'dup-to-context')}
-INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key', 'key-step')}
+INPUTS |= {k: (2,) for k in ('term', 'list', 'opaque', 'opaque-invalid-xml', 'child', 'new-path', 'repeat-key', 'key-step', 'parse-op')}
 INPUTS |= {k: (1, 2, 3) for k in ('read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque', 'record-as')}
 INPUTS |= {'any-text': (1,), 'any-copy': (1, 2), 'prefix-replace': (1, 2)}
 INPUTS['frontier'] = (1, 2, 3, 4, 5)
@@ -104,7 +104,7 @@ MIN_ARGUMENTS |= {k: 2 for k in ('any-text', 'any-copy', 'prefix-replace', 'new'
     'instance', 'opaq-find', 'schema', 'null-reads', 'opaque-invalid-xml', 'insert', 'remove',
     'read-schema', 'read-run', 'read-instance', 'read-value', 'read-opaque')}
 MIN_ARGUMENTS |= {k: 3 for k in ('equal', 'child', 'find-next-loop', 'key-step')}
-MIN_ARGUMENTS |= {k: 4 for k in ('new-path', 'repeat-key', 'term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
+MIN_ARGUMENTS |= {k: 4 for k in ('parse-op', 'new-path', 'repeat-key', 'term', 'list', 'opaque', 'dup', 'dup-to-context', 'record', 'record-as')}
 MIN_ARGUMENTS |= {'frontier': 5, 'dump': 0, 'context': 0, 'context-keyless': 0, 'read-cursor': 1}
 assert MIN_ARGUMENTS.keys() == COMMANDS
 MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'context-keyless': 1,
@@ -113,7 +113,7 @@ MAX_ARGUMENTS = MIN_ARGUMENTS | {'term': 6, 'frontier': 6, 'context': 1, 'contex
 
 UINT_ARGUMENTS = INPUTS | {'new': (1, 2), 'root': (1,), 'term': (1, 2, 5, 6),
     'new-path': (1, 2), 'repeat-key': (1, 2), 'list': (1, 2), 'opaque': (1, 2), 'opaque-invalid-xml': (1, 2),
-    'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,),
+    'dup': (1, 2, 3, 4), 'dup-to-context': (1, 2, 3, 4), 'parse': (1,), 'parse-xml': (1,), 'parse-op': (1, 2, 3),
     'child': (1, 2, 3), 'key-step': (1, 2, 3), 'record': (1, 2, 3, 4), 'record-as': (1, 2, 3, 4), 'equal': (1, 2, 3),
     'find-next-loop': (1, 2, 3), 'insert': (1, 2, 3, 4), 'remove': (1, 2),
     'free': (1, 2), 'free-root': (1, 2)}
@@ -122,7 +122,7 @@ TOKEN_LIMITS = {'any-text': {2: 255}, 'read-cursor': {1: 79}, 'root': {2: 79}, '
 TOKEN_LIMITS |= {k: {3: 79, 4: 255} for k in ('new-path', 'repeat-key')}
 TOKEN_LIMITS |= {k: {4: 255} for k in ('read-value', 'read-opaque')}
 OUTPUT_COMMANDS = frozenset(('root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'opaque', 'opaque-invalid-xml', 'dup',
-    'dup-to-context', 'parse', 'parse-xml', 'child', 'rewind', 'validate'))
+    'dup-to-context', 'parse', 'parse-xml', 'parse-op', 'child', 'rewind', 'validate'))
 PREPARED_OUTPUTS = OUTPUT_COMMANDS - {'rewind', 'validate'}
 REUSE_OPERANDS = {'term': 6, 'insert': 4}
 
@@ -166,10 +166,18 @@ def request_contract(fields):
     if command == 'equal': assert int(fields[3]) <= 7, 'unsupported comparison flags'
     if command == 'read-cursor':
         assert fields[1] in ('stay', 'prev', 'next', 'first', 'run', 'saved'), 'invalid cursor action'
+    if command == 'parse-op':
+        assert 1 <= int(fields[3]) <= 6, 'invalid parse mode'
+        if int(fields[3]) == 6:
+            assert fields[4] == '<k xmlns="urn:m">B</k>', 'invalid key literal'
+    if command == 'term' and len(fields) > 5:
+        flags = int(fields[5])
+        assert flags <= 7 and flags & 6 != 6, 'invalid terminal options'
     if command == 'child': assert int(fields[3]) < 4096, 'child traversal limit'
     if command in COPY_COMMANDS: assert int(fields[4]) <= 127, 'unsupported duplication flags'
     if command == 'new':
-        assert int(fields[1]) <= 32768 and int(fields[2]) <= 65535, 'invalid constructor request range'
+        size = int(fields[1])
+        assert size <= 32768 and not size & (size-1) and int(fields[2]) <= 1, 'invalid constructor request range'
     if command == 'find-next-loop':
         assert int(fields[3]) <= 1024, 'invalid find-next request cap'
 
@@ -463,9 +471,41 @@ def comparison_payloads(old, operands, replay):
             child = old[child]['next']
 
 
+XML_SECTION = re.compile(r'<!--|<\?|<!\[CDATA\[')
+
+
+def xml_content(text, *, check_body=True):
+    """Skip leading comments and instructions. Keep the original element intact."""
+    start = pos = 0
+    while section := XML_SECTION.search(text, pos):
+        kind = section[0]
+        leading = start == pos and kind != '<![CDATA[' and not text[pos:section.start()].strip(' \t\r\n')
+        # A late native error can return an envelope with a malformed body.
+        if not leading and not check_body:
+            break
+        # Like xml.c skip_section, scan across line endings. For comments
+        # require the first double hyphen to close the section (XML 1.0 §2.5).
+        if kind == '<!--':
+            end = text.find('--', section.end())
+            assert end >= 0 and text.startswith('-->', end), 'invalid XML comment'
+            end += 3
+        else:
+            # Comment delimiters in CDATA and processing instructions are literal.
+            close = ']]>' if kind == '<![CDATA[' else '?>'
+            end = text.find(close, section.end())
+            assert end >= 0, 'unterminated XML section'
+            end += len(close)
+        if leading:
+            start = end
+        pos = end
+    return text[start:].lstrip(' \t\r\n')
+
+
 def prefix_command(row, fields, nodes, old, bindings, context, case, has_payload, replay):
     event, g = row['event'], row['output_generation']
     if event == 'parse-xml':
+        if not row['rc'] and not g:
+            assert not xml_content(fields[2]), 'missing XML data'
         # The compiled schema decides the layout. Only successful opaque
         # XML allocations store a set, even when no prefix was captured.
         for n in nodes.values():
@@ -1090,7 +1130,157 @@ def node_reservation(reserved, directives, fields, old, bindings, nodes, current
     return None
 
 
-def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None, events=None):
+def reply_descendant(node, owner, row, context, schemas, branch_parent):
+    # lydxml_env_netconf_reply enables opaque XML for the whole reply.
+    # Only ok and rpc-error are children of the returned envelope.
+    assert node['creation_operation'] == row['operation'] and not node['id']
+    assert node['context'] and node.get('context_generation', 1) == context
+    if owner['generation'] == row['output_generation']:
+        assert node.get('opaque_module') == owner['opaque_module']
+        if node['opaque_name'] == argument('ok'):
+            assert owner['first'] == owner['tail'] and not node['first'] and not node['tail']
+            assert node['prefix_format'] == 3 and not node['prefix_bound'] and not node['opaque_value']
+            return
+        assert node['opaque_name'] == argument('rpc-error'), 'wrong NETCONF reply child'
+    if 'schema_identity' in node:
+        parent = branch_parent(schemas[node['schema_identity']])
+        if owner['generation'] == row['parse_parent']:
+            assert parent and schemas[parent]['nodetype'] == 8192, 'expected RPC output'
+            parent = schemas[parent]['parent']
+        # lydxml_subtree_get_snode starts at the schema root below an opaque parent.
+        assert parent == owner.get('schema_identity', 0), 'wrong reply schema parent'
+    else:
+        assert node['prefix_format'] == 3 and node['prefix_bound'], 'incomplete reply XML'
+        if not node['opaque_prefix'] and node['opaque_module']:
+            assert node['prefixes'] and node['prefixes'][0] == dict(prefix=None, uri=node['opaque_module'])
+        assert not node['first'] or not node['opaque_value']
+    assert bool(node.get('first')) == bool(node.get('tail')), 'inconsistent reply children'
+
+
+def parse_effect(fields, row, old, bindings, nodes, schemas):
+    from producer_contract import children
+    # Keep input/output in the path. Choice and case have no data node.
+    parents = {}
+    def branch_parent(sn):
+        i = sn['parent']
+        path = []
+        while i and i not in parents and schemas[i]['nodetype'] in (2, 128):
+            assert len(path) < len(schemas), 'cyclic parse schema'
+            path.append(i)
+            i = schemas[i]['parent']
+        result = parents.get(i, i)
+        for choice in path:
+            parents[choice] = result
+        return result
+    mode = int(fields[3])
+    parent = bindings[int(fields[2])]['generation']
+    n = old[parent]
+    desc = schemas[n['schema_identity']]
+    assert n['nodetype'] == (16 if mode == 6 else 256) and n['context'], 'wrong parse parent'
+    assert (row['parse_parent'], row['parse_context'], row['parse_format'], row['parse_type'], row['parse_options']) == (
+        parent, desc['context'], 2 if mode in (1, 3) else 1, {3: 7, 4: 7, 5: 6}.get(mode, 1), 0x20000), 'wrong parse entry'
+    if mode == 6:
+        assert row['rc'] == 7 and n['parent'] and old[n['parent']]['nodetype'] == 1
+        g, remaining = parent, 4096
+        while g:
+            owner = old[g]['parent']
+            sn = schemas[old[g]['schema_identity']]
+            assert old[g]['context'] and sn['nodetype'] in (1, 16) and remaining > 0
+            remaining -= 1
+            if owner:
+                members = children(old, owner)
+                assert g in members and branch_parent(sn) == old[owner]['schema_identity']
+                remaining -= len(members)
+            else:
+                assert not branch_parent(sn)
+            g = owner
+        keys = children(nodes, parent)
+        assert len(keys) >= 2 and nodes[keys[0]]['key'] and nodes[keys[1]]['key']
+        assert keys[0] == n['first'] and nodes[keys[0]]['schema_identity'] == nodes[keys[1]]['schema_identity']
+        assert nodes[keys[1]]['value'] == argument('B') and keys[1] not in old
+    else:
+        assert not n['parent'], 'not an RPC root'
+    out = row['output_generation']
+    envelope_only = False
+    if out:
+        assert mode in (3, 4, 5) and out not in old
+        envelope = nodes[out]
+        assert envelope['alive'] and envelope['id'] == int(fields[1]) and envelope['creation_operation'] == row['operation']
+        assert not envelope['parent'] and not envelope['next'] and envelope['prev'] == out
+        envelope_only = mode == 5 and bool(envelope['first'])
+        if not envelope_only:
+            assert not envelope['first'] and not envelope['tail']
+        module = desc['module']
+        ns = next((m['namespace'] for m in row.get('modules', ()) if m['name'] == module and m['implemented']), argument('urn:m'))
+        prefix = module
+        if mode != 3:
+            # Envelope construction preserves the literal XML name prefix.
+            text = xml_content(fields[4], check_body=not row['rc'])
+            opening = re.match(r'<(?:([^\s:<>/]+):)?(input|rpc-reply)(?=[\s/>])', text, re.ASCII)
+            assert opening and opening[2] == ('rpc-reply' if mode == 5 else 'input'), 'missing XML envelope'
+            prefix = argument(opening[1]) if opening[1] else None
+        if mode == 5:
+            ns = argument('urn:ietf:params:xml:ns:netconf:base:1.0')
+        expected = dict(opaque_name=argument('rpc-reply' if mode == 5 else 'input'), opaque_value='',
+                        opaque_module=module if mode == 3 else ns, opaque_prefix=prefix,
+                        prefix_format=4 if mode == 3 else 3, prefix_bound=False, prefixes=None)
+        assert_capture(envelope, expected)
+        assert envelope['context'] and envelope.get('context_generation', 1) == desc['context']
+    else:
+        assert row['rc'] or mode not in (3, 4, 5), 'missing operation envelope'
+    # The operation may touch the enclosing table on key completion.
+    # No other existing component may change, even on failure.
+    affected = {parent}
+    if mode == 6:
+        affected.add(n['parent'])
+        affected.update(children(old, parent))
+    else:
+        pending = [parent]
+        while pending:
+            owner = pending.pop()
+            leaders = {}
+            for g in children(old, owner):
+                assert len(affected) < 4096 and g not in affected
+                affected.add(g)
+                if 'rb_root' in old[g]:
+                    sid = old[g]['schema_identity']
+                    assert sid not in leaders
+                    leaders[sid] = (g, cursor_schema_hash(schemas[sid]))
+                if old[g].get('first'):
+                    pending.append(g)
+            table = old[owner].get('table', {})
+            if leaders and table.get('present'):
+                winners = set()
+                for x in table['chains']:
+                    sid = old[x['generation']]['schema_identity']
+                    if sid in leaders and x['hash'] == leaders[sid][1]:
+                        assert sid not in winners and x['generation'] == leaders[sid][0], 'competing parse leader'
+                        winners.add(sid)
+                assert winners == leaders.keys(), 'missing parse leader'
+    # With ok or rpc-error, libyang parses no data into the RPC. All
+    # previous nodes must stay unchanged, including the RPC subtree.
+    unchanged = old if envelope_only else old.keys() - affected
+    for g in unchanged:
+        assert old[g] == nodes[g], 'unrelated parse mutation'
+    reachable = set()
+    pending = [out if envelope_only else parent]
+    while pending:
+        owner = pending.pop()
+        for g in children(nodes, owner):
+            assert len(reachable) < 4096 and g not in reachable
+            reachable.add(g)
+            if mode == 5 and (envelope_only or g not in old):
+                reply_descendant(nodes[g], nodes[owner], row, desc['context'], schemas, branch_parent)
+            elif owner == parent and g not in old and mode != 6:
+                assert 'schema_identity' in nodes[g], 'expected RPC input schema'
+                branch = schemas[branch_parent(schemas[nodes[g]['schema_identity']])]
+                assert branch['parent'] == n['schema_identity'] and branch['nodetype'] == 4096
+            if nodes[g].get('first'):
+                pending.append(g)
+    assert all(g == out or not nodes[g]['alive'] or g in reachable for g in nodes.keys() - old), 'wrong insertion destination'
+
+
+def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=None, comparison=None, events=None, pending_eof=False):
     directives = {}
     req = requests(script, directives=directives)
     assert all(f[0] in COMMANDS for f in req), 'unknown request command'
@@ -1102,6 +1292,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         assert req[-1][0] == 'repeat-key' and all(f[0] != 'repeat-key' for f in req[:-1]), 'request after repeated key'
         assert len(req)+1 not in directives, 'reuse after repeated key'
     for fields in req: request_contract(fields)
+    stopped = rows and rows[-1]['event'] in BOUNDARIES
+    if not stopped and not pending_eof:
+        assert len(req)+1 not in directives, 'outstanding reuse directive'
+    for i, fields in enumerate(req, 1):
+        if fields[0] == 'parse-op' and int(fields[3]) == 6:
+            assert i == len(req), 'request after key cleanup'
     expected_requests = [[]] + [request_evidence(fields) for fields in req]
     inferred_context = any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in req)
     assert read_context is None or type(read_context) is bool, 'invalid read-context mode'
@@ -1160,6 +1356,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
     position = None
     retained = False
     reserved, replacement = None, None
+    table_reserved, table_replacement, table_next = None, None, None
     ordinals = Counter()
     hash_pair = None
     results, completed_operation, generic_present = {}, 0, False
@@ -1174,6 +1371,26 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         assert operation == (completed_operation + 1 if operation else 0), 'out-of-order operation'
         if operation:
             fields = req[operation - 1]
+            if rows[row_index-1]['operation'] != operation:
+                actions = directives.get(operation, ())
+                if fields[0] == 'parse-op':
+                    assert not (actions or reserved or table_reserved), 'reuse across parse-op'
+                for directive, *args in actions:
+                    if directive not in ('reuse-table-free', 'reuse-table-next'):
+                        continue
+                    assert len(args) == 1 and re.fullmatch(r'\+?[0-9]+', args[0])
+                    owner = completed_bindings[int(args[0])]['generation']
+                    n = completed_nodes[owner]
+                    assert n['alive'] and n['nodetype'] & INNER_NODE_TYPES
+                    if directive == 'reuse-table-free':
+                        assert not table_reserved and n['table']['present']
+                        table_reserved = n['table']['identity']
+                    else:
+                        from producer_contract import children
+                        assert table_reserved and not table_next and fields[0] == 'term' and len(fields) < 7
+                        assert completed_bindings[int(fields[2])]['generation'] == owner
+                        assert not n['table']['present'] and len(children(completed_nodes, owner)) == 3
+                        table_next = owner
             if fields[0] in BOUNDARY_COMMANDS['boundary.tombstoned-semantic-probe'] - SELECTIONS:
                 assert retained == (event == 'boundary.tombstoned-semantic-probe'), 'wrong retained occurrence stop'
             if fields[0] in PREPARED_OUTPUTS:
@@ -1344,6 +1561,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 observed = reuse_tables
                 assert 0 < old < new and old in observed and new in observed and not observed[old]['alive'] and observed[new]['alive'], 'invalid table reuse identities'
                 assert new not in previous_tables, 'already observed table replacement'
+                if table_reserved == old:
+                    assert table_next and not table_replacement, 'unrequested table replacement'
+                    table_replacement = new
 
             if event == 'boundary.tombstoned-handle':
                 g = row['generation']
@@ -1537,7 +1757,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     assert not n['source'], 'unexpected allocation source'
                 if creator in ('any-text', 'any-copy'):
                     assert n['attempt'] == 0, 'unexpected any allocation attempt'
-                if creator in ('dup', 'dup-to-context', 'parse', 'parse-xml', 'opaque-invalid-xml', 'new-path', 'repeat-key', 'key-step', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
+                if creator in ('dup', 'dup-to-context', 'parse', 'parse-xml', 'opaque-invalid-xml', 'new-path', 'repeat-key', 'key-step', 'parse-op', 'term', 'list', 'root', 'opaque', 'insert', 'remove'):
                     assert n['attempt'] == int(fields[1]), 'wrong allocation attempt'
             origin = (*creation, n['source'], n['attempt'])
             assert provenance.setdefault(g, origin) == origin, 'mutable provenance'
@@ -1575,9 +1795,16 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 if operation and fields[0] == 'prefix-replace' and g == completed_bindings[int(fields[1])]['generation'] and (command or event == 'prefix.replace.after'):
                     captures.pop(g, None)
                 elif g in captures:
-                    assert_capture(n, captures[g])
                     assert n.get('context_generation') == captures[g].get('context_generation'), 'capture context drift'
-                elif 'prefix_format' in n and (n['prefix_bound'] or n['prefix_format'] == 4) and copies.get(g, 0) == 0:
+                    # lydxml_subtree_opaq links an opaque reply node before
+                    # binding its text and prefixes, after all its children.
+                    if (not captures[g]['prefix_bound'] and n.get('prefix_bound') and n['parent'] and
+                            n['creation_operation'] == operation and fields[0] == 'parse-op' and int(fields[3]) == 5):
+                        assert_capture(captures[g], n | dict(opaque_value='', prefix_bound=False, prefixes=None))
+                        captures[g] = n
+                    else:
+                        assert_capture(n, captures[g])
+                elif 'prefix_format' in n and (n['prefix_bound'] or n['prefix_format'] == 4 or operation and fields[0] == 'parse-op') and copies.get(g, 0) == 0:
                     captures[g] = n
                 if g in completed_nodes and 'prefix_format' in completed_nodes[g] and not (
                         fields[0] == 'prefix-replace' and g == completed_bindings[int(fields[1])]['generation'] and
@@ -1685,6 +1912,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
             if operation in directives or event in ('free', 'free-root') or len(fields) > REUSE_OPERANDS.get(event, len(fields)):
                 reserved = node_reservation(reserved, directives.get(operation, ()), fields,
                                             completed_nodes, completed_bindings, nodes, bs, replacement)
+            if table_next:
+                assert table_replacement and nodes[table_next]['table']['identity'] == table_replacement
+                table_reserved, table_replacement, table_next = None, None, None
             assert not (reserved and replacement), 'unrequested reserved address reuse'
             replacement = None
             outputs = OUTPUT_COMMANDS
@@ -1699,7 +1929,7 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 assert row['output_handle'] == h and row['output_generation'] == bs[h]['generation'], 'binding differs from returned pointer'
                 g = bs[h]['generation']
                 if row['rc'] == 0:
-                    assert g or event in ('parse', 'parse-xml', 'validate'), 'invalid returned binding'
+                    assert g or event in ('parse', 'parse-xml', 'parse-op', 'validate'), 'invalid returned binding'
                     if g: assert nodes[g]['alive'], 'invalid returned binding'
                 if g and event in ('root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'opaque', 'opaque-invalid-xml', 'parse', 'parse-xml') and row['rc'] == 0:
                     assert nodes[bs[h]['generation']]['creation_operation'] == operation, 'returned wrong incarnation'
@@ -1797,10 +2027,12 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                 assert src and nodes[src]['alive'] and nodes[src]['schema_identity'] == nodes[g]['schema_identity'], 'wrong RB owner'
         if command:
             assert hash_pair is None, 'incomplete producer hash'
-            if event in ('new-path', 'repeat-key', 'key-step'):
+            if event in ('new-path', 'repeat-key', 'key-step', 'parse-op'):
                 assert 0 < row['visits'] <= 4096, 'invalid producer visits'
                 if project: normalized[operation, 'producer.visits'] = [row['visits']]
-                if event == 'key-step':
+                if event == 'parse-op':
+                    parse_effect(fields, row, completed_nodes, completed_bindings, nodes, schemas)
+                elif event == 'key-step':
                     if operation == 3:
                         assert len(req) <= 6 and not directives and all(f[0] == event for f in req[2:]), 'invalid key-step suffix'
                     assert 3 <= operation <= 6 and req[2][0] == event, 'invalid key-step setup'
@@ -1946,6 +2178,8 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         assert completed_operation + 1 not in results, 'result before terminal boundary'
     else:
         assert rows[-1]['event'] == (req[-1][0] if req else 'driver.ready.actual-children-callback'), 'unexpected trailing record'
+    if not stopped:
+        assert bool(reserved or table_reserved) == pending_eof, 'wrong reservation state at EOF'
     if req and req[-1][0] == 'key-step':
         from producer_contract import key_steps
         key_steps(req, rows, instrumented and verbose)
@@ -1963,13 +2197,21 @@ if __name__ == '__main__':
     modes = {(): None, ('--events',): True, ('--quiet',): False}
     options = sys.argv[1:]
     case = options.pop()[len('--producer='):] if options and options[-1].startswith('--producer=') else None
+    parsing = options.pop()[len('--parsing='):] if options and options[-1].startswith('--parsing=') else None
     events = modes[tuple(options)]
     result = validate(script, payload['rows'], refs, project=bool(payload.get('project')),
-                      read_context=payload.get('read_context'), dirty=dirty, events=events)
+                      read_context=payload.get('read_context'), dirty=dirty, events=events, pending_eof=case == 'pending')
+    if parsing:
+        from parsing_test import check, setup
+        rows = payload['rows']
+        if parsing == 'refusal':
+            setup(script, rows)
+        else:
+            check(parsing, rows, events and rows[0]['allocation_scope'] == 'every-allocation', script)
     if case and case.startswith('copy/'):
         from copy_test import profile
         profile(case[5:], script, payload['rows'], events)
-    elif case == 'refusal':
+    elif case in ('refusal', 'pending'):
         from producer_test import setup
         setup(script, payload['rows'])
     elif case is not None:

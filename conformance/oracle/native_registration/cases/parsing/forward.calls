@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
+context module m {yang-version 1.1;namespace urn:m;prefix m;import ietf-yang-metadata {prefix md;}md:annotation tag {type string;}container c {leaf p {type string;}leaf q {type string;}leaf-list ll {type binary;ordered-by user;}leaf-list v {type uint32;}leaf z {type string;}}}
+parse 1 {"m:c":{"@v":[{"m:tag":"one"},{"m:tag":"two"}],"p":"P","v":[2,4,6]}}
+print 1

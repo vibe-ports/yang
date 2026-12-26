@@ -146,6 +146,7 @@ func TestNativeG2SelectionArguments(t *testing.T) {
 
 func TestNativeG2RawRequestArguments(t *testing.T) {
 	for _, script := range []string{
+		"context " + strings.Join(strings.Fields(parsingModule), " ") + "\nroot 1 r\nparse-op 2 1 1 {\"a\":\"a  b\"}\nequal 1 1 0\n",
 		"parse 1 {\"m:c\":{\"p\":\"a  b\"}}\nequal 1 1 0\n",
 		"parse-xml 1 <c xmlns=\"urn:m\"><p>a  b</p></c>\nequal 1 1 0\n",
 		"context module m {yang-version 1.1;namespace urn:m;prefix m;description \"a  b\";container c {leaf p {type string;}}}\nroot 1 c\nequal 1 1 0\n",
@@ -407,7 +408,7 @@ func nativeReplayCommandEvidence(script string, rows []nativeDriverResult, termi
 		fields := strings.Fields(line)
 		if len(fields) > 0 && !strings.HasPrefix(fields[0], "#") {
 			commands = append(commands, fields[0])
-			if fields[0] == "parse-xml" || fields[0] == "opaque-invalid-xml" {
+			if fields[0] == "parse-xml" || fields[0] == "opaque-invalid-xml" || fields[0] == "parse-op" {
 				result.prefixes = true
 			}
 		}

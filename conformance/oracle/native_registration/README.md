@@ -2349,13 +2349,14 @@ are live-oracle request cases with deterministic inputs and no random seeds.
 
 ### Request validation by driver command
 
-The table covers all 50 driver commands and their libyang v5.8.6 lookup paths.
+The table covers all 51 driver commands and their libyang v5.8.6 lookup paths.
 The driver has no explicit metadata commands. Native operations can still
 update the internal `lyds_tree` metadata.
 
 | Command family | Driver command(s) | Native entry and candidate selection path | Guard status |
 | --- | --- | --- | --- |
 | G6 payload and prefix controls | `any-text`, `any-copy`, `prefix-replace` | `lyd_any_copy_value`, matched opaque branch of `lyd_merge_tree` | Check live kinds and ownership before release or replacement. See the completeness table below. |
+| G5 parsing | `parse-op` | `lyd_parse_op` parses JSON or XML into an existing parent. The envelope routes use the same insertion and reverse cleanup. | Check the parent, context, mode, output slot and destination before creating the input. See the completeness table below. |
 | G4 producer controls | `new-path`, `repeat-key` | `lyd_new_path` → `ly_path_eval_partial` → creation or cleanup. `lyd_new_term` → key completion. | Check the relative path shape and destination. Restrict repeated keys to a final, isolated insertion. See the completeness table below. |
 | G4 two-key evidence | `key-step` | `lyd_create_inner`, `lyd_unlink_tree`, `lyd_insert_after_node`, then `lyd_create_term` or `lyd_new_opaq` and `lyd_insert_node` | Require a custom context and a freshly parsed container. Check the two-key layout and the destination before unlinking. Permit at most three child appends. |
 | Insertion (parented) | `term`, `list` | `lyd_new_term`, `lyd_new_list` → `lyd_insert_node` → `lyd_find_sibling_schema` / `lyd_insert_get_next_anchor` when `parent != NULL` | Guarded (`destination_inputs(nodes[b])`) |
@@ -2446,6 +2447,12 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 | `lyd_free_siblings`, `lyd_free_`, `lyd_first_sibling`, `lyds_free_metadata`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_free_tree`, `lyd_free_subtree`, `lyht_free` | Release the prior sibling set and retire each inner table before descendants. Stop observing current fields at retirement (tree_data_free.c:213–321). | Keep generations, incoming references and retired table identities. Separate D-0065 cleanup of new copies from the native accepted prefix. | `copy/adopt`, `copy/late`, `TestNativeCopyLifetime` |
 | `ly_store_prefix_data`, `ly_dup_prefix_data`, `ly_free_prefix_data`, `lyxml_value_compare`, `lyd_compare_single_value` | Preserve ordered namespaces, including a non-null empty XML set. Rebind the resolver to the actual copy context (tree_data_common.c:1252–1425). | Check copied values and prefix transitions before and after source release. Use the existing XML and JSON byte contracts. | `copy/payload`, `copy/prefix`, `read/read-prefix-binding` |
 | `lyd_merge_tree`, `lyd_merge`, `lyd_merge_sibling_r`, `lyd_find_sibling_opaq_next`, `lyd_dup_inst_next`, `lyd_compare_single`, `lyd_child_no_keys`, `lyd_dup_inst_free`, `lyds_pool_clean` | Update a differing opaque match in source,target order (tree_data.c:2639–2691,2777–2847). XML replacement requires a source capture. | `prefix-replace TARGET SOURCE` admits distinct same-context opaque singleton roots with the same name and no children. Options zero. Observe only the matched value, hints, format and binding. | `copy/prefix`, `TestNativeCopyRefusals` |
+| G5 `ly_in_new_memory`, `ly_in_free`, `LYD_CTX`, `lyd_parse_op`, `lyd_parser_find_operation` | Supply terminated memory, a live parent in the current context, a matching operation type and a writable tree slot. The input borrows the line (`in.c:155-168,261-297`, `tree_data.c:351-500`). | `parse-op OUT PARENT MODE TEXT` keeps the exact payload. Check the vacant output, mode and parent before reuse or native entry. Use STRICT, NULL operation output and destroy flag zero. Bind the actual returned tree, including NULL or an envelope on error. | `parsing/refuse`, `parsing/json`, `parsing/xml` |
+| `lyd_parse_json`, `lyd_parse_xml`, `lyd_parse_json_restconf`, `lyd_parse_xml_netconf`, `lydjson_envelope`, `lydxml_envelope`, `lydxml_env_netconf_reply` | An RPC input selects the input branch. A reply selects output. RESTCONF requires the module envelope and NETCONF replies require XML (`parser_json.c:1976-2048,2116-2239`, `parser_xml.c:1219-1310,1450-1611`). | Modes 1 and 2 select YANG RPC JSON and XML. Modes 3 and 4 select RESTCONF input JSON and XML. Mode 5 selects NETCONF reply XML. Use an existing RPC root. Mode 6 isolates key cleanup under an attached user-ordered list. | `parsing/rest-json`, `parsing/rest-xml`, `parsing/netconf`, `parsing/key` |
+| `lyd_parse_data_mem`, `lydjson_subtree_r`, `lydxml_subtree_r`, `lyd_parser_node_insert`, `lyd_insert_after`, `lyd_insert_node`, `lyd_insert_node_last`, `lyd_insert_node_ordby_schema`, `lyd_insert_has_keys`, `lyd_hash` | Skip already linked or incomplete lists. Append ordered input. Insert XML opaque repetitions after their anchor. Only a completing key refreshes the saved list (`parser_common.c:391-431`, `tree_data.c:800-856`). | Keep the fresh JSON order check and XML OPAQ settings. Use default placement under an existing operation. Check the G4 physical prefix and key guard. | `parsing/ordered`, `parsing/opaque`, `parsing/key` |
+| `lyd_child`, `lyd_parent`, `lysc_is_key`, `lyd_find_sibling_schema`, `lyd_insert_get_next_anchor`, `lyds_is_supported`, `lyds_insert`, `lyds_link_data_node`, `lyds_move_meta`, `lyd_insert_hash`, `lyd_insert_hash_add` | Check the physical leader and the entire destination under one allowance. Register with sorted neighbours at threshold and with a table. Transfer sorting metadata to the new minimum (`tree_data_sorted.c:1020-1104,1212-1253`). | Reuse the destination walk. Check each logical insertion before publishing the pending run. Publication changes no registrations. | `parsing/json`, `parsing/xml`, `parsing/refuse` |
+| `lydjson_parse_attribute`, `lydjson_ctx_next_parse_opaq`, `lydjson_metadata_finish`, `lydjson_meta_attr`, `lyd_parser_create_meta`, `lyd_parser_set_data_flags` | Resolve by physical order. Keep an unresolved annotation as an opaque placeholder until its matching instance appears (`parser_json.c:582-730,1146-1219`). | Check temporary generations, target metadata, printed annotation values and registration history. Keep physical selection independent of the schema winner. | `parsing/forward`, `parsing/backward`, `parsing/partial` |
+| `lyd_parser_node_free`, `lyd_free_tree`, `lyd_unlink_check`, `lyd_unlink`, `lyds_unlink`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_free_subtree`, `lyht_free` | Clean the current failure first, then free the parsed set in reverse order. Refuse attached keys. Keep the parser status and both diagnostic channels (`tree_data.c:482-499,864-878,1188-1263`). | Distinguish the last JSON array element from every XML element. Check each linked removal and retirement. Preserve successful registrations and surviving envelopes. | `parsing/fail-json`, `parsing/fail-xml`, `parsing/key` |
 | G4 `lyd_new_path`, `lyd_new_path_`, `lyd_new_path_check_find_lypath`, `ly_path_eval_partial`, `lyd_new_path_create` | Supply a parent in its own context and a relative data path. Options zero. Return the first created node only on success (`tree_data_new.c:1567-1872`). | `new-path OUT PARENT PATH VALUE` accepts a single non-key leaf or a container and non-key leaf. Walk direct children from `lysc_node_child`. Exclude absolute paths, predicates, prefixes, default updates and other node kinds. | `producer/path`, `TestNativeProducerRefusals` |
 | `LYD_CTX`, `lysc_node_child`, `lysc_is_key`, `lyd_child`, `lyd_parent`, `lyd_new_list`, `lyd_new_term`, `_lyd_new_term`, `lyd_create_inner`, `lyd_create_term`, `lyd_new_opaq` | Supply live layouts and a free output handle. An attached list normally has a complete key prefix. Repeating a key changes that prefix for later consumers. | Keep ordinary `term` key refusal. `repeat-key OUT LIST NAME VALUE` accepts only the sole string key of an attached user-ordered list under a container. Check the enclosing destination and the list. End the trace after this operation. | `producer/keys`, `producer/repeat`, `TestNativeProducerRefusals` |
 | `lyd_insert_node`, `lyd_insert_has_keys`, `lys_getnext`, `lyd_hash`, `lyht_hash_multi`, `lyd_insert_hash`, `lyd_insert_hash_add` | After child insertion, only a key with a complete leading schema prefix triggers parent hash and insertion. Hash all consecutive physical keys. No parent unlink (`tree_data.c:835-842`, `tree_data_hash.c:31-84,127-204`). | Observe the saved parent and inserted key. Distinguish a stopped helper from the enclosing constructor status. Check parent records across ordinary, opaque and threshold insertions. | `producer/keys`, `producer/repeat`, `collision-build` |
@@ -3519,3 +3526,245 @@ from the frozen rollback measurements. Its allocation variation remains
 open. The last change after CI added one Python dependency to the G2
 test directory. The isolated field control and the complete G2 repeat
 exercised that change.
+
+## G5 parsing and metadata evidence
+
+G5 covers design 18 rows 6b1pi, 6b1pd, 6b1pm and 6b1pc. The test driver
+passes the original bytes to libyang v5.8.6. The private Go model consumes
+typed events, opaque anchors and member boundaries from the controls.
+It uses one G4 sibling set, direct schema children and a local uint32 run.
+It neither decodes arbitrary documents nor changes the public parser.
+The live envelope tests cover dispatch and the returned envelope in C.
+Go checks the resulting child insertions and cleanup through the same ticket.
+
+G6 owns duplication, inherited capacity, recursive keys, copied parents,
+any payload lifetime and prefix snapshots. The operation tests use existing
+parents. They do not copy trees or payloads. Cross-domain moves, validation,
+general removal policy and public storage integration remain separate.
+
+### Request and results
+
+Use `parse-op OUT PARENT MODE TEXT` with a vacant output slot. The driver
+passes the rest of the line as one borrowed buffer. It binds the actual tree
+result, including a NULL result or an envelope returned with a parse error.
+The mode table above specifies all six combinations. Mode 6 accepts only
+the literal key in `parsing/key.calls` and ends the trace. The driver
+records the resolved generation, context, format, operation type and options
+in `parse_parent`, `parse_context`, `parse_format`, `parse_type` and
+`parse_options`. The validator compares these observations with the request
+and the preceding bindings before checking the affected subtree.
+
+`TestNativeParsingLive` and `parsing_test.py` require four matching projections
+per case. The instrumented events also check insertion order, sorting metadata,
+retirements and the linked state at removal. Each Go insertion checks the
+physical chain, stored hashes, flags, active slots, bucket chains, free chain
+and retained tree against the corresponding native observation when present.
+All cases below are deterministic live requests in `cases/parsing/`.
+
+| Cases | Observation |
+| --- | --- |
+| `ordered`, `opaque` | Ordered JSON preserves 4, 3, 2, 1. XML puts the repeated u after its anchor, ahead of w. Schema children precede the opaque block. |
+| `json`, `rest-json`, `rest-xml` | The fourth child builds the table with a new minimum, middle or maximum respectively. The two values of 6 in plain JSON keep distinct identities. |
+| `xml`, `netconf` | The existing table and retained tree survive insertion. The reply uses the output branch and returns the rpc-reply envelope. |
+| `netconf-opaque` | The unknown extra element becomes an opaque RPC child. The returned envelope stays empty. The RPC table retains five records. |
+| `netconf-ok`, `netconf-error` | The RPC and its table stay unchanged. The returned envelope contains an empty ok or an rpc-error with nested error-info. |
+| `forward`, `backward` | Both documents tag physical instances 2 and 4. Only the forward document creates and retires two opaque containers and their annotation children. |
+| `partial` | The build stops with LY_EINT after three registrations. JSON still attaches the tag to the unregistered z and returns success. |
+| `fail-json`, `fail-rest`, `fail-xml` | All report LY_EVALID at `/m:r`. JSON removes 1 and Q, leaving 2, 4, 6 and 8. XML removes 1, 6, 2, 8, 4 and Q. RESTCONF retains the input envelope. |
+| `key` | Hashing the saved parent succeeds. Registration of that parent returns LY_EINT. Parsing returns LY_EVALID. Cleanup logs LY_EINVAL and retains both attached keys. |
+| `refuse` | Each of 17 rejected suffixes exits 4 after a successful prefix. Both modes of both builds reproduce the exact prefix bytes. |
+| `guards` | Four more suffixes cover a second sorting leader, operation ancestry, key syntax after a free and a remote duplicate continuation. |
+
+The ticket enrolls the existing parent before a Reader can run. Sorted
+neighbours determine registration immediately. The append-order slots have
+separate funding for publication. Moving the metadata owner and flushing
+twice leave the table and edit epoch unchanged. `TestNativeParsingPhysical`
+uses private missing, non-first and remote winners to check physical selection.
+These are seeded model controls. The partial-build case uses native input.
+
+`TestNativeParsingCompletion` seals the original failure and tests cancellation
+after a dirty insertion. Completion spends the remaining hash allowance
+without another Reader call or cancellation poll. Guard failure, exhaustion
+or panic restores links, metadata, RB topology and table roots. An ordinary
+D-0121 refusal keeps the completed prefix. `TestNativeParsingBudget` replays
+the measured debit sequence through cleanup with one unit missing at each
+checkpoint.
+
+For mode 5, `lydxml_env_netconf_reply` keeps a single ok or a sequence
+of rpc-error elements under rpc-reply (`parser_xml.c:1370-1448`).
+The same function clears STRICT and enables OPAQ for output data.
+The validator checks the output branch for schema-backed RPC children.
+It checks XML bindings for opaque children. The mixed-output control
+checks a typed sibling and schema data below a prefixed opaque child.
+`lydxml_subtree_opaq` links each opaque node before binding its
+value and prefixes (`parser_xml.c:651-744`). The instrumented checks
+follow this order. The completed checks follow physical links because
+the builds can discover siblings in different orders. The multiple-errors
+control also checks schema data under error-info.
+
+The main drivers exit 4 on the original nine operation requests. A driver control
+that accepts mode 7 fails the first refusal in both builds and both modes.
+Separate compiler overlays omit opaque placement, use appended neighbours,
+select annotations by table winner or omit reverse cleanup. Each makes its
+corresponding Go regression fail. The event checker removes each
+of the 1098 observations in turn and requires rejection. Only an
+instrumented events run can supply those callbacks.
+
+Feed the complete Go JSON stream to `python3 sensitivity.py --parsing`
+from this directory. The inventory requires 212 producer leaves,
+124 copy leaves and 152 parsing leaves. The parsing tests cover 68 live
+runs, 68 refusal runs and 16 guard runs. The checker rejects skips and
+incomplete packages.
+Use the same inventory with both driver variables and with only the
+primary variable. The Go core observer also requires the parsing summary.
+
+### G5 review checks
+
+A identifies admission findings, B identifies encoding findings and E
+identifies evidence findings. The last six follow-ups are marked separately.
+The original revision is `524151a4`. An overlay restores the old predicate
+with the new test still present. A source comparison identifies a coverage
+gap where the original revision had no corresponding check. The test names
+starting with `Parsing` below have the Go prefix `TestNative`.
+
+| Findings | Sites checked and change | Regression and original result | Scope limit |
+| --- | --- | --- | --- |
+| A1 | `run_input`, `candidate_table` and `parse_inputs` now cover the winner after promotion as well as the initial sorting leader. | `ParsingGuards/0` originally exited 0 with the values 2, 4, 1, 8. `ParsingNeighbors` retains two valid minima and a repeated full hash. | A full instance record does not compete for a schema lookup. Other producers keep their own checks. |
+| A2, A4 | `parse_syntax` precedes lifetime handling. `parse_inputs` and `parse_effect` follow actual parents, membership, compiled parents and context for `lyd_parser_find_operation`. | `ParsingGuards/1` formerly dispatched under an RPC. Case 2 stopped at a lifetime boundary before checking the literal. Both exited 0. `ParsingLive/key` still reaches key cleanup. | Valid dead handles retain the existing terminal boundary. Mode 6 accepts only the fixed key. |
+| A3, E12 | `parseTicket.nodeInsert` and `parse` track the active JSON member separately. The live adapter enrolls each XML element. The ledger releases the active node before completed entries. | `ParsingMemberCleanup` originally retained 8 after conversion and lexer errors. `ParsingUnfinishedLive` retains only 4. Restoring the old grouping fails `ParsingLive/xml`, `rest-xml` and `opaque`. `ParsingXMLCleanup` appends a late error after five good elements. | The Go ticket receives typed events. Native parsers supply the text conversion and lexer results. |
+| A5 | `newParseTicket`, `enroll` and `nodeInsert` bind the destination, enclosing table and child tables to distinct owners before use. | All five `ParsingEnrollment` controls reached the Reader on the original. Removing the child-table check fails `ParsingSubtreeAlias`. The live key case uses two distinct tables. | These are private model layouts. The C driver owns actual native tables. |
+| A6 | `physical`, `annotate` and cleanup distinguish consecutive backward instances from deferred lookup. Resolved placeholders leave the cleanup ledger. | `ParsingSeparator` formerly crossed an opaque sibling. `ParsingMemberCleanup/retired` attempted a second removal. `ParsingSeparatorLive` confirms missing instance 2. | Deferred lookup can cross the separator. Table winners do not select annotations. |
+| A7, E10 | The directive reader and `validate` track node and table reservations through parser entry, terminal keys and EOF. Go and Python pass the expected producer prefix status. | Original validation accepted injected node and table directives before JSON and an outstanding directive after the key. `parsing_test.controls` rejects each. | Two producer and two node-kind prefixes explicitly expect exit 100 and require a held reservation. A terminal boundary stops input consumption. |
+| E1, A8, E8 | `parse_operation`, `protocol.shape`, `parse_effect` and `ParsingLive` bind actual `lyd_parse_op` operands, insertion subtree and returned JSON/XML envelope. | All four original runs accepted the two-RPC substitution. Original validation accepted changed modes and a changed late RESTCONF module. `ParsingNeighbors` covers the other parent, a qualified XML name, choice and case, and the active context. | Choice and case are schema-only. Input and output remain distinct. A late failure can return an envelope. |
+| E2, E3, E4 | `check.py` core, Go command replay, `schedule` and `call_history` now enforce one parsing profile. Hashing succeeds on the parent with the new key as source. Registration then fails. | The old checker accepted missing hash calls, a different source, a missing retirement and a false successful add. `ParsingEvidenceMutations` and `TestNativeCursorReports` challenge the profile and summary. | Quiet and unmodified runs provide no instrumented callback history. Their completed states must agree. |
+| E5 | `storage_history`, `registered`, `phases` and `checkParseImage` validate event storage, owners, occurrences, physical links and retained tree edges and colors. | Original checks accepted an empty bucket head, a missing event table and a self-linked root. Controls also replace a retained key occurrence, a serial across a resize and a predecessor at unlink. | Occurrence numbers are local to one allocation history. Peer comparison uses semantic identities. |
+| B1, E6 | `channels`, `check` and `checkParsingOutcome` check command and print status, bytes, diagnostics and logs at the expected phase. | Original predicates accepted a failed print with retained bytes, changed app-tag, changed log path and a failed setup root. The Go generic replay overlay misses the print and diagnostic changes. | Only the existing native source-location normalization applies. The key trace has no print command. |
+| B2 | `nativeReplayCommandEvidence` includes operation parses in the prefix inventory used by paid comparisons. | `ParsingEnvelopeReads` previously failed all eight RESTCONF and NETCONF XML replays at the comparison. Both `equal` and `read-instance` now complete. | The read path uses observed prefix bindings. No public codec changes. |
+| B3, E9 | `validate`, `opaque_bytes`, `phases` and `checkParsingOpaque` cover birth attempts, flags, XML text binding, temporary annotation children, retirement and tag cardinality. | The original accepted a NULL-to-empty prefix change, different temporary value, zero attempt, cleared default and duplicate tag. Controls check tag publication at unlink and retirement of the placeholder table. | Temporary nodes occur only in observed allocation histories. Completed output checks use physical order. |
+| A9, B4, E7 | `nativeRefusalProfile`, `nativeRefusalEvidence` and `setup` require effective context, constructor, removal, record, free and parse commands in every prefix. | The original accepted a copied root without any parsed children in all four runs. `ParsingFailedSetup` fails with the generic profile restored. | This stricter success condition is for admission prefixes. A live negative parse still reports its actual error. |
+| B5 | `parsingScripts`, `parsingOptions`, `requests` and `split_refusal` preserve the final operand and select the schema from the accepted commands. | Restoring `TrimSpace` fails `ParsingRefusalBytes` for CR, space and nonbreaking space. Controls also cover malformed UTF-8 and all five ASCII separators. | Only the final LF frames a line. Comments and the rejected suffix cannot select the schema. |
+| B6, E11 | `request_substitutions`, `byte_arguments`, `ParsingRequestEvidence`, Go raw-argument and framing tests exercise both peers and check exact parse failure, messages and unchanged state. | The old byte sweep accepted substituted successful parses in all 12 executions. A source comparison found no G5 substitution call. The checks include interior spaces, CR, EOF, LF and 1023/1024-byte lines. | Requests after a terminal stop do not execute. The byte probes use ff, fe and c0 80. |
+| B7, E14 | `candidateMatrix` derives physical, bucket, record, destination, path and parse work from the coordinates. It checks refusal independently. | The old reader accepted 0/3/16 and 4097/4097/4097 in place of 102/105/118. `TestNativeCandidateWork` first accepts the re-encoded unchanged report. | 4097 is the first excess visit. The older revisions lack some admission paths. |
+| E13 | `ParsingLive` counts all four executions. `sensitivity.py --parsing` requires the full named inventory and successful package completion. | Selecting only the instrumented quiet JSON leaf originally passed. It now fails in the JSON parent with one execution. Dropping all parsing tests or one leaf, a skip, a build failure and a failed leaf all fail the inventory. | The default producer-only inventory remains available for G4. Standalone partial invocations cannot qualify G5. |
+| A10 follow-up | `candidate_table` validates physical continuations selected by `lyd_find_sibling_first` in the shared comparison walk on both operands and recursive calls. | `ParsingGuards/3` originally stopped abnormally on each build and mode. `ParsingComparisonOrder` also rejects both recursive operand orders that previously exited 0. The probe checks the first and last duplicate. | The walk stops at a different schema. It shares the existing visit limit. |
+| A11 follow-up | `request_contract` matches C constructor sizes, equality modes and incompatible terminal flags. | The original accepted size 3, equality mode 3 and terminal flags 6 and 8. The request controls now reject all four. | Native dispatch already enforced the limits. |
+| Encoding F1 follow-up | Producer schedule and two-key readers now use `read_script` like the main runner. | The original schedule lost a trailing context CR and rejected a comment containing ff. Both inputs now pass on both builds in both modes. | Pure source-code reads retain text mode. |
+| Encoding F2 follow-up | `json_inputs` checks allocation failure through the cJSON allocator and restores the default hooks. | The old first allocation failure reached the dispatch marker. `round8_encoding_test.py` requires exit 91 at each injected position in both builds. | Ordinary syntax errors still go to the native parser for diagnostics. |
+| Evidence follow-ups | `nativeCommandOutput` anchors configured child paths before a directory change. Reuse and schema sweep launchers select the sibling beside the supplied primary. | `TestNativeComparisonDriverRelativeChild` fails with the original child environment. It checks sibling fallback and an explicit comparison path. | ABI and distinct-role checks still resolve actual executables. Explicit missing paths still fail. |
+
+All four new guard suffixes exit 4 with the exact successful prefix on
+each build in each mode. The comparison with the original prefix omits
+only the five new call fields. The 17 earlier refusal cases remain intact.
+The original predicates accepted 22 altered transcripts in a separate
+replay. The revised predicates rejected all 22. A control that compared
+only the first four request fields failed the JSON payload substitution.
+
+### G5 counted work
+
+`TestNativeCandidateWork` compiles the admission probe from `a557da4c`
+and the worktree. Main measures the existing destination walk on the same
+RPC. The new guard checks each physical child once before that walk.
+Both share the 4096-visit limit.
+The probe requires the same admission result and visit count for modes 1 and 5.
+The leader check uses a fixed bit set on those same bucket visits.
+The key case pays one additional visit for its enclosing container
+(45 instead of 44). The comparison walk charges each newly reachable
+continuation through the same candidate traversal. The count 4097 means refusal. Both
+directions of insertion give the same counts with zero admission allocations.
+
+| Children | Extra records | Main visits | G5 visits |
+| ---: | ---: | ---: | ---: |
+| 16 | 0 | 102 | 118 |
+| 64 | 128 | 1030 | 1094 |
+| 256 | 0 | 1542 | 1798 |
+| 256 | 510 | 3074 | 3330 |
+| 253 | 515 | 4096 | 4097 |
+| 1024 | 0 | 4097 | 4097 |
+
+The comparison probe adds a remote schema record to the RPC table.
+Main pays for the buckets and twice the record count. The new walk also
+follows the local duplicate run and any remote continuation. Each extra
+node costs one visit. None of these walks allocate. The probe checks the
+exact allowance and one visit less for each admitted walk.
+It then repeats the schema record once per child. Only the first winner
+starts a continuation. With 16 children and 16 added schema records,
+main uses 132 visits. G5 uses 162 for the first target and 147 for the last.
+
+| Children | Extra full records | Main visits | G5 remote first | G5 remote last |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0 | 68 | 98 | 83 |
+| 64 | 0 | 260 | 386 | 323 |
+| 256 | 0 | 1028 | 1538 | 1283 |
+| 256 | 512 | 3588 | 4097 | 3843 |
+
+`TestNativeParsingWork` compares the G4 sorted producer and a single G5
+parse of the same descending typed values. The control against the original
+G4 file uses a compiler overlay of `a557da4c`. Both G4 measurements match
+after removing an indirect transaction callback. That callback had added
+three allocations per sorted insertion. The regression checks the original
+allocation counts separately from the ticket overhead.
+
+Each pair below shows main / G5 on amd64. G5 funds the reverse ledger,
+undo for retained placements and the physical permutation. The work counter
+includes the final publication. Node construction is outside the sample.
+The additional enrollment check costs one visit and one charge per root
+ticket compared with `524151a4`. Allocation counts are unchanged.
+
+| Input | Visits | Hash charges | Allocations |
+| --- | ---: | ---: | ---: |
+| 64 distinct | 11186 / 12324 | 701020 / 982494 | 1258 / 1635 |
+| 64 modulo 7 | 8930 / 10038 | 685822 / 967266 | 1235 / 1612 |
+| 256 distinct | 48854 / 53598 | 3414430 / 5344838 | 5688 / 7217 |
+| 256 modulo 7 | 38795 / 43359 | 2877303 / 4807531 | 4974 / 6503 |
+
+### Frozen public measurements
+
+The G3 harness measures ordinary public calls. It excludes the private
+parsing model. The fixed baseline and all ceilings remain unchanged.
+The first `measure` run produced candidate `578b5276264b`. The second
+measurement checks the final compiler inputs after the G4 allocation fix.
+Only changed cells appear below. Each pair of totals covers three calls.
+
+| Candidate | Scenario | Baseline bytes / allocations | Measured bytes / allocations |
+| --- | --- | ---: | ---: |
+| `578b5276264b` | `J-bound/rollback-9` | 132400 / 252 | 132352 / 251 |
+| `578b5276264b` | `J-narrow/rollback` | 27976 / 215 | 28024 / 216 |
+| `578b5276264b` | `X-discard/dup` | 5320 / 62 | 5368 / 63 |
+| `c98fe4eaef3e` | `J-bound/rollback-9` | 132400 / 252 | 132416 / 252 |
+
+Both measurements exited 0 with 92 scenarios and 1100 cells each.
+All visits and charges matched. Four cells exceeded their ceilings on the
+first run. On the repeat, only the 16-byte excess shown above remained
+over ceiling. Its cause is unresolved. The repeat candidate SHA-256 is
+`c98fe4eaef3e5bfa658a1f13b39aacc6621b42a6c32dd728a78b84f0db7c771c`.
+Measurement success does not open the public replacement gate.
+
+Before the interruption, the G5 review pass ran the same frozen
+`cost.py measure`. It exited
+0 with 92 scenarios and 1100 cells. Candidate SHA-256 was
+`9463dd96d05796cf0c185b26f5c22edeefa60c9dc1b932513acd2a06098b1b20`.
+Four cells changed against the frozen baseline. The two higher cells
+exceeded their ceilings. All visit and charge cells matched.
+
+| Scenario | Baseline bytes / allocations | Review bytes / allocations | Change over three calls |
+| --- | ---: | ---: | ---: |
+| `J-bound/rollback-9` | 132400 / 252 | 132352 / 251 | −48 / −1 |
+| `J-whole/rollback` | 699928 / 896 | 699976 / 897 | +48 / +1 |
+
+After resumption the first measurement exited 1 in
+`TestNativeRegistrationCost`. The retained output tail did not identify
+the failing subtest. No report was published. The single rerun used the
+same harness with extra failure logging. It exited 0 with 92 scenarios
+and 1100 cells. Candidate SHA-256 was
+`63370d701c3579936374253c8ac3f89657cdebec934b5b9aacfb7b95b4106681`.
+All visit and charge totals matched the frozen baseline. Six allocation
+cells changed. Four exceeded their ceilings.
+
+| Scenario | Baseline bytes / allocations | Final bytes / allocations | Change over three calls |
+| --- | ---: | ---: | ---: |
+| `J-bound/rollback-7` | 81144 / 224 | 81272 / 226 | +128 / +2 |
+| `J-bound/rollback-9` | 132400 / 252 | 132352 / 251 | −48 / −1 |
+| `F-edge/failure-miss` | 15624 / 271 | 15704 / 272 | +80 / +1 |
+
+The source of the allocation variation remains unresolved. The measurement
+does not establish a cost improvement or compliance with all ceilings.

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 r
+term 2 1 a A
+term 3 1 a2 Q
+term 4 1 v 4
+term 5 1 v 8
+parse-op 6 1 5 <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="7"><extra xmlns="urn:m">x</extra></rpc-reply>
+print 1

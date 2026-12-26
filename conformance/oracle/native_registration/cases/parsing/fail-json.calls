@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 r
+term 2 1 a A
+parse-op 6 1 1 {"a2":"Q","v":[4,8,2,6,1],"bad":0}
+print 1

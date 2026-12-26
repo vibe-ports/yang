@@ -191,7 +191,7 @@ RESULTS['read.selection.value']['value'] = opaque_bytes
 RESULTS['read.selection.opaque']['name'] = opaque_name
 
 COMMANDS = frozenset(('new', 'root', 'term', 'list', 'new-path', 'repeat-key', 'key-step', 'frontier', 'opaque', 'opaque-invalid-xml',
-    'any-copy', 'any-text', 'prefix-replace', 'dup', 'dup-to-context', 'unlink', 'attach', 'before', 'detach-siblings', 'change', 'parse',
+    'any-copy', 'any-text', 'prefix-replace', 'dup', 'dup-to-context', 'unlink', 'attach', 'before', 'detach-siblings', 'change', 'parse-op', 'parse',
     'parse-xml', 'context', 'context-keyless', 'child', 'record', 'record-as', 'insert', 'remove',
     'I', 'U', 'free', 'free-root', 'validate', 'check-handle', 'dump', 'find-next-loop', 'schema',
     'instance', 'opaq-find', 'null-reads', 'read-schema', 'read-instance', 'read-value',
@@ -255,10 +255,12 @@ def shape(row, snapshot, read_context):
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}
-        if event in ('new-path', 'repeat-key', 'key-step', 'any-text', 'any-copy', 'prefix-replace'): required['visits'] = int
+        if event in ('new-path', 'repeat-key', 'key-step', 'parse-op', 'any-text', 'any-copy', 'prefix-replace'): required['visits'] = int
         if event == 'any.cleared':
             required.update(input_value=opaque_bytes, input_hints=int, input_generation=int)
         if event == 'prefix.compare': required['options'] = int
+        if event == 'parse-op':
+            required.update(dict.fromkeys(('parse_parent', 'parse_context', 'parse_format', 'parse_type', 'parse_options'), int))
         if read_context: required['modules'] = array(module)
         else: optional['modules'] = array(module)
         record(row, required, optional)

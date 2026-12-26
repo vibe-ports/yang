@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: BSD-3-Clause
+parse-xml 1 <c xmlns="urn:m"><u>A</u><w>W</w><u>B</u><p>P</p><v>4</v><v>8</v><v>2</v></c>
+print 1
