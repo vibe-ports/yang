@@ -99,7 +99,7 @@ def copy_leaves():
 
 def parsing_leaves():
     live = ('json xml rest-json rest-xml netconf netconf-opaque netconf-ok netconf-error fail-rest fail-json fail-xml '
-            'ordered opaque forward backward partial key').split()
+            'ordered opaque forward backward partial key key-pattern').split()
     comments = 'reply only late-error late-table late-plain late-opaque before-close nested after-enrollment'.split()
     return {f'{test}/{case}/{role}/{mode}'
             for test, cases, verbose in (('TestNativeParsingLive', live, True),

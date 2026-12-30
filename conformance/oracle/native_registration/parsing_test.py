@@ -31,14 +31,14 @@ EXPECTED = {
     'forward': (ANNOTATED, 5, None), 'backward': (ANNOTATED, 5, None),
     'partial': ('{"m:c":{"p":"P","q":"Q","ll":["KpfzBg=="],"z":"Z","@z":{"m:tag":"end"}}}', 3, None),
     'fail-json': (SURVIVORS, 6, 3), 'fail-rest': (SURVIVORS, 6, 3),
-    'fail-xml': ('{"m:r":{"a":"A"}}', 1, 3), 'key': (None, 6, 45),
+    'fail-xml': ('{"m:r":{"a":"A"}}', 1, 3), 'key': (None, 6, 45), 'key-pattern': (None, 5, 45),
 }
 
 
 # The five bootstrap allocations precede every fixture. The helpers below
 # expand each native call to both phases, even inside resize and cleanup.
 MODES = {'json': 1, 'xml': 2, 'rest-json': 3, 'rest-xml': 4, **dict.fromkeys(REPLY_CHILDREN, 5),
-         'fail-json': 1, 'fail-xml': 2, 'fail-rest': 3, 'key': 6}
+         'fail-json': 1, 'fail-xml': 2, 'fail-rest': 3, 'key': 6, 'key-pattern': 6}
 
 
 def build(first, *order):
@@ -60,6 +60,8 @@ def schedule(case):
     grow = insert(resize(6))
     promote = remove() + insert()
     duplicate = insert(rc=4)
+    if case == 'key-pattern':
+        return [('node.free', 12, 0, 7)]
     if case == 'key':
         return (last(12, 10, 11) + call('producer.hash', 10, 12) +
                 register(10, add(10, grow + duplicate, 6), 6))
@@ -126,6 +128,8 @@ def call_history(case, trace, hooks):
 
 def channels(case, row, phase):
     errors = []
+    if case == 'key-pattern':
+        errors.append((7, 2, 1, 'Unsatisfied pattern - "B" does not match "A".', {'path': encoded("/m:c/l[k='A']/k")}))
     if case.startswith('fail-') and phase:
         errors.append((7, 1, 1, 'Node "bad" not found as a child of "r" node.', {'path': encoded('/m:r')}))
     if case in ('key', 'partial') and phase:
@@ -203,7 +207,7 @@ def registered(case, nodes, root, previous):
     """Check the complete multiset at stable insertion and removal points."""
     table = nodes[root]['table']
     kids = children(nodes, root)
-    if case == 'key':
+    if MODES.get(case) == 6:
         # The old hash and schema records remain after the new full hash
         # is inserted. The duplicate schema insertion fails.
         old = previous['nodes'][root-1]['table']
@@ -248,6 +252,10 @@ def phases(case, trace, previous):
             assert not r['output_handle'] and not r['output_generation'] and r['bindings'] == previous['bindings']
         channels(case, r, phase)
         retained = storage_history(r, retained)
+        if case == 'key-pattern':
+            assert r['nodes'][:previous['node_count']] == previous['nodes'] and r['tables'] == previous['tables']
+            assert r['node_count'] == previous['node_count'] + (r['allocation_scope'] == 'every-allocation')
+            assert all(not n['alive'] for n in r['nodes'][previous['node_count']:])
         if event == 'lyht_resize.before':
             assert resizing is None
             resizing = retained
@@ -433,7 +441,7 @@ def check(case, rows, hooks, script):
     fields = req[op-1]
     expected, used, visits = EXPECTED[case]
     assert final.get('visits') == visits
-    assert final['rc'] == (7 if case.startswith('fail-') or case == 'key' else 0)
+    assert final['rc'] == (7 if case.startswith('fail-') or MODES.get(case) == 6 else 0)
     assert [(r['rc'], r.get('json')) for r in rows if r['event'] == 'public.result'] == (
         [(0, encoded(expected))] if expected else [])
     prefix = '\n'.join(' '.join(f) for f in req[:op-1])
@@ -454,9 +462,10 @@ def check(case, rows, hooks, script):
             reply_tree(case, nodes, root)
         root, = (b['generation'] for b in earlier[-1]['bindings'] if b['handle'] == int(fields[2]))
         assert final['parse_parent'] == root
-        if case == 'key':
+        if MODES[case] == 6:
             keys = children(nodes, root)
-            assert [nodes[k]['value'] for k in keys] == [encoded('A'), encoded('B')]
+            values = ['A'] if case == 'key-pattern' else ['A', 'B']
+            assert [nodes[k]['value'] for k in keys] == list(map(encoded, values))
             assert all(nodes[k]['key'] for k in keys)
             root = nodes[root]['parent']
     else:
@@ -531,7 +540,7 @@ def controls(case, script, rows, hooks):
     for r in rows:
         if r['event'] in COMMANDS:
             change(r, rc=0 if r['rc'] else 1)
-    if case != 'key':
+    if MODES.get(case) != 6:
         for value in (None, '', '00'):
             altered = deepcopy(rows)
             for r in altered:
@@ -582,6 +591,13 @@ def controls(case, script, rows, hooks):
             nodes[info['first']-1]['opaque_value'] = encoded('changed')
             change(final, nodes=nodes)
     trace = [r for r in rows if r['operation'] == final['operation'] and r is not final]
+    if case == 'key-pattern':
+        rejects(validate, script, rows[:-1] + [final | dict(diagnostics=[], logs=[])])
+        nodes = deepcopy(final['nodes'])
+        nodes[10]['value'] = encoded('B')
+        rejects(validate, script, rows[:-1] + [final | dict(nodes=nodes)])
+        if hooks:
+            change(trace[0], rc=0)
     if not hooks:
         rejects(call_history, case, [dict(event='lyd_insert_hash.after', node_generation=6, source_generation=0, rc=0)], False)
         return

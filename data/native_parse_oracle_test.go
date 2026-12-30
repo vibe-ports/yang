@@ -298,7 +298,7 @@ func TestNativeParsingLive(t *testing.T) {
 		{"fail-json", "A", "Q48261", true}, {"fail-xml", "A", "Q48261", true},
 		{"ordered", "", "P4321", false}, {"opaque", "", "AWBP482", false},
 		{"forward", "", "@@P246", false}, {"backward", "", "P246", false},
-		{"partial", "", "@PQKZ", false}, {"key", "", "B", true},
+		{"partial", "", "@PQKZ", false}, {"key", "", "B", true}, {"key-pattern", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			script := nativeParsingInput(t, tc.name)
@@ -324,8 +324,8 @@ func TestNativeParsingLive(t *testing.T) {
 					t.Fatalf("parse RC %v", final.RC)
 				}
 				checkParsingOutcome(t, tc.name, rows, final, hooks)
-				if tc.name == "key" {
-					checkParsingKey(t, final)
+				if tc.name == "key" || tc.name == "key-pattern" {
+					checkParsingKey(t, final, tc.name == "key-pattern")
 					return
 				}
 				root := cursorNumber(final.raw, "output_generation")
@@ -469,7 +469,7 @@ func TestNativeParsingLive(t *testing.T) {
 	}
 }
 
-func checkParsingKey(t *testing.T, final nativeDriverResult) {
+func checkParsingKey(t *testing.T, final nativeDriverResult, rejected bool) {
 	t.Helper()
 	q, _, s := parseProbe(t, 6)
 	q.add(1, s[0], "P")
@@ -478,8 +478,25 @@ func checkParsingKey(t *testing.T, final nativeDriverResult) {
 	list := q.add(4, s[5], "A")
 	a := q.makeNode(5, s[5].Keys[0], "A")
 	nativeModelLink(list, a)
-	b := q.makeNode(6, s[5].Keys[0], "B")
 	p := newParseTicket(q, list)
+	parent := cursorNumber(final.raw, "parse_parent")
+	raw := nativeEvidenceArray(final.raw["nodes"])
+	item := raw[parent-1].(map[string]any)
+	if rejected {
+		// The native parser rejects B before it supplies a typed insertion.
+		invalid := errors.New("unsatisfied pattern")
+		err := p.parse(nil, func() error { return invalid })
+		if !errors.Is(err, invalid) || p.refused != 0 || p.parentRC != nativeOK || a.next != nil {
+			t.Fatalf("key validation: %v rc %d", err, p.parentRC)
+		}
+		key := parsingLink(t, raw, item, "first")
+		if item["first"] != item["tail"] || key["key"] != true || key["value"] != "41" || key["parent"] != item["generation"] {
+			t.Fatal("expected only the original key A")
+		}
+		checkParseImage(t, q, final, cursorNumber(item, "parent"), map[int]*Node{})
+		return
+	}
+	b := q.makeNode(6, s[5].Keys[0], "B")
 	late := errors.New("missing operation")
 	err := p.parse(nil, func() error {
 		if err := p.nodeInsert(b, nil, false, false, nil); err != nil {
@@ -493,9 +510,6 @@ func checkParsingKey(t *testing.T, final nativeDriverResult) {
 	if !errors.Is(err, late) || p.refused != 1 || p.parentRC != nativeInternal || a.next != b || b.parent != list {
 		t.Fatalf("attached key cleanup: %v rc %d", err, p.parentRC)
 	}
-	parent := cursorNumber(final.raw, "parse_parent")
-	raw := nativeEvidenceArray(final.raw["nodes"])
-	item := raw[parent-1].(map[string]any)
 	for _, edge := range []string{"first", "tail"} {
 		k := raw[cursorNumber(item, edge)-1].(map[string]any)
 		want := "41"
@@ -678,7 +692,7 @@ func checkParsingOutcome(t *testing.T, name string, rows []nativeDriverResult, f
 			}
 		}
 	}
-	if printed != (name != "key") {
+	if _, wantPrint := prints[name]; printed != wantPrint {
 		t.Fatal("wrong print count")
 	}
 	if hooks && strings.HasPrefix(name, "fail-") {
@@ -692,7 +706,7 @@ func checkParsingOutcome(t *testing.T, name string, rows []nativeDriverResult, f
 	}
 	var codes []int
 	switch name {
-	case "fail-json", "fail-rest", "fail-xml":
+	case "fail-json", "fail-rest", "fail-xml", "key-pattern":
 		codes = []int{7}
 	case "key":
 		codes = []int{6, 7, 3}
@@ -713,19 +727,24 @@ func checkParsingOutcome(t *testing.T, name string, rows []nativeDriverResult, f
 			ctx, line := 2, 0
 			if code == 7 {
 				line = 1
-				if name != "key" {
+				if name != "key" && name != "key-pattern" {
 					ctx = 1
 				}
 			}
 			if channel == "logs" && (cursorNumber(item, "level") != 0 || cursorNumber(item, "line") != line || item["schema_path"] != nil) ||
 				channel == "diagnostics" && cursorNumber(item, "context_generation") != ctx ||
-				ctx == 2 && item["path"] != nil {
+				ctx == 2 && name != "key-pattern" && item["path"] != nil {
 				t.Fatalf("wrong %s provenance %d", channel, i)
 			}
 			switch code {
 			case 7:
 				want := "Missing the operation node."
-				if name != "key" {
+				if name == "key-pattern" {
+					want = `Unsatisfied pattern - "B" does not match "A".`
+					if item["path"] != hex.EncodeToString([]byte("/m:c/l[k='A']/k")) {
+						t.Fatal("key validation path")
+					}
+				} else if name != "key" {
 					want = "Node \"bad\" not found as a child of \"r\" node."
 					if item["path"] != "2f6d3a72" {
 						t.Fatal("operation path")
@@ -806,7 +825,7 @@ func TestNativeParsingUnfinishedLive(t *testing.T) {
 }
 
 func TestNativeParsingEvidenceMutations(t *testing.T) {
-	for _, name := range []string{"forward", "key", "fail-rest", "rest-xml", "partial", "json"} {
+	for _, name := range []string{"forward", "key", "key-pattern", "fail-rest", "rest-xml", "partial", "json"} {
 		t.Run(name, func(t *testing.T) {
 			script := nativeParsingInput(t, name)
 			rows := nativeDriverReplayPath(t, script, "", true, os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"))
@@ -828,6 +847,12 @@ func TestNativeParsingEvidenceMutations(t *testing.T) {
 				case "key":
 					if r["event"] == "producer.hash.before" && r["operation"] == float64(7) {
 						r["source_generation"] = float64(11)
+						changed = true
+					}
+				case "key-pattern":
+					if r["event"] == "parse-op" {
+						parent := parsingLink(t, nativeEvidenceArray(r["nodes"]), r, "parse_parent")
+						parent["hash"] = float64(807157149) // The hash after inserting B.
 						changed = true
 					}
 				case "partial":
@@ -1004,6 +1029,8 @@ func TestNativeParsingNeighbors(t *testing.T) {
 	})
 	for name, script := range map[string]string{
 		"multiple-errors": reply,
+		"constrained-output": "context module m {yang-version 1.1;namespace urn:m;prefix m;rpc r {output {leaf o {type string {pattern 'A';}}}}}\n" +
+			opening + `<o xmlns="urn:m">B</o></rpc-reply>` + "\n",
 		"mixed-output":    opening + `<z:extra xmlns:z="urn:m"><c xmlns="urn:m"><p>P</p></c></z:extra><o xmlns="urn:m">O</o></rpc-reply>` + "\n",
 		"prefixed":        "root 1 r\nparse-op 2 1 4 <!-- <input/> --><x:input xmlns:x=\"urn:m\"><a xmlns=\"urn:m\">A</a></x:input>\n",
 		"limit-ok":        "root 1 r\n" + long + "\n",
@@ -1022,6 +1049,16 @@ func TestNativeParsingNeighbors(t *testing.T) {
 				r := rows[len(rows)-1]
 				if r.Event != "parse-op" || r.RC != nativeOK {
 					t.Fatal("valid neighbor refused")
+				}
+				if name == "constrained-output" {
+					// lydxml_data_check_opaq falls back to opaque XML for an invalid output term.
+					nodes := nativeEvidenceArray(r.raw["nodes"])
+					rpc := parsingLink(t, nodes, r.raw, "parse_parent")
+					output := parsingLink(t, nodes, rpc, "first")
+					if rpc["first"] != rpc["tail"] || output["schema_identity"] != nil || output["opaque_name"] != "6f" ||
+						output["opaque_value"] != "42" || output["prefix_bound"] != true || len(nativeEvidenceArray(r.raw["diagnostics"])) != 0 {
+						t.Fatal("expected opaque output o with value B")
+					}
 				}
 				if name == "multiple-errors" {
 					nodes := nativeEvidenceArray(r.raw["nodes"])

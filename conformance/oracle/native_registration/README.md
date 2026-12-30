@@ -3572,8 +3572,16 @@ All cases below are deterministic live requests in `cases/parsing/`.
 | `partial` | The build stops with LY_EINT after three registrations. JSON still attaches the tag to the unregistered z and returns success. |
 | `fail-json`, `fail-rest`, `fail-xml` | All report LY_EVALID at `/m:r`. JSON removes 1 and Q, leaving 2, 4, 6 and 8. XML removes 1, 6, 2, 8, 4 and Q. RESTCONF retains the input envelope. |
 | `key` | Hashing the saved parent succeeds. Registration of that parent returns LY_EINT. Parsing returns LY_EVALID. Cleanup logs LY_EINVAL and retains both attached keys. |
+| `key-pattern` | The pattern accepts A and rejects B. Parsing returns LY_EVALID at `/m:c/l[k='A']/k` before insertion. A remains the only key. The list hash and all five table records stay unchanged. |
 | `refuse` | Each of 17 rejected suffixes exits 4 after a successful prefix. Both modes of both builds reproduce the exact prefix bytes. |
 | `guards` | Four more suffixes cover a second sorting leader, operation ancestry, key syntax after a free and a remote duplicate continuation. |
+
+In mode 6, `lydxml_subtree_term` calls `lyd_parser_create_term` before
+`lyd_parser_node_insert` (`parser_xml.c:757-810`). The two key cases
+return the same status. The checker distinguishes them by the physical
+children, diagnostics and retained state. For a rejected B, the instrumented
+build records one dead allocation in both modes. Only its events run
+reports `node.free`. The unmodified build sees no new allocation.
 
 The ticket enrolls the existing parent before a Reader can run. Sorted
 neighbours determine registration immediately. The append-order slots have
@@ -3607,6 +3615,9 @@ Q and A. The retained tree and table still reference 2.
 For mode 5, `lydxml_env_netconf_reply` keeps a single ok or a sequence
 of rpc-error elements under rpc-reply (`parser_xml.c:1370-1448`).
 The same function clears STRICT and enables OPAQ for output data.
+`TestNativeParsingNeighbors/constrained-output` checks that
+`lydxml_data_check_opaq` falls back to opaque XML for an output leaf
+whose value fails its pattern (`parser_xml.c:411-470`).
 The validator checks the output branch for schema-backed RPC children.
 It checks XML bindings for opaque children. The mixed-output control
 checks a typed sibling and schema data below a prefixed opaque child.
@@ -3621,12 +3632,12 @@ that accepts mode 7 fails the first refusal in both builds and both modes.
 Separate compiler overlays omit opaque placement, use appended neighbours,
 select annotations by table winner or omit reverse cleanup. Each makes its
 corresponding Go regression fail. The event checker removes each
-of the 1098 observations in turn and requires rejection. Only an
+of the 1099 observations in turn and requires rejection. Only an
 instrumented events run can supply those callbacks.
 
 Feed the complete Go JSON stream to `python3 sensitivity.py --parsing`
 from this directory. The inventory requires 212 producer leaves,
-124 copy leaves and 188 parsing leaves. The parsing tests cover 68 live
+124 copy leaves and 192 parsing leaves. The parsing tests cover 72 live
 runs, 36 XML comment runs, 68 refusal runs and 16 guard runs. The checker rejects skips and
 incomplete packages.
 Use the same inventory with both driver variables and with only the

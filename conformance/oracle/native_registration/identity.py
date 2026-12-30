@@ -1179,6 +1179,7 @@ def parse_effect(fields, row, old, bindings, nodes, schemas):
     assert n['nodetype'] == (16 if mode == 6 else 256) and n['context'], 'wrong parse parent'
     assert (row['parse_parent'], row['parse_context'], row['parse_format'], row['parse_type'], row['parse_options']) == (
         parent, desc['context'], 2 if mode in (1, 3) else 1, {3: 7, 4: 7, 5: 6}.get(mode, 1), 0x20000), 'wrong parse entry'
+    rejected_key = False
     if mode == 6:
         assert row['rc'] == 7 and n['parent'] and old[n['parent']]['nodetype'] == 1
         g, remaining = parent, 4096
@@ -1194,10 +1195,24 @@ def parse_effect(fields, row, old, bindings, nodes, schemas):
             else:
                 assert not branch_parent(sn)
             g = owner
+        before = children(old, parent)
         keys = children(nodes, parent)
-        assert len(keys) >= 2 and nodes[keys[0]]['key'] and nodes[keys[1]]['key']
-        assert keys[0] == n['first'] and nodes[keys[0]]['schema_identity'] == nodes[keys[1]]['schema_identity']
-        assert nodes[keys[1]]['value'] == argument('B') and keys[1] not in old
+        assert before and old[before[0]]['key'] and old[before[0]]['schema'] == argument('k')
+        # lydxml_subtree_term creates and validates the term before insertion.
+        # Both a rejected value and a later missing operation return LY_EVALID.
+        rejected_key = len(keys) == len(before)
+        if rejected_key:
+            assert len(row['diagnostics']) == 1, 'expected one key validation error'
+            diagnostic = row['diagnostics'][0]
+            assert diagnostic['code'] == 7 and diagnostic['context_generation'] == desc['context']
+            assert diagnostic['path'].endswith(argument('/k')), 'missing key validation path'
+            assert row['logs'] == [dict(code=7, level=0, line=1, msg=diagnostic['msg'], path=diagnostic['path'])]
+            assert len(nodes) == len(old) + (row['allocation_scope'] == 'every-allocation')
+        else:
+            assert len(keys) == len(before) + 1 and keys[0] == before[0]
+            assert nodes[keys[0]]['key'] and nodes[keys[1]]['key'] and keys[1] not in old
+            assert nodes[keys[0]]['schema_identity'] == nodes[keys[1]]['schema_identity']
+            assert nodes[keys[1]]['value'] == argument('B')
     else:
         assert not n['parent'], 'not an RPC root'
     out = row['output_generation']
@@ -1233,7 +1248,7 @@ def parse_effect(fields, row, old, bindings, nodes, schemas):
     affected = {parent}
     if mode == 6:
         affected.add(n['parent'])
-        affected.update(children(old, parent))
+        affected.update(before)
     else:
         pending = [parent]
         while pending:
@@ -1257,9 +1272,9 @@ def parse_effect(fields, row, old, bindings, nodes, schemas):
                         assert sid not in winners and x['generation'] == leaders[sid][0], 'competing parse leader'
                         winners.add(sid)
                 assert winners == leaders.keys(), 'missing parse leader'
-    # With ok or rpc-error, libyang parses no data into the RPC. All
-    # previous nodes must stay unchanged, including the RPC subtree.
-    unchanged = old if envelope_only else old.keys() - affected
+    # Neither a rejected key nor an ok/rpc-error reply can change the
+    # original subtree, including its table and occurrence identities.
+    unchanged = old if envelope_only or rejected_key else old.keys() - affected
     for g in unchanged:
         assert old[g] == nodes[g], 'unrelated parse mutation'
     reachable = set()
