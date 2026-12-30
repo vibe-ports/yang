@@ -14,9 +14,9 @@ import (
 )
 
 // A ticket belongs to one existing G1 sibling set. The controlled streams
-// supply typed nodes, opaque anchors and JSON member boundaries. Links are
-// the native frontier. A pending run has a separate append-order slot for
-// each instance until a reader requests publication.
+// supply typed nodes, opaque anchors, XML closing tags and JSON member
+// boundaries. Links are the native frontier. A pending run has a separate
+// append-order slot for each instance until a reader requests publication.
 type parseTicket struct {
 	*producerUnit
 	parent       *nativeChild
@@ -283,8 +283,9 @@ func (p *parseTicket) appendSorted(n *nativeChild, d *dirtyOrder) error {
 
 // lyd_parser_node_insert. The incoming node is already typed. A missing
 // list key postpones attachment. An XML anchor identifies a physical opaque
-// sibling. Only the last node of each JSON member enters the parsed set.
-func (p *parseTicket) nodeInsert(n, anchor *nativeChild, ordered, memberEnd bool, subtree *nativeTable) (err error) {
+// sibling. jsonEnd completes a JSON member. XML helpers keep ownership
+// of the inserted node until they reach its closing tag (xmlClose).
+func (p *parseTicket) nodeInsert(n, anchor *nativeChild, ordered, jsonEnd bool, subtree *nativeTable) (err error) {
 	if err = p.h.pay(1); err != nil {
 		return err
 	}
@@ -329,11 +330,11 @@ func (p *parseTicket) nodeInsert(n, anchor *nativeChild, ordered, memberEnd bool
 		p.subtrees[subtree] = n
 	}
 	var entry *parsedEntry
-	if memberEnd {
-		if err = p.h.alloc(uint64(unsafe.Sizeof(parsedEntry{})), 1); err != nil {
+	if jsonEnd {
+		entry, err = p.newParsedEntry(n, subtree)
+		if err != nil {
 			return err
 		}
-		entry = &parsedEntry{prev: p.parsed, child: n, subtree: subtree}
 		if sn == nil {
 			if err = p.h.alloc(256, 2); err != nil {
 				return err
@@ -354,8 +355,8 @@ func (p *parseTicket) nodeInsert(n, anchor *nativeChild, ordered, memberEnd bool
 			p.parsed = entry
 			p.current = parsedEntry{}
 		default:
-			// lydjson_subtree_r replaces its local node only after a
-			// successful conversion. Earlier array instances stay linked.
+			// An XML helper frees this node on failure. In a JSON array
+			// each successful conversion replaces the previous instance.
 			p.current = parsedEntry{child: n, subtree: subtree}
 		}
 	}()
@@ -401,6 +402,33 @@ func (p *parseTicket) nodeInsert(n, anchor *nativeChild, ordered, memberEnd bool
 	// link captured the parent. A different schema leaves this run intact.
 	p.parent.retained = d
 	return nil
+}
+
+// In lydxml_subtree_r (parser_xml.c:1107-1139) the subtree helper has
+// returned. Failure advancing past the close frees only metadata and
+// attributes. The linked node belongs to neither cleanup path.
+func (p *parseTicket) xmlClose(nextErr error) error {
+	if !p.running || p.current.child == nil {
+		return errInProgress
+	}
+	closed := p.current
+	p.current = parsedEntry{}
+	if nextErr != nil {
+		return nextErr
+	}
+	entry, err := p.newParsedEntry(closed.child, closed.subtree)
+	if err != nil {
+		return err
+	}
+	p.parsed = entry
+	return nil
+}
+
+func (p *parseTicket) newParsedEntry(n *nativeChild, subtree *nativeTable) (*parsedEntry, error) {
+	if err := p.h.alloc(uint64(unsafe.Sizeof(parsedEntry{})), 1); err != nil {
+		return nil, err
+	}
+	return &parsedEntry{prev: p.parsed, child: n, subtree: subtree}, nil
 }
 
 // lydjson_parse_attribute and lydjson_metadata_finish select by physical
@@ -612,8 +640,8 @@ func (p *parseTicket) parse(reader io.Reader, body func() error) (result error) 
 		p.h.ctx = context.WithoutCancel(saved)
 		p.publishDirty()
 		if sealed != nil {
-			// Free the unfinished member first, then completed members
-			// in reverse order. Resolved placeholders already retired.
+			// Free a failed JSON member or XML subtree helper's node
+			// first, then completed entries in reverse order.
 			p.current.prev = p.parsed
 			for e := &p.current; e != nil; e = e.prev {
 				if e.child == nil {

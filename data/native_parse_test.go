@@ -31,10 +31,10 @@ func TestNativeParsingImmediate(t *testing.T) {
 	b := q.makeNode(3, nil, "")
 	z := q.makeNode(4, nil, "")
 	if err := p.parse(nil, func() error {
-		if err := p.nodeInsert(l, nil, false, true, nil); err != nil {
+		if err := p.nodeInsert(l, nil, false, false, nil); err != nil {
 			return err
 		}
-		if p.parsed != nil || l.parent != nil || p.parent.node.flags&FlagDefault == 0 {
+		if p.current.child != nil || p.parsed != nil || l.parent != nil || p.parent.node.flags&FlagDefault == 0 {
 			t.Fatal("published incomplete key")
 		}
 		// Supply the detached list with its complete key prefix.
@@ -42,12 +42,22 @@ func TestNativeParsingImmediate(t *testing.T) {
 			return err
 		}
 		nativeModelLink(l, nativeModelNode(t, p.h, s[5].Keys[0], "A"))
-		for _, x := range []*nativeChild{l, l, a, b} {
-			if err := p.nodeInsert(x, nil, false, true, nil); err != nil {
+		// lydxml_subtree_inner retries insertion after each child.
+		if err := p.nodeInsert(l, nil, false, false, nil); err != nil {
+			return err
+		}
+		for _, x := range []*nativeChild{l, a, b} {
+			if err := p.nodeInsert(x, nil, false, false, nil); err != nil {
+				return err
+			}
+			if err := p.xmlClose(nil); err != nil {
 				return err
 			}
 		}
-		return p.nodeInsert(z, a, false, true, nil)
+		if err := p.nodeInsert(z, a, false, false, nil); err != nil {
+			return err
+		}
+		return p.xmlClose(nil)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +285,7 @@ func TestNativeParsingWork(t *testing.T) {
 					visits          int64
 					charged, allocs uint64
 				}
-				measure := func(ticket bool) cost {
+				measure := func(path string) cost {
 					q, p, s := parseProbe(t, n)
 					nodes := make([]*nativeChild, n)
 					for i := range nodes {
@@ -295,11 +305,16 @@ func TestNativeParsingWork(t *testing.T) {
 						}
 						w.Store(0)
 						w.hashUsed = 0
-						if ticket {
+						if path != "main" {
 							if err := p.parse(nil, func() error {
 								for _, x := range nodes {
-									if err := p.nodeInsert(x, nil, false, true, nil); err != nil {
+									if err := p.nodeInsert(x, nil, false, path == "json", nil); err != nil {
 										return err
+									}
+									if path == "xml" {
+										if err := p.xmlClose(nil); err != nil {
+											return err
+										}
 									}
 								}
 								return nil
@@ -323,9 +338,9 @@ func TestNativeParsingWork(t *testing.T) {
 					}
 					return cost{w.Load(), w.hashUsed, uint64(a)}
 				}
-				main, head := measure(false), measure(true)
-				t.Logf("G4 %+v G5 %+v", main, head)
-				// origin/main (a557da4c), identical input and construction.
+				main, head, xml := measure("main"), measure("json"), measure("xml")
+				t.Logf("G4 %+v G5 JSON %+v XML %+v", main, head, xml)
+				// origin/main (4a20f8e), identical input and construction.
 				// Keep the unparsed producer path free of per-insert
 				// callback allocation. Allow a small batch variation.
 				baseline := map[[2]int]uint64{{64, 0}: 1258, {64, 7}: 1235, {256, 0}: 5688, {256, 7}: 4974}
@@ -334,6 +349,9 @@ func TestNativeParsingWork(t *testing.T) {
 				}
 				if head.visits > main.visits+int64(40*n) || head.charged > main.charged+size*16384 || head.allocs > main.allocs+15*size || main == head {
 					t.Fatal("parse work outside bound")
+				}
+				if xml.visits != head.visits || xml.charged != head.charged || xml.allocs > head.allocs+size/2 {
+					t.Fatal("separate XML enrollment changed work for completed nodes")
 				}
 			})
 		}
@@ -450,15 +468,18 @@ func TestNativeParsingMemberCleanup(t *testing.T) {
 					}
 					return bad
 				}
-				if err := p.nodeInsert(q.makeNode(1, s[0], "P"), nil, false, true, nil); err != nil {
-					return err
-				}
+				prefix := q.makeNode(1, s[0], "P")
 				first, second = q.makeNode(2, s[3], "4"), q.makeNode(3, s[3], "8")
-				if err := p.nodeInsert(first, nil, false, tc == "xml", nil); err != nil {
-					return err
-				}
-				if err := p.nodeInsert(second, nil, false, tc == "xml" || tc == "completed", nil); err != nil {
-					return err
+				for _, x := range []*nativeChild{prefix, first, second} {
+					jsonEnd := tc != "xml" && (x == prefix || tc == "completed" && x == second)
+					if err := p.nodeInsert(x, nil, false, jsonEnd, nil); err != nil {
+						return err
+					}
+					if tc == "xml" {
+						if err := p.xmlClose(nil); err != nil {
+							return err
+						}
+					}
 				}
 				return bad
 			})
@@ -474,6 +495,63 @@ func TestNativeParsingMemberCleanup(t *testing.T) {
 				}
 			} else if q.parent.first != first || first.next != nil || second.parent != nil {
 				t.Fatal("current JSON node survived failure")
+			}
+		})
+	}
+}
+
+func TestNativeParsingXMLDisposition(t *testing.T) {
+	for _, stage := range []string{"helper", "advance", "next-element", "budget"} {
+		t.Run(stage, func(t *testing.T) {
+			q, p, _ := parseProbe(t, 2)
+			first, current := q.makeNode(1, nil, ""), q.makeNode(2, nil, "")
+			prior := &nativeTable{owner: q.h, present: true}
+			subtree := &nativeTable{owner: q.h, present: true}
+			bad := errors.New("XML failure")
+			err := p.parse(nil, func() error {
+				if err := p.nodeInsert(first, nil, false, false, prior); err != nil {
+					return err
+				}
+				if err := p.xmlClose(nil); err != nil {
+					return err
+				}
+				if err := p.nodeInsert(current, nil, false, false, subtree); err != nil {
+					return err
+				}
+				if p.parsed == nil || p.parsed.child != first || p.current.child != current {
+					t.Fatal("premature XML enrollment")
+				}
+				switch stage {
+				case "helper":
+					return bad
+				case "advance":
+					return p.xmlClose(bad)
+				case "budget":
+					p.h.work.hashLimit = p.h.work.hashUsed
+				}
+				if err := p.xmlClose(nil); err != nil {
+					return err
+				}
+				return bad
+			})
+			if p.parsed != nil || p.current.child != nil || p.subtrees != nil || p.opaque != nil || first.parent != nil {
+				t.Fatal("retained XML cleanup state")
+			}
+			if stage == "budget" {
+				if !errors.Is(err, yang.ErrBudget) || !prior.present || !subtree.present || q.parent.first != nil || current.parent != nil {
+					t.Fatalf("XML enrollment rollback: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, bad) || prior.present || subtree.present != (stage == "advance") {
+				t.Fatalf("wrong XML subtree disposal: %v", err)
+			}
+			if stage == "advance" {
+				if !slices.Equal(q.order(), []*Node{current.node}) {
+					t.Fatal("lost closed XML node")
+				}
+			} else if q.parent.first != nil || current.parent != nil {
+				t.Fatal("unreleased XML node")
 			}
 		})
 	}

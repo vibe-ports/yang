@@ -184,8 +184,11 @@ func checkParseImage(t *testing.T, q *producerProbe, row nativeDriverResult, roo
 		ids[g] = n
 		prev, g = g, cursorNumber(item, "next")
 	}
-	if g != 0 || prev != last || cursorNumber(parent, "flags") != int(q.parent.node.flags) {
-		t.Fatalf("native head, tail or parent flags at %s", row.Event)
+	if g != 0 {
+		t.Fatalf("native child generation %d missing from Go at %s", g, row.Event)
+	}
+	if prev != last || cursorNumber(parent, "flags") != int(q.parent.node.flags) {
+		t.Fatalf("native tail or parent flags at %s", row.Event)
 	}
 	if d := q.parent.retained; d != nil {
 		var leader *Node
@@ -250,6 +253,30 @@ func checkParseImage(t *testing.T, q *producerProbe, row nativeDriverResult, roo
 	if !reflect.DeepEqual(want, table.nativeImage) {
 		t.Fatalf("%s native %+v Go %+v", row.Event, table.nativeImage, want)
 	}
+}
+
+// A nested failure can produce callbacks for the children of an opaque
+// element. Only direct insertions belong to this ticket.
+func parseInsertions(t *testing.T, rows []nativeDriverResult, final nativeDriverResult, root int, hooks bool, want int) []nativeDriverResult {
+	t.Helper()
+	if !hooks {
+		return nil
+	}
+	var steps []nativeDriverResult
+	for _, r := range rows {
+		if r.Operation != final.Operation || r.Event != "lyd_insert_hash.after" {
+			continue
+		}
+		g := cursorNumber(r.raw, "node_generation")
+		item := nativeEvidenceArray(r.raw["nodes"])[g-1].(map[string]any)
+		if cursorNumber(item, "parent") == root {
+			steps = append(steps, r)
+		}
+	}
+	if len(steps) != want {
+		t.Fatalf("got %d insertions, want %d", len(steps), want)
+	}
+	return steps
 }
 
 const parsingModule = `module m {yang-version 1.1; namespace urn:m; prefix m;
@@ -352,23 +379,11 @@ func TestNativeParsingLive(t *testing.T) {
 					t.Fatal(err)
 				}
 				ids := map[int]*Node{}
-				var steps []nativeDriverResult
-				for _, r := range rows {
-					if r.Operation != final.Operation || r.Event != "lyd_insert_hash.after" {
-						continue
-					}
-					g := cursorNumber(r.raw, "node_generation")
-					item := nativeEvidenceArray(r.raw["nodes"])[g-1].(map[string]any)
-					if cursorNumber(item, "parent") == root {
-						steps = append(steps, r)
-					}
-				}
-				if hooks && len(steps) != len(tc.incoming) {
-					t.Fatalf("got %d insertions", len(steps))
-				}
+				steps := parseInsertions(t, rows, final, root, hooks, len(tc.incoming))
 				late := errors.New("bad member")
 				err = p.parse(nil, func() error {
 					var placeholders []*nativeChild
+					xml := final.Event == "parse-xml" || cursorNumber(final.raw, "parse_format") == 1
 					for i, ch := range tc.incoming {
 						x := makeChild(ch)
 						var anchor *nativeChild
@@ -378,8 +393,7 @@ func TestNativeParsingLive(t *testing.T) {
 						if ch == '@' {
 							placeholders = append(placeholders, x)
 						}
-						xml := final.Event == "parse-xml" || cursorNumber(final.raw, "parse_format") == 1
-						end := xml || ch < '0' || ch > '9' || i == len(tc.incoming)-1 || tc.incoming[i+1] < '0' || tc.incoming[i+1] > '9'
+						end := !xml && (ch < '0' || ch > '9' || i == len(tc.incoming)-1 || tc.incoming[i+1] < '0' || tc.incoming[i+1] > '9')
 						ordered := tc.existing == "" && tc.name != "opaque"
 						if e := p.nodeInsert(x, anchor, ordered, end, nil); e != nil {
 							return e
@@ -391,6 +405,11 @@ func TestNativeParsingLive(t *testing.T) {
 							ids[cursorNumber(steps[i].raw, "node_generation")] = x.node
 							checkParseImage(t, q, steps[i], root, ids)
 						}
+						if xml {
+							if e := p.xmlClose(nil); e != nil {
+								return e
+							}
+						}
 						if !ordered && sortedSupported(x.node) {
 							leader, e := p.selectSchema(p.table, p.parent, x.node.schema, p.bindings)
 							if e != nil {
@@ -401,7 +420,7 @@ func TestNativeParsingLive(t *testing.T) {
 							}
 						}
 					}
-					if final.Event == "parse-xml" || cursorNumber(final.raw, "parse_format") == 1 {
+					if xml {
 						enrolled := 0
 						for e := p.parsed; e != nil; e = e.prev {
 							enrolled++
@@ -463,7 +482,10 @@ func checkParsingKey(t *testing.T, final nativeDriverResult) {
 	p := newParseTicket(q, list)
 	late := errors.New("missing operation")
 	err := p.parse(nil, func() error {
-		if err := p.nodeInsert(b, nil, false, true, nil); err != nil {
+		if err := p.nodeInsert(b, nil, false, false, nil); err != nil {
+			return err
+		}
+		if err := p.xmlClose(nil); err != nil {
 			return err
 		}
 		return late
@@ -878,17 +900,91 @@ func TestNativeParsingXMLComments(t *testing.T) {
 			})
 		})
 	}
-	t.Run("late-error", func(t *testing.T) {
-		const script = "root 1 r\n" + `parse-op 2 1 4 <input xmlns="urn:m"><a>A</a><!--unfinished` + "\n"
-		nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, _ bool) {
-			final := rows[len(rows)-1]
-			diag := nativeEvidenceArray(final.raw["diagnostics"])
-			if final.RC != 7 || cursorNumber(final.raw, "output_generation") == 0 || len(diag) != 1 ||
-				diag[0].(map[string]any)["msg"] != hex.EncodeToString([]byte("Comment not terminated.")) {
-				t.Fatal("lost late XML error or returned envelope")
-			}
+	const input = `4 <input xmlns="urn:m">`
+	const replyData = `5 <rpc-reply xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><extra xmlns="urn:m">`
+	const commentErr = "Comment not terminated."
+	rpc := opIndexModule(t, reviewDiffSet(t, parsingModule)).Top[0]
+	for _, tc := range []struct {
+		name, request, values, stage, diagnostic string
+	}{
+		{"late-error", input + "<a>A</a><!--unfinished", "A", "advance", commentErr},
+		{"late-table", input + "<a>A</a><a2>Q</a2><v>4</v><v>8</v><v>2</v><!--unfinished", "AQ482", "advance", commentErr},
+		{"late-plain", `2 <a xmlns="urn:m">A</a><!--unfinished`, "A", "advance", commentErr},
+		{"late-opaque", replyData + "x</extra><!--unfinished", "x", "advance", commentErr},
+		{"before-close", input + "<a>A</a2>", "A", "helper", `Opening ("a") and closing ("a2") elements tag mismatch.`},
+		{"nested", replyData + "<z/><!--unfinished", "x", "helper", commentErr},
+		{"after-enrollment", input + "<a>A</a></input><!--unfinished", "A", "envelope", commentErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "root 1 r\nparse-op 2 1 " + tc.request + "\n"
+			nativeCandidateReplay(t, script, func(t *testing.T, rows []nativeDriverResult, hooks bool) {
+				final := rows[len(rows)-1]
+				root := cursorNumber(final.raw, "parse_parent")
+				parent := nativeCandidateNodes(final)[1]
+				envelope := cursorNumber(final.raw, "output_generation") != 0
+				if final.Event != "parse-op" || final.RC != 7 || envelope != (tc.name != "late-plain") ||
+					root <= 0 || root != cursorNumber(parent, "generation") {
+					t.Fatal("wrong XML error, RPC or envelope")
+				}
+				for _, field := range []string{"diagnostics", "logs"} {
+					items := nativeEvidenceArray(final.raw[field])
+					if len(items) != 1 || items[0].(map[string]any)["msg"] != hex.EncodeToString([]byte(tc.diagnostic)) {
+						t.Fatalf("unexpected XML %s: %v", field, items)
+					}
+				}
+				steps := parseInsertions(t, rows, final, root, hooks, len(tc.values))
+				ids := map[int]*Node{}
+				q := newProducerProbe(t, rpc, len(tc.values))
+				q.parent.node.flags = FlagNew
+				p := newParseTicket(q, q.parent)
+				s := rpc.Children[0].Children
+				failure := errors.New(tc.diagnostic)
+				err := p.parse(nil, func() error {
+					for i, value := range tc.values {
+						sn := s[2]
+						switch value {
+						case 'A':
+							sn = s[0]
+						case 'Q':
+							sn = s[1]
+						case 'x':
+							sn = nil
+						}
+						x := q.makeNode(i+1, sn, string(value))
+						if err := p.nodeInsert(x, nil, false, false, nil); err != nil {
+							return err
+						}
+						if hooks {
+							ids[cursorNumber(steps[i].raw, "node_generation")] = x.node
+							checkParseImage(t, q, steps[i], root, ids)
+						}
+						if i == len(tc.values)-1 {
+							switch tc.stage {
+							case "helper":
+								return failure
+							case "advance":
+								return p.xmlClose(failure)
+							}
+						}
+						if err := p.xmlClose(nil); err != nil {
+							return err
+						}
+					}
+					return failure // Advancing past the envelope failed.
+				})
+				if !errors.Is(err, failure) || q.table.present != (tc.name == "late-table") {
+					t.Fatalf("XML failure %v, table present %t", err, q.table.present)
+				}
+				checkParseImage(t, q, final, root, ids)
+				if tc.name == "late-opaque" {
+					child := parsingLink(t, nativeEvidenceArray(final.raw["nodes"]), parent, "first")
+					if child["opaque_name"] != "6578747261" || child["opaque_value"] != "78" || child["prefix_bound"] != true {
+						t.Fatal("lost opaque XML child or prefix binding")
+					}
+				}
+			})
 		})
-	})
+	}
 }
 
 func TestNativeParsingNeighbors(t *testing.T) {
