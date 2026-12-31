@@ -197,9 +197,18 @@ func (u *producerUnit) defaults(p *nativeChild, set bool) error {
 	return nil
 }
 
+func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
+	if err := u.placeLink(t, p, c, before); err != nil {
+		return err
+	}
+	rc, err := u.h.event(t, c, false)
+	u.childRC = rc
+	return err
+}
+
 // Insert before the chosen anchor, or append. A first node's prev is the
 // cyclic tail. The actual sibling set must own both ends of a local write.
-func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
+func (u *producerUnit) placeLink(t *nativeTable, p, c, before *nativeChild) error {
 	if t == nil || t.owner != u.h || !u.owned(p) || !u.owned(c) || c.parent != nil || c.next != nil || c.prev != nil && c.prev != c {
 		return errInProgress
 	}
@@ -253,9 +262,7 @@ func (u *producerUnit) link(t *nativeTable, p, c, before *nativeChild) error {
 			return err
 		}
 	}
-	rc, err := u.h.event(t, c, false)
-	u.childRC = rc
-	return err
+	return nil
 }
 
 // U must see the still-linked node, even when a previous removal just

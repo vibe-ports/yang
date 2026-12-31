@@ -30,6 +30,8 @@ def run(name, option="--quiet", unmodified=False):
     options = [option] + (["--event-schema"] if name.startswith("entry-") or name in ("list-events", "schema-pointer", "schema-pointer-reverse", "lifetime/list-key", "lifetime/validation-delete") else [])
     if any(f[0].startswith('read-') or f[0] in ('equal', 'context', 'context-keyless') for f in requests(script.decode("utf-8", "surrogateescape"))):
         options.append('--read-schema')
+    if name == 'move/defined':
+        options.append('--fixed-move')
     env = dict(os.environ)
     if b"# reuse-" in script or name in ("handle-tombstone", "handle-tombstone-probe", "retained-address-reuse", "lifetime/stale-handle",
                 "lifetime/retained-same-hash", "lifetime/retained-resize", "lifetime/retained-remove"):
@@ -37,7 +39,7 @@ def run(name, option="--quiet", unmodified=False):
     result = native_run(plain if unmodified else binary, instrumented=not unmodified, options=options, input=script,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25, check=False, env=env)
     suffix = (".events.unmodified" if option == "--events" else ".unmodified") if unmodified else (".first-sibling-control" if option == "--remote-watchdog" and name == "remote-last" else "")
-    if name.startswith(('producer/', 'copy/', 'parsing/')) and not unmodified and option == '--quiet':
+    if name.startswith(('producer/', 'copy/', 'parsing/', 'move/')) and not unmodified and option == '--quiet':
         suffix = '.quiet'
     output = root / ".build" / (name + suffix + ".jsonl")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1285,6 +1287,8 @@ def main():
         if args.suite == "all":
             from custom_schema_test import sweep
             sweep(binary, plain)
+        from move_test import verify as move_controls
+        move_controls(binary, plain, request_script, run)
         from parsing_test import verify as parsing_controls
         parsing_controls(binary, plain, request_script, run)
         from cursor_work_test import verify as cursor_work

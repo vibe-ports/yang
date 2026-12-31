@@ -299,14 +299,14 @@ func nativeDriverReplay(t *testing.T, script, terminal string, verbose bool) []n
 	return nativeDriverReplayPath(t, script, terminal, verbose, os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER"))
 }
 
-func nativeDriverReplayPath(t *testing.T, script, terminal string, verbose bool, path string) []nativeDriverResult {
+func nativeDriverReplayPath(t *testing.T, script, terminal string, verbose bool, path string, extra ...string) []nativeDriverResult {
 	t.Helper()
 	nativeVerifyConfiguredDriverRoles(t)
 	role, err := nativeReplayPathRole(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := nativeDriverReplayTransport(t, script, terminal, verbose, path)
+	rows := nativeDriverReplayTransport(t, script, terminal, verbose, path, extra...)
 	if len(rows) > 0 {
 		var ready struct {
 			Scope string `json:"allocation_scope"`
@@ -321,7 +321,7 @@ func nativeDriverReplayPath(t *testing.T, script, terminal string, verbose bool,
 	return rows
 }
 
-func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose bool, path string) []nativeDriverResult {
+func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose bool, path string, extra ...string) []nativeDriverResult {
 	t.Helper()
 	if path == "" {
 		t.Skip("isolated static observer: set YANG_NATIVE_REGISTRATION_DRIVER after its test-only build")
@@ -346,6 +346,7 @@ func nativeDriverReplayTransport(t *testing.T, script, terminal string, verbose 
 			break
 		}
 	}
+	options = append(options, extra...)
 	//nolint:gosec // Explicit opt-in path and bounded test-only arguments.
 	cmd := exec.CommandContext(ctx, path, options...)
 	cmd.Stdin = strings.NewReader(script)

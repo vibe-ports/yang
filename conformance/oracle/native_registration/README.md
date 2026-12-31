@@ -223,12 +223,12 @@ Stdout is JSONL. `--quiet` emits command snapshots; the default emits primitive
 events as well. `--remote-stop` exits immediately after the remote-last
 insert-after primitive. `--remote-watchdog` runs the separate bounded rewind
 first-sibling control (which terminates for the parented remote-last replay).
-Every mode, including `--quiet`, `--events` and `--merge2-ub-stop`, stops at
+Every general replay mode, including `--quiet`, `--events` and `--merge2-ub-stop`, stops at
 `boundary.merge2-driver-safe-prefix` before the public attachment that could
 dispatch to variant 2 (destination without an RB tree, source with an RB tree).
 This conservative representation check also protects the unmodified build,
-which has no primitive callbacks. No continuation of that variant is exercised
-by these replays. A 15-second process alarm and bounded table,
+which has no primitive callbacks. Only the separate fixed `move/defined` control
+can continue. A 15-second process alarm and bounded table,
 RB and find-next traversals label watchdog boundaries; they never invent a
 completed match/miss.
 `free-slot-cap.calls` fills a disabled eight-slot table and records its inert
@@ -2440,6 +2440,14 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
+| G7 `lyd_insert_child`, `lyd_insert_check_schema`, `LYD_CTX`, `lyd_parent`, `lyd_child`, `lysc_data_parent`, `lysc_is_key`, `lyd_unlink_check`, `lyd_unlink_tree`, `lyd_unlink`, `lyds_unlink`, `LYD_NODE_IS_ALONE`, `lyds_insert`, `rb_remove_node`, `rb_remove`, `rb_free_node`, `lyd_insert_node` | Move a single attached node, a nonfirst sibling or a singleton. Check every member for a parentless first sibling with a suffix (tree_data.c 864–878,1064–1111,1242–1263). | Keep `attachment_inputs`, including context, parent, ancestry, prefix, source leader and promotion checks. Preserve descendant tables and allocation identities. | `move/relocate`, `move/alone`, `move/descendant`, `move/refuse`, G10–G14 |
+| `lyd_insert_before`, `lyd_unlink_siblings`, `lyds_split`, `lyd_find_sibling_val`, `lyd_first_sibling`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_np_cont_dflt_set` | Use a compatible user anchor. Detach from the first instance in whole-move setups. Remove each registration while linked. A parentless removal has no table effect (tree_data.c 1139–1158,1187–1290). | Retain anchor, alias and source checks. Keep sibling detach as native setup. Compare forward relocation separately from Go rollback. | `move/relocate`, `move/empty`, `move/refuse`. No new split API. |
+| `lyd_move_nodes`, `lyd_move_nodes_at_once`, `lyd_move_nodes_by_schema`, `lyd_move_nodes_ordby_schema`, `lyd_insert_node_find_anchor`, `lyd_insert_get_next_anchor`, `lyd_find_sibling_schema`, `lyds_is_supported` | Select the empty route once. Otherwise find the leader or anchor for each run against the current destination (tree_data.c 502–591,890–1044). | Require local winners, intact runs and matching compiled schema. Check the first and last links of both sets at each step. | `move/empty`, `move/schema`, `move/mixed`, `candidates/attach-leader` |
+| `lyd_insert_only_child`, `lyd_insert_before_node`, `lyd_insert_after_node`, `lyd_np_cont_dflt_del`, `lyd_insert_hash`, `lyd_insert_hash_add`, `lyht_insert_no_check`, `lyht_insert`, `lyht_find`, `lyht_remove`, `lyht_remove_with_resize_cb`, `lyht_resize` | Link before registration. Respect cyclic tails, current neighbours, threshold builds, helper stops and checked shrink (tree_data.c 595–674, tree_data_hash.c 127–246). | Compare each resulting table with the private occurrence model. Check both diagnostic channels and the public result. | `move/empty`, `move/relocate`, `move/cold`, `move/postorder` |
+| `lyds_merge`, `lyds_get_rb_tree`, `lyds_create_metadata`, `lyds_additionally_create_rb_tree`, `lyds_additionally_create_rb_nodes`, `lyds_create_node`, `lyds_merge_nodes1`, `rb_insert`, `rb_insert_node`, `lyds_link_data_node`, `lyds_move_meta` | Select the first sorting annotation. Cold creation moves nonmaxima. Visit the source in physical order and retain the passed metadata (tree_data_sorted.c 163–183,1020–1104,1443–1469,1692–1728). | Require physical run membership and a complete key prefix. Compare stable equal identities, topology, leader changes and attachment order. | `move/cold`, `move/retained`, G12 |
+| `lyds_merge_nodes2`, `lyds_merge_nodes2_front`, `lyds_merge_nodes2_among`, `lyds_merge_nodes2_back`, `rb_prev`, `rb_next`, `lyds_move_meta` | The destination must be increasing with no following schema. A source successor must remain for back to set the continuation (tree_data_sorted.c 1487–1642). | Preserve all four public script stops. A separate fixed control accepts only the exact successful construction with destination 2,4 and source 1,3,5. Check native front, transfer, among and back. Check D-0062 permutation and filtered registrations separately. | `merge2-defined`, `merge2-successor`, `merge2-before`, `merge2-unsorted`, `move/defined`, `TestNativeMoveFixedRefusals` |
+| `lyds_merge_nodes3`, `lyd_free_meta_single`, `RBT_SET`, `rb_iter_begin`, `rb_iter_next`, `rb_iter_traversal`, `RBN_RESET`, `rb_insert_node`, `lyds_merge_nodes1` | Clear the source root and free its metadata before postorder traversal. Insert each member before its unlink. Process a remaining nonmember tail in data order (tree_data_sorted.c 294–320,1660–1690). | Observe release, postorder ties and retained destination topology. Keep the existing driver refusal of incomplete RB membership. Use private tail controls. | `move/postorder`, `move/mixed`, `TestNativeMoveTail`, G12 |
+| `lyd_new_inner`, `lyd_new_term`, `lyd_dup_single`, `lyd_dup_r`, `lyd_print_mem` | Use the built-in context, NO_META and NO_LYDS for cold runs and JSON SHRINK output. Each setup call must succeed. | Keep constructor, copy and printer checks. Check the exact fixed request before dispatch. Compare the later schema selection and JSON in both builds. | `move/defined`, `move/cold`, `move/retained` |
 | G6 `lyd_dup_single`, `lyd_dup_single_to_ctx`, `lyd_dup_get_top_ctx`, `lyd_dup`, `lyd_dup_get_local_parent`, `lyd_find_schema_ctx`, `lyd_find_ext_ctx_nested`, `lyd_compare_schema_equal`, `lyd_compare_schema_parents_equal` | Map the outer schema in the destination context. Copy ancestors from the nearest outwards. Restrict their options to flags and metadata. Reuse an existing key by schema lookup (tree_data.c:1980–2061,2351–2544). | Keep all copy guards below. Require the exact returned generation, parent chain and key alias. | `copy/keys`, `copy/parents`, `copy/late`, G03–05, G19, G21 |
 | `lyd_dup_r`, `lyht_new`, `lyd_hash_table_val_equal`, `lyd_insert_node`, `lyd_insert_has_keys`, `lyd_hash`, `lyd_np_cont_dflt_set`, `lyd_find_sibling_schema`, `lyd_insert_hash`, `lyd_insert_hash_add` | Initialize recursive inner copies at source capacity in mode 1. Append children with LAST. Shallow lists copy only leading keys. Hash each inner after its children, before outer insertion (tree_data.c:2168–2338). | Check pre-child storage, final hash, key-triggered hash and later selection separately. Keep NO_LYDS destination checks. | `copy/capacity`, `copy/partial`, `copy/keys`, `copy/order`, G12 |
 | `lyd_any_copy_value`, `lyd_create_any_datatree`, `lyd_parse_xml`, `lyd_parse_json`, `ly_temp_log_options`, `lydict_insert`, `lydict_remove` | Supply one live any target and at most one source representation. Clear first. Empty input preserves hints. Text can become an adopted tree or remain text (tree_data_new.c:188–235,319–369). | `any-text TARGET TOKEN` uses bounded text and zero hints. `any-copy TARGET SOURCE` uses another any node or zero to clear. Reject allocation aliases before clear. | `copy/adopt`, `copy/payload`, `TestNativeCopyRefusals` |
@@ -3793,3 +3801,211 @@ cells changed. Four exceeded their ceilings.
 
 The source of the allocation variation remains unresolved. The measurement
 does not establish a cost improvement or compliance with all ceilings.
+
+## G7 move and merge evidence in the test driver
+
+Design 18 rows 6b3m and 6b3s1–3 use two continuously tracked private
+sibling sets. Both sets share one G1 owner and one work counter. The
+Go model constructs its own nodes, links and sorting trees before each
+move. The observations supply comparisons only. The original public
+routes, the frozen cost harness and the D-0062 policy stay unchanged.
+This evidence covers direct children and sorted uint32 leaf-lists.
+General merge, ApplyDiff, ValidateOp, production ownership, remote
+writes and public routing remain outside G7.
+
+### Requests and expected results
+
+The request-validation table above lists the called functions. Run
+`cases/move/*.calls` through `check.py` with both driver paths. Each
+successful request has four replays. Only the instrumented events replay
+supplies private callbacks. Compare completed semantic evidence across
+both modes and builds. Check helper order and return codes, both
+diagnostic channels, later schema selection and printed JSON. Check
+the linked removal and insertion images, including registration chains,
+threshold builds, resize, free slots and descendant tables, against the
+Go model. Compare final RB membership, edges, colour, stored root and
+owner. The unmodified build provides no occurrence-lifetime evidence.
+
+| Request under `cases/move` | Decisive observation |
+| --- | --- |
+| `empty` | Choose the empty route once. Keep the existing source order and sorting tree through the fourth-child build. |
+| `schema`, `mixed` | Choose the current anchor or leader for each run. In `mixed`, p and q build the table before the sorted run. End with z. |
+| `relocate` | Remove while linked. Move across parents, shrink the source, then move back before the saved sibling. Both positive moves create history. |
+| `single`, `alone` | Distinguish direct leader from later instance, promote the successor and preserve a singleton tree through reattachment. Drop that tree upon joining another sorted run. |
+| `descendant` | Move an inner node with a four-child table. Retain the same table and all four identities. |
+| `cold`, `retained` | Observe `move.nodes1`. Relocate the cold nonmaximum before the first source removal. For a populated tree, keep the passed root. Process the source in physical order. |
+| `defined` | Observe front, metadata transfer, among and back. The native source arrivals are 21, 22, 23. |
+| `postorder`, `mixed` | Observe `move.nodes3` and `move.released` before the first member removal. The five-member RB postorder is 21, 23, 24, 25, 22. Check all three equal values by identity. |
+
+The checker rejects omission of each of the 746 move callbacks. It also
+checks 21 refusals, including the three scripts separated by blank lines
+in `move/refuse.calls`, one changed line at each position of the fixed
+control and an extra command. Each refusal must exit 4 with the exact
+accepted stdout prefix. `TestNativeMoveFixedRefusals` also substitutes
+values, flags, sibling positions, a schema successor, a different print
+target and an extra request. Feed each complete Go JSON selection to
+`python3 sensitivity.py --moves`. The inventory includes 112 move leaves
+in addition to producer, copy and parsing coverage.
+
+### Native merge 2 and the D-0062 alternative
+
+Keep the four original scripts on `boundary.merge2-driver-safe-prefix`.
+The original destination values come from separate public duplications
+with flags 66. Check both RB preconditions at the stop. Only the private
+Go replay continues from those snapshots.
+
+| Original script | Stop operation | Reason for the stop | Go source arrival handles | Go final handles |
+| --- | ---: | --- | --- | --- |
+| `merge2-defined` | 12 | General driver boundary, defined shape | 21, 22, 23 | 21, 11, 22, 12, 23 |
+| `merge2-successor` | 13 | Among can step into another schema | 21, 22, 23 | 21, 11, 22, 12, 23, 19 |
+| `merge2-before` | 11 | Back can leave the continuation unset | 22, 21 | 21, 22, 11, 12 |
+| `merge2-unsorted` | 12 | Among can exhaust its forward iterator | 22, 21 | 12, 21, 22, 11 |
+
+Only `--quiet --fixed-move` and `--events --fixed-move` admit the
+separate `move/defined` control. Check its exact lines before dispatch.
+Permit EOF after any accepted line for prefix comparison. Require each
+setup call to succeed and check both physical runs again before attach.
+The destination has p and q followed by 2, 4 and no schema successor.
+The source has 1, 3, 5. The value 5 remains for back to set the
+continuation. The native metadata moves after front. G7 checks native
+timing separately from the earlier Go publication. The two replays
+agree on the registration images and final order for this input.
+
+For D-0062, insert the destination members in physical order into the
+retained source topology. Preserve equal source values ahead of equal
+destination values. Republish the destination range with opaque slots
+in place and retain all its registrations. Move the passed annotation
+to the final minimum before replaying arrivals. A reverse pass through
+the arrivals removes future members from a doubly linked list and saves
+one visible successor per arrival. Each forward insertion then sees its
+own frontier without a fresh search through all later arrivals.
+
+`TestNativeMovePermutation` checks [D1,D4], [D1,S3,D4] and
+[D1,S2,S3,D4] after starting from [D4,D1]. A fourth-child build selects
+D1. With an existing table the historical winner can still be D4.
+Repeat both with an opaque separator. `TestNativeMoveTail` checks both
+RB branches with nonmembers followed in physical order, including a tie.
+The general driver still refuses incomplete RB runs. The tail and
+ordered empty metadata controls are private Go evidence.
+
+### Rollback, lifetime and work
+
+The G4 journal keeps both link sets and table roots. The G5 topology
+journal also keeps rotations, deletion history and ordered annotation
+slots until the outer operation completes. `TestNativeMoveRollback`
+checks cancellation and panic at 445 permutation, 427 postorder, 572
+cold and 141 single-relocation boundaries. `TestNativeMoveBudget`
+exhausts each of 270 debits with an opaque separator. The savepoint
+test rejects a completed inner move. Each failure restores the original
+roots without a compensating registration. Additional controls cover a
+foreign owner, a retained synthetic schema occurrence with a new
+physical continuation, and collection of retired metadata.
+
+`TestNativeMoveWork` uses fresh inputs prepared outside the measured
+interval. The source values descend, with the repeated variant reduced
+modulo seven. The main comparison uses individual G4 sorted insertions.
+Main has no whole-move kernel. An overlay of the G4 producer from
+`8eb548974bee1e20bfc12146fb98f3240190f156` retained its original
+`link` and supplied the separate placement helper for G7 compilation.
+The G4 triples matched on main and head. Each triple gives counted
+visits, charged work and allocations. Branch 3 starts with two
+destination members. The others start with one.
+
+| Members | Repeated | G4 main and head | G7 nodes1 | G7 nodes2 policy | G7 nodes3 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 64 | No | 11255 / 711653 / 1275 | 11213 / 1235920 / 2242 | 9770 / 804842 / 1470 | 8449 / 1132764 / 1786 |
+| 64 | Yes | 8989 / 701050 / 1261 | 8600 / 1127630 / 1794 | 10139 / 807636 / 1474 | 9058 / 1134001 / 1786 |
+| 256 | No | 48934 / 3430446 / 5713 | 48550 / 6285155 / 9560 | 40823 / 3765499 / 6480 | 36073 / 5417501 / 7148 |
+| 256 | Yes | 38903 / 2906413 / 5027 | 37188 / 5365721 / 7117 | 42328 / 3717778 / 6420 | 38964 / 5328163 / 7040 |
+
+The new paths pay for journal entries, RB comparisons, rotations,
+slot allocation, source visits and registration work. The permutation
+uses linear auxiliary storage and linear visits outside the ordered
+insertions and the existing table primitives.
+
+### G7 frozen cost measurement
+
+`cost.py measure` exited 0 with 92 scenarios and 1100 cells. Four
+allocation cells changed across three calls per scenario. Every visit
+and charge matched the frozen baseline. The two rollback-7 cells
+exceeded their ceilings. The source of this variation remains open.
+The measurement covers legacy public routes. The G3 cost gate stays
+closed.
+
+| Scenario | Total metric | Baseline and ceiling | Measured | Change |
+| --- | --- | ---: | ---: | ---: |
+| `J-bound/rollback-7` | TotalAlloc | 81144 | 81208 | +64 |
+| `J-bound/rollback-7` | Mallocs | 224 | 225 | +1 |
+| `J-bound/rollback-9` | TotalAlloc | 132400 | 132352 | −48 |
+| `J-bound/rollback-9` | Mallocs | 252 | 251 | −1 |
+
+The unchanged baseline digest is
+`58cd52dce5c414a6daeb0c4de66c6ab276765e875845d24fb076c3e25895aa3c`.
+The measured input digest is
+`f1a9133ba60bcc4a90905c2f1b2d02d2a121a12c1cb947d0570476d0a84fc7c1`.
+The candidate digest is
+`5a4f442b8b54d5a10794d34bc05b326e01f47ad7f0087d41b44c593d449e0246`.
+
+### G7 failure controls
+
+Both builds of the original driver stopped on the new fixed positive
+case and accepted its altered first destination constructor. All four
+leaves of each regression failed on the original driver. The general
+refusals already existed and still preserve their prefixes.
+
+The following temporary compiler overlay controls each compiled and
+then failed their intended test. A compilation failure gives no credit.
+
+| Removed or changed behavior | Observed failure |
+| --- | --- |
+| Treat nonempty as empty, or skip cold relocation | `MoveLive/schema` and `MoveLive/cold` detected incorrect neighbours on all four replays. |
+| Drop the positional anchor | `MoveResidual` lost the continuation in the new parent. |
+| Remove an isolated RB member | `MoveLive/alone` refused the same-parent move in all four replays. |
+| Append a new annotation over an empty one | `MoveColdMetadata` lost the selected group. |
+| Ignore the next visible neighbour | `MovePermutation` observed [1,4,3] at step 1 instead of [1,3,4]. |
+| Use in-order traversal or keep source metadata | `MoveTail/true` detected the wrong arrival order or a live source annotation. |
+| Skip the nonmember tail | `MoveTail/false` stopped at the work limit on the unconsumed source. |
+| Skip the inner link and table undo | `MoveSavepoint` detected changed roots. |
+
+A separate admission probe read the local visit counters on return from
+`attachment_inputs`, `before_inputs`, `merge2_input`, `duplicate_inputs`
+and `unlink_inputs`. All readings matched main in both modes and builds.
+The largest attachment used 44 visits, in `relocate`. The fixed control
+used 43 attachment visits and 6 merge-dispatch visits. Its additional
+line index advanced exactly 17 times. The three general refusals ended
+at 11 attachment, 2 duplication and 1 before visit respectively. The
+existing 4096-visit limits still apply.
+
+### G7 verification
+
+The heavy checks ran under the shared lock with UTC on the host and in
+the linux/amd64 container. The make targets used a writable container
+copy with matching Git status. The first staging command exited 1
+before make started because it included unreadable ignored files.
+Excluding the private Docker and cost scratch directories fixed staging.
+The second driver build confirmed the binaries used by the full runs.
+
+Both make commands first hit the 30-minute data package timeout during
+`TestNativeCustomSchemaSweep`. The repeats increased `GOMAXPROCS` from
+1 to 4 and `-parallel` from 8 to 20. Both kept `-p=6`, the original
+timeout and both driver variables. The separate Go selections used
+`GOMAXPROCS=1` and `-parallel=8`.
+
+| Check | First exit | Repeat exit | Result |
+| --- | ---: | ---: | --- |
+| `build.sh` | 0 | 0 | Both builds available for targeted and full checks |
+| `go test -tags oracle ./data -run '^TestNativeMove\|^TestNativeCursorReports$\|^TestMergeSorted$' -count=1 -v -parallel=6` | 0 | | All move tests passed |
+| `move_test.verify`, admission probe and sensitivity controls | 0 | | Each of the 12 expected failures exited 1 |
+| Targeted `golangci-lint run ./data` | 1 | | Removed a signed conversion and redundant else. Full lint passed in both CI runs |
+| `cost.py measure` | 0 | | Four changed cells, two above ceiling |
+| `make ci` | 2 | 0 | Data oracle suite passed in 1735.858 seconds |
+| `make test-oracle oracle-check` | 2 | 0 | Data oracle suite passed in 1735.743 seconds. All 3236 golden cases matched |
+| `go test -tags oracle ./data -run '^TestNative\|^TestValuePrefix' -count=1 -json -parallel=8 -timeout=60m` with both driver variables | 0 | | 254 top-level tests, 1530.835 seconds |
+| Same selection with only the primary driver variable | 0 | | 254 top-level tests, 1480.181 seconds |
+| `sensitivity.py --moves` on each complete JSON stream | 0 | | Each stream passed all 640 required leaves with zero skips |
+| `check.py` with both driver paths | 0 | | All four skip counts were zero |
+| `g2_mutants.py` | 0 | | 54 controls |
+
+Local logs and exit files are under `.build/g7/` and
+`.build/g7/status/`. The replays use live requests. No manifest
+entries or goldens changed.

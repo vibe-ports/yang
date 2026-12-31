@@ -140,3 +140,14 @@ replace(path, "    t->value = NULL;\n\n    if (!child && !value)",
         '    t->value = NULL;\n    nr_event("any.cleared", trg, &(struct nr_any_args){value, hints}, 0, child);\n\n    if (!child && !value)')
 replace(path, "            t->child = (struct lyd_node *)child;",
         '            nr_event("any.adopt", trg, NULL, 0, child);\n            t->child = (struct lyd_node *)child;')
+
+# G7. Observe the actual merge branches and the source metadata lifetime.
+# Neither the native iterator nor the metadata being freed is dereferenced
+# by the observer. The source data nodes remain live across both snapshots.
+path = root / "src/tree_data_sorted.c"
+start = "    schema = leader_src->schema;\n    for (iter = leader_src;"
+replace(path, start, '    nr_event("move.nodes1", leader_src, NULL, 0, *leader_dst);\n' + start)
+release = "    RBT_SET(root_meta_src, NULL);\n    lyd_free_meta_single(root_meta_src);"
+replace(path, release,
+        '    nr_event("move.nodes3", *first_src, NULL, 0, *leader_dst);\n' + release +
+        '\n    nr_event("move.released", *first_src, NULL, 0, *leader_dst);')

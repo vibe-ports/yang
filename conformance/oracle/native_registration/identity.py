@@ -2223,7 +2223,11 @@ if __name__ == '__main__':
             setup(script, rows)
         else:
             check(parsing, rows, events and rows[0]['allocation_scope'] == 'every-allocation', script)
-    if case and case.startswith('copy/'):
+    if case and case.startswith('move/'):
+        from move_test import check
+        rows = payload['rows']
+        check(case[5:], rows, events and rows[0]['allocation_scope'] == 'every-allocation', script)
+    elif case and case.startswith('copy/'):
         from copy_test import profile
         profile(case[5:], script, payload['rows'], events)
     elif case in ('refusal', 'pending'):

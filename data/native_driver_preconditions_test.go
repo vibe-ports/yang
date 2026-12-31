@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +124,7 @@ func nativeRefusalProfile(t *testing.T, script, prefix string, prefixExit int, p
 				if !ok || exit.ExitCode() != 4 {
 					t.Fatalf("unsafe native request must exit 4: %v\n%s", err, after)
 				}
-				states, err := nativeRefusalEvidence(prefix, before, after, len(schemaOptions) != 0, i == 0, projections[mode], mode, profile)
+				states, err := nativeRefusalEvidence(prefix, before, after, slices.Contains(schemaOptions, "--read-schema"), i == 0, projections[mode], mode, profile)
 				if err != nil {
 					t.Fatal(err)
 				}

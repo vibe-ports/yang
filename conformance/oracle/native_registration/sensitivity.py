@@ -110,6 +110,16 @@ def parsing_leaves():
             for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
 
 
+def move_leaves():
+    live = 'empty schema relocate single alone descendant cold retained postorder mixed defined'.split()
+    return {f'TestNativeMove{kind}/{case}/{role}/{mode}'
+            for kind, cases, verbose in (('Live', live, True),
+                                         ('Pairs', ('defined', 'successor', 'before', 'unsorted'), True),
+                                         ('Refusals', range(3), False), ('FixedRefusals', range(10), False))
+            for case in cases for role in ('instrumented', 'unmodified')
+            for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
+
+
 def replay_results(records, expected):
     """Check one successful, unskipped data package and the exact replay leaves."""
     pending, passed = set(), set()
@@ -141,9 +151,11 @@ def producer_results(records):
 
 if __name__ == '__main__':
     import sys
-    assert sys.argv[1:] in ([], ['--parsing'])
+    assert sys.argv[1:] in ([], ['--parsing'], ['--moves'])
     required = producer_leaves() | copy_leaves()
     if sys.argv[1:]:
         required |= parsing_leaves()
+    if sys.argv[1:] == ['--moves']:
+        required |= move_leaves()
     count = replay_results((decode_json(line) for line in sys.stdin), required)
     print(f'{count} required leaves passed, zero skips')

@@ -2517,8 +2517,28 @@ static int value_prefix_scan(const char *hex)
     return fflush(stdout)?91:0;
 }
 
+/* A separate fixed control for the defined nodes2 path. Check each whole
+ * line before tokenization, including the header. No schema options, extra
+ * input, aliases, alternative values or intervening requests are possible.
+ * The two destination values increase, the run ends there, and 5 remains
+ * after 4 so _back must initialize next_p. Ordinary replays always stop. */
+static const char *const defined_move[] = {
+    "# SPDX-License-Identifier: BSD-3-Clause",
+    "root 1 c", "root 2 c", "root 3 c", "term 4 1 p P", "term 5 1 q Q",
+    "term 31 3 v 2", "term 32 3 v 4", "dup 11 31 1 66", "dup 12 32 1 66",
+    "term 21 2 v 1", "term 22 2 v 3", "term 23 2 v 5", "detach-siblings 21",
+    "attach 1 21", "schema 1 12", "print 1", NULL
+};
+
 int main(int argc, char **argv)
 {
+    int fixed=0;
+    unsigned line_index=0;
+    for(int i=1;i<argc;++i) {
+        if(strcmp(argv[i],"--fixed-move"))continue;
+        if(argc!=3 || i!=2 || (strcmp(argv[1],"--quiet") && strcmp(argv[1],"--events")))return 4;
+        fixed=1;
+    }
     /* Exclusive controls must be admitted before any replay setup or ABI output. */
     for(int i=1;i<argc;++i) {
         if(!strcmp(argv[i],"--value-prefix"))
@@ -2569,6 +2589,10 @@ int main(int argc, char **argv)
     struct key_probe probe={0};
     char line[1024];
     while(read_request_line(line,sizeof line)) {
+        if(fixed) {
+            if(!defined_move[line_index] || strcmp(line,defined_move[line_index]))return 4;
+            ++line_index;
+        }
         char *cursor=line;
         const char *cmd=request_word(&cursor);
         if(!*cmd)continue;
@@ -2742,7 +2766,20 @@ int main(int argc, char **argv)
             creating=1;pending_script=a;rc=lyd_dup_single_to_ctx(nodes[b],ctx,nodes[c],d,&nodes[a]);
         }
         else if(!strcmp(cmd,"unlink")) {if(a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],0))return 4;rc=lyd_unlink_tree(nodes[a]);}
-        else if(!strcmp(cmd,"attach")) {if(a>=4096||b>=4096||!require_parent(a)||!require_handle(b))return 4;if(!attachment_inputs(nodes[a],nodes[b]))return 4;if(merge2_input(nodes[a],nodes[b])){snapshot("boundary.merge2-driver-safe-prefix",NULL,generic,0,NULL);return 0;}rc=lyd_insert_child(nodes[a],nodes[b]);}
+        else if(!strcmp(cmd,"attach")) {
+            if(a>=4096 || b>=4096 || !require_parent(a) || !require_handle(b))return 4;
+            if(!attachment_inputs(nodes[a],nodes[b]))return 4;
+            int second=merge2_input(nodes[a],nodes[b]);
+            if(fixed) {
+                if(!second || lyd_child(nodes[1])!=nodes[4] || nodes[4]->next!=nodes[5] ||
+                        nodes[5]->next!=nodes[11] || nodes[11]->next!=nodes[12] || nodes[12]->next ||
+                        nodes[21]->next!=nodes[22] || nodes[22]->next!=nodes[23] || nodes[23]->next)return 4;
+            } else if(second) {
+                snapshot("boundary.merge2-driver-safe-prefix",NULL,generic,0,NULL);
+                return 0;
+            }
+            rc=lyd_insert_child(nodes[a],nodes[b]);
+        }
         else if(!strcmp(cmd,"before")) {if(a>=4096||b>=4096||!require_handle(a)||!require_handle(b)||(nodes[b]->schema&&!node_kind(nodes[b],LYS_LIST|LYS_LEAFLIST)))return 4;if(!before_inputs(nodes[a],nodes[b]))return 4;rc=lyd_insert_before(nodes[a],nodes[b]);}
         else if(!strcmp(cmd,"detach-siblings")) {if(a>=4096||!require_handle(a)||!unlink_inputs(nodes[a],1))return 4;rc=lyd_unlink_siblings(nodes[a]);}
         else if(!strcmp(cmd,"change")) {if(a>=4096||!require_kind(a,LYD_NODE_TERM)||!change_inputs(nodes[a]))return 4;rc=lyd_change_term(nodes[a],value);}
@@ -3027,6 +3064,7 @@ int main(int argc, char **argv)
         }
         finish_table_reuse();
         snapshot(cmd,NULL,generic,rc,NULL);
+        if(fixed && (rc || (creating && !nodes[a])))return 4;
     }
     if(ferror(stdin))return 6;
     if(reuse_target || reuse_reserved || reuse_next[0] || table_reuse_target || table_reuse_reserved || table_reuse_next)return 100;

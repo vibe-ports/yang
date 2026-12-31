@@ -100,6 +100,7 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 	controls := make(map[string]map[string]bool)
 	work := make(map[nativeWorkCase]bool)
 	inc := make(map[nativeWorkCase]bool)
+	moves := false
 	sweep, summary, producer, copies, parsing := false, false, false, false, false
 	for _, line := range lines {
 		if err := nativeUniqueJSON(line); err != nil {
@@ -108,6 +109,13 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 		var row map[string]json.RawMessage
 		if err := json.Unmarshal(line, &row); err != nil || row == nil {
 			return nil, fmt.Errorf("expected observer report object")
+		}
+		if _, ok := row["move_cases"]; ok {
+			if moves || len(row) != 5 || string(row["move_cases"]) != "11" || string(row["removed"]) != "746" || string(row["refusals"]) != "21" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
+				return nil, fmt.Errorf("invalid move coverage")
+			}
+			moves = true
+			continue
 		}
 		if _, ok := row["copy_cases"]; ok {
 			if copies || len(row) != 5 || string(row["copy_cases"]) != "11" || string(row["removed"]) != "1443" || string(row["refusals"]) != "17" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
@@ -178,6 +186,9 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 		}
 	}
 	// The only allowed keys are two sizes × two directions × two builds.
+	if !moves {
+		return nil, fmt.Errorf("missing move coverage")
+	}
 	if !copies {
 		return nil, fmt.Errorf("missing duplication coverage")
 	}
@@ -222,8 +233,9 @@ func TestNativeCursorReports(t *testing.T) {
 	coverage := []byte(`{"producer_cases":11,"two_key_appends":36,"reuse":12,"refusals":17,"admission":9,"modes":2,"builds":2,"deletions":{"anchor":67,"cleanup":63,"flags":17,"keys":127,"repeat":81,"repeat-before":85,"path":68,"remove":134,"value":129,"key-change":150,"sort":157}}` + "\n")
 	copies := []byte(`{"copy_cases":11,"removed":1443,"refusals":17,"modes":2,"builds":2}` + "\n")
 	parsing := []byte(`{"parsing_cases":18,"refusals":17,"guards":4,"modes":2,"builds":2}` + "\n")
-	good := bytes.Join([][]byte{parsing, summary, matrix.Bytes(), extra.Bytes(), copies, coverage}, nil)
-	for _, bad := range [][]byte{good[len(parsing):], bytes.Join([][]byte{good, parsing}, nil), bytes.Replace(good, copies, nil, 1), bytes.Join([][]byte{good, copies}, nil), good[:len(good)-len(coverage)], bytes.Join([][]byte{good, coverage}, nil)} {
+	moves := []byte(`{"move_cases":11,"removed":746,"refusals":21,"modes":2,"builds":2}` + "\n")
+	good := bytes.Join([][]byte{parsing, moves, summary, matrix.Bytes(), extra.Bytes(), copies, coverage}, nil)
+	for _, bad := range [][]byte{bytes.Replace(good, moves, nil, 1), bytes.Join([][]byte{good, moves}, nil), good[len(parsing):], bytes.Join([][]byte{good, parsing}, nil), bytes.Replace(good, copies, nil, 1), bytes.Join([][]byte{good, copies}, nil), good[:len(good)-len(coverage)], bytes.Join([][]byte{good, coverage}, nil)} {
 		if _, err := nativeObserverReports(bad); err == nil {
 			t.Fatal("missing or duplicate replay summary")
 		}
@@ -232,6 +244,7 @@ func TestNativeCursorReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
+		{`"move_cases":11`, `"move_cases":9`}, {`"removed":746`, `"removed":744`}, {`"refusals":21`, `"refusals":20`},
 		{`"copy_cases":11`, `"copy_cases":10`}, {`"removed":1443`, `"removed":1442`},
 		{`"parsing_cases":18`, `"parsing_cases":17`},
 		{`"two_key_appends":36`, `"two_key_appends":35`}, {`"producer_cases":11`, `"producer_cases":10`}, {`"reuse":12`, `"reuse":0`}, {`"repeat-before":85`, `"repeat-before":84`}, {`"repeat":81`, `"repeat":81.0`}, {`"flags":17`, `"flags":0`},

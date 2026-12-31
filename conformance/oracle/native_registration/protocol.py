@@ -279,6 +279,7 @@ OBSERVER_FUNCTION = re.compile(r'^(Invalid argument .+ \()(' + '|'.join(OBSERVER
 SNAPSHOTS = COMMANDS | (BOUNDARIES - {'boundary.tombstoned-handle'}) | frozenset(
     name + phase for name in OBSERVER_FUNCTIONS for phase in ('.before', '.after')) | frozenset((
     'driver.ready.actual-children-callback', 'table.allocate', 'table.retire', 'node.retiring', 'node.free',
+    'move.nodes1', 'move.nodes3', 'move.released',
     'producer.hash.before', 'producer.hash.after', 'producer.value.before', 'producer.value.after',
     'producer.rb.select', 'prefix.compare', 'any.cleared', 'any.adopt', 'dup.hash.final', 'dup.table.initialized', 'prefix.copy.before', 'prefix.copy.after', 'prefix.replace.before',
     'prefix.replace.after', 'merge2.back.no-successor', 'merge2.among.exhausted-forward',
