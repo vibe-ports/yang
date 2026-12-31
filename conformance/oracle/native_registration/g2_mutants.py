@@ -17,6 +17,8 @@ from transport import run as transport_run
 root = pathlib.Path(__file__).resolve().parents[3]
 aux = root / "conformance/oracle/native_registration"
 work = aux / ".build/g2-mutants"
+# Isolated identity variants use the ordinary shared move checker and its fixture directory.
+os.environ["PYTHONPATH"] = str(aux)
 work.mkdir(parents=True, exist_ok=True)
 (work / 'drivers.py').write_text((aux / 'drivers.py').read_text())
 (work / 'protocol.py').write_text((aux / 'protocol.py').read_text())

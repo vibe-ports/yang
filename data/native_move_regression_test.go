@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
 	"testing"
@@ -21,7 +22,7 @@ import (
 type moveProbe struct {
 	*moveUnit
 	t    *testing.T
-	sets [3]*producerProbe
+	sets [4]*producerProbe
 }
 
 func newMoveProbe(t *testing.T, sn *schema.Node, n int) *moveProbe {
@@ -29,8 +30,10 @@ func newMoveProbe(t *testing.T, sn *schema.Node, n int) *moveProbe {
 	q := newProducerProbe(t, sn, n)
 	p := &moveProbe{moveUnit: &moveUnit{producerUnit: &q.producerUnit}, t: t}
 	p.sets[1] = q
-	p.sets[2] = &producerProbe{producerUnit: producerUnit{h: q.h, bindings: q.bindings}, t: t, nodes: q.nodes,
-		parent: &nativeChild{owner: q.h, node: &Node{schema: sn, flags: FlagNew | FlagDefault}}, table: &nativeTable{owner: q.h}}
+	for i := 2; i <= 3; i++ {
+		p.sets[i] = &producerProbe{producerUnit: producerUnit{h: q.h, bindings: q.bindings}, t: t, nodes: q.nodes,
+			parent: &nativeChild{owner: q.h, node: &Node{schema: sn, flags: FlagNew | FlagDefault}}, table: &nativeTable{owner: q.h}}
+	}
 	return p
 }
 
@@ -88,6 +91,7 @@ func (p *moveProbe) source() {
 			if err := p.unlink(q.table, x); err != nil {
 				return err
 			}
+			p.note("unlink", x)
 			if tail == nil {
 				p.first = x
 			} else {
@@ -98,6 +102,7 @@ func (p *moveProbe) source() {
 					return err
 				}
 				tail.next, x.prev, p.first.prev = x, tail, x
+				p.note("join", x)
 			}
 			tail = x
 		}
@@ -145,6 +150,14 @@ func TestNativeMovePermutation(t *testing.T) {
 				if old.present != existing || d == nil || moveTree(p.node(4)) != nil {
 					t.Fatal("nodes2 preconditions")
 				}
+				initial := []int{4, 1}
+				if opaque {
+					initial = []int{4, 7, 1}
+				}
+				if existing {
+					initial = append([]int{5, 6}, initial...)
+				}
+				history := p.history(initial, []int{2, 3}, 1, []int{3, 2, -1, 0, 0, 0, 4, 0, 0})
 				steps := 0
 				p.observe = func(phase string, x *nativeChild) {
 					if phase == "detach" {
@@ -203,10 +216,11 @@ func TestNativeMovePermutation(t *testing.T) {
 					default:
 						t.Fatal("unexpected step")
 					}
-					t.Log(phase, want, nativeObserve(t, q.table, q.nodes, nativeOK))
+					history.frontier(want, []int{0, 3, 2}[steps])
 					steps++
 				}
 				p.must(func() error { return p.whole(p.set(1)) })
+				history.consumers()
 				winner, err := p.selectSchema(q.table, q.parent, p.node(4).node.schema, p.bindings)
 				want := p.node(1)
 				if existing && !opaque {
@@ -275,60 +289,164 @@ func TestNativeMoveTail(t *testing.T) {
 
 // Capture the raw roots plus every original data and topology cell. Rebuilt
 // equivalent roots or compensating U/I would fail this check.
-func (p *moveProbe) unchanged() func() {
-	roots := [2]nativeTable{*p.set(1).table, *p.set(2).table}
-	first := p.first
-	links := map[*nativeChild]nativeChild{}
-	slots := map[*Node][]rbCarry{}
-	flags := map[*Node]Flags{}
+type moveStorage struct {
+	root    nativeTable
+	buckets []nativeBucket
+	records []nativeOccurrence
+}
+
+func captureStorage(table *nativeTable) moveStorage {
+	s := moveStorage{root: *table}
+	for i := uint32(0); i < table.size; i++ {
+		s.buckets = append(s.buckets, nativeInspect(table.buckets, i))
+		s.records = append(s.records, nativeInspect(table.records, i))
+	}
+	return s
+}
+
+func (s moveStorage) matches(table *nativeTable) bool {
+	if *table != s.root {
+		return false
+	}
+	for i := uint32(0); i < table.size; i++ {
+		if nativeInspect(table.buckets, i) != s.buckets[i] || nativeInspect(table.records, i) != s.records[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *moveProbe) rollbackCheck() func() string {
+	first, child, parent := p.first, p.childRC, p.parentRC
+	forest := maps.Clone(p.bindings)
+	type state struct {
+		links  nativeChild
+		value  string
+		hash   uint32
+		flags  Flags
+		schema *schema.Node
+		slots  []rbCarry
+	}
+	links := map[*nativeChild]state{}
+	tables := map[*nativeTable]moveStorage{}
 	trees := map[*dirtyOrder]*dirtyOrderNode{}
 	edges := map[*dirtyOrderNode]dirtyOrderNode{}
-	counts := map[*dirtyOrder]int{}
-	for _, x := range p.bindings {
-		links[x] = *x
-		slots[x.node] = slices.Clone(x.node.carriedRB)
-		for _, slot := range x.node.carriedRB {
+	membership := map[*dirtyOrder]map[*Node]*dirtyOrderNode{}
+	keep := func(x *nativeChild) {
+		n := x.node
+		links[x] = state{*x, n.value.Canonical(), n.hash, n.flags, n.schema, slices.Clone(n.carriedRB)}
+		if x.binding != nil {
+			tables[&x.binding.table] = captureStorage(&x.binding.table)
+		}
+		for _, slot := range n.carriedRB {
 			d := slot.order
-			trees[d], counts[d] = d.root, len(d.nodes)
+			trees[d], membership[d] = d.root, maps.Clone(d.nodes)
 			for _, v := range d.nodes {
 				edges[v] = *v
 			}
 		}
 	}
+	for _, x := range p.bindings {
+		keep(x)
+	}
 	for _, q := range p.sets[1:] {
-		links[q.parent] = *q.parent
+		keep(q.parent)
+		tables[q.table] = captureStorage(q.table)
 	}
-	for x := range links {
-		flags[x.node] = x.node.flags
-	}
-	return func() {
-		if p.first != first || roots != [2]nativeTable{*p.set(1).table, *p.set(2).table} {
-			p.t.Fatal("move root history escaped rollback")
+	return func() string {
+		if first != p.first || child != p.childRC || parent != p.parentRC || !maps.Equal(forest, p.bindings) {
+			return "move history"
+		}
+		for t, old := range tables {
+			if !old.matches(t) {
+				return "table storage"
+			}
 		}
 		for x, old := range links {
-			if *x != old || x.node.flags != flags[x.node] || !slices.Equal(slots[x.node], x.node.carriedRB) {
-				p.t.Fatal("link or metadata escaped rollback")
+			n := x.node
+			if *x != old.links || n.flags != old.flags || n.hash != old.hash || n.schema != old.schema || n.value.Canonical() != old.value || !slices.Equal(n.carriedRB, old.slots) {
+				return "node state"
 			}
 		}
 		for d, root := range trees {
-			if d.root != root || len(d.nodes) != counts[d] || d.narrow != nil || d.undo != nil {
-				p.t.Fatal("RB root escaped rollback")
+			if d.root != root || !maps.Equal(membership[d], d.nodes) || d.narrow != nil || d.undo != nil {
+				return "RB membership"
 			}
 			for _, v := range d.nodes {
 				if edges[v] != *v {
-					p.t.Fatal("RB mutation escaped rollback")
+					return "RB mutation"
 				}
 			}
+		}
+		return ""
+	}
+}
+
+func (p *moveProbe) unchanged() func() {
+	check := p.rollbackCheck()
+	return func() {
+		if what := check(); what != "" {
+			p.t.Fatal(what, "escaped rollback")
 		}
 	}
 }
 
+// Reproduce the live relocation request with two indexed parents. The
+// third child transfer shrinks the source after the destination has grown.
+func moveIndexed(t *testing.T, sn *schema.Node) *moveProbe {
+	p := newMoveProbe(t, sn, 9)
+	p.term(1, 1, 0, "P", false)
+	p.term(1, 2, 1, "Q", false)
+	for i, v := range []string{"QQ==", "Qg==", "Qw==", "RQ==", "Rg==", "RA=="} {
+		p.term(1+i/3, 3+i, 2, v, false)
+	}
+	p.term(2, 9, 4, "Z", false)
+	if p.set(1).table.size != 16 || p.set(2).table.size != 8 {
+		t.Fatal("indexed setup")
+	}
+	return p
+}
+
+func (p *moveProbe) indexedMoves() error {
+	for i := 1; i <= 3; i++ {
+		var before *nativeChild
+		if i == 3 {
+			before = p.node(8)
+		}
+		if err := p.relocate(p.set(1), p.set(2), p.node(i), before); err != nil {
+			return err
+		}
+		if p.childRC != nativeOK {
+			return errInProgress
+		}
+	}
+	if p.set(1).table.size != 8 || p.set(2).table.size != 16 {
+		return errInProgress
+	}
+	// An enclosing write after the nested commits, before outer refusal.
+	if err := p.unlink(p.set(2).table, p.node(3)); err != nil {
+		return err
+	}
+	if p.childRC != nativeOK {
+		return errInProgress
+	}
+	if err := p.link(p.set(1).table, p.set(1).owner, p.node(3), p.node(4)); err != nil {
+		return err
+	}
+	if p.childRC != nativeOK {
+		return errInProgress
+	}
+	return nil
+}
+
 func TestNativeMoveRollback(t *testing.T) {
 	_, _, root, _ := nativeModel(t)
-	for _, kind := range []string{"permutation", "postorder", "cold", "relocation"} {
+	for _, kind := range []string{"permutation", "postorder", "cold", "relocation", "indexed"} {
 		t.Run(kind, func(t *testing.T) {
 			p := moveUnsorted(t, root.node.schema, true, false)
-			if kind != "permutation" {
+			if kind == "indexed" {
+				p = moveIndexed(t, root.node.schema)
+			} else if kind != "permutation" {
 				p = newMoveProbe(t, root.node.schema, 12)
 				p.term(1, 5, 0, "P", false)
 				p.term(1, 6, 1, "Q", false)
@@ -343,6 +461,9 @@ func TestNativeMoveRollback(t *testing.T) {
 			verify := p.unchanged()
 			run := func() error {
 				return p.apply(func() error {
+					if kind == "indexed" {
+						return p.indexedMoves()
+					}
 					if kind == "relocation" {
 						return p.relocate(p.set(1), p.set(2), p.node(1), nil)
 					}
@@ -619,4 +740,70 @@ func TestNativeMoveResidual(t *testing.T) {
 	if err != nil || winner != x || winner.parent != p.set(2).owner || winner.prev != prev || winner.next != next || next.prev != x || prev.next != x {
 		t.Fatal("lost residual cursor", err)
 	}
+}
+
+func TestNativeMoveEmptyTransfer(t *testing.T) {
+	_, _, root, _ := nativeModel(t)
+	for _, extra := range []bool{false, true} {
+		p := newMoveProbe(t, root.node.schema, 4)
+		src := p.term(3, 3, 3, "1", false)
+		p.term(3, 4, 3, "2", false)
+		x := p.term(1, 1, 3, "1", true)
+		y := p.term(1, 2, 3, "2", true)
+		p.must(func() error { return p.copySlots(src, x) })
+		if extra {
+			p.must(func() error { return p.copySlots(src, y) })
+		}
+		want := append(slices.Clone(y.node.carriedRB), x.node.carriedRB...)
+		if len(x.node.carriedRB) != 1 || moveTree(x) != nil {
+			t.Fatal("missing empty slot")
+		}
+		verify := p.unchanged()
+		move := func() error { return p.relocate(p.set(1), p.set(2), x, nil) }
+		stop := errors.New("after transfer")
+		if err := p.apply(func() error {
+			if err := move(); err != nil {
+				return err
+			}
+			return stop
+		}); !errors.Is(err, stop) {
+			t.Fatal(err)
+		}
+		verify()
+		p.must(move)
+		if len(x.node.carriedRB) != 0 || !slices.Equal(y.node.carriedRB, want) || moveTree(y) != nil {
+			t.Fatal("empty annotation transfer")
+		}
+	}
+}
+
+func TestNativeMoveIndexedSavepoint(t *testing.T) {
+	_, _, root, _ := nativeModel(t)
+	p := moveIndexed(t, root.node.schema)
+	verify := p.unchanged()
+	rejected := errors.New("after indexed moves")
+	var trace []uint64
+	run := func(limit uint64, log *[]uint64) error {
+		w := p.h.work
+		w.hashLimit, w.hashTrace = limit, log
+		defer w.beginHashWork()()
+		w.hashUsed = 1
+		return p.apply(func() error {
+			if err := p.indexedMoves(); err != nil {
+				return err
+			}
+			return rejected
+		})
+	}
+	if err := run(0, &trace); !errors.Is(err, rejected) || len(trace) < 100 {
+		t.Fatal(err, len(trace))
+	}
+	verify()
+	for i, cost := range trace {
+		if err := run(cost-1, nil); !errors.Is(err, yang.ErrBudget) {
+			t.Fatal(i, err)
+		}
+		verify()
+	}
+	t.Logf("%d indexed budget boundaries", len(trace))
 }

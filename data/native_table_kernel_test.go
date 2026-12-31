@@ -64,6 +64,9 @@ type nativeTable struct {
 }
 
 type nativeHarness struct {
+	// Test observer, including the triggering insert before a resize and
+	// every replayed bucket member. No observer on measured operations.
+	recordChange     func(*nativeTable)
 	work             *workCounter
 	ctx              context.Context
 	epoch            uint64
@@ -340,6 +343,9 @@ func (h *nativeHarness) insert(t *nativeTable, n *Node, hash uint32, check bool)
 	*r = nativeOccurrence{n, hash, nativeNoRecord}
 	b.last = i
 	t.free, t.used, t.mode = free, t.used+1, mode
+	if h.recordChange != nil {
+		h.recordChange(t)
+	}
 	if mode == 2 && percent >= 75 {
 		return nativeOK, h.resize(t, t.size*2, check)
 	}
@@ -376,6 +382,9 @@ func (h *nativeHarness) remove(t *nativeTable, n *Node, hash uint32) (nativeStat
 	}
 	*r = nativeOccurrence{next: t.free} // do not retain an inactive node pointer
 	t.free, t.used = i, t.used-1
+	if h.recordChange != nil {
+		h.recordChange(t)
+	}
 	if t.mode == 2 && uint64(t.used)*100/uint64(t.size) < 25 && t.size > 8 {
 		return nativeOK, h.resize(t, t.size/2, true)
 	}

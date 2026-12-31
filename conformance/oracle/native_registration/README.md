@@ -3828,6 +3828,7 @@ owner. The unmodified build provides no occurrence-lifetime evidence.
 
 | Request under `cases/move` | Decisive observation |
 | --- | --- |
+| `empty-slot`, `two-slots` | Copy an empty sorting annotation with flags 64. Transfer it to the successor, after any earlier annotation. |
 | `empty` | Choose the empty route once. Keep the existing source order and sorting tree through the fourth-child build. |
 | `schema`, `mixed` | Choose the current anchor or leader for each run. In `mixed`, p and q build the table before the sorted run. End with z. |
 | `relocate` | Remove while linked. Move across parents, shrink the source, then move back before the saved sibling. Both positive moves create history. |
@@ -3837,15 +3838,17 @@ owner. The unmodified build provides no occurrence-lifetime evidence.
 | `defined` | Observe front, metadata transfer, among and back. The native source arrivals are 21, 22, 23. |
 | `postorder`, `mixed` | Observe `move.nodes3` and `move.released` before the first member removal. The five-member RB postorder is 21, 23, 24, 25, 22. Check all three equal values by identity. |
 
-The checker rejects omission of each of the 746 move callbacks. It also
+The checker rejects omission of each of the 1870 private callbacks,
+including setup, sibling detachment, removal, insertion and resize. It also
 checks 21 refusals, including the three scripts separated by blank lines
 in `move/refuse.calls`, one changed line at each position of the fixed
 control and an extra command. Each refusal must exit 4 with the exact
 accepted stdout prefix. `TestNativeMoveFixedRefusals` also substitutes
 values, flags, sibling positions, a schema successor, a different print
 target and an extra request. Feed each complete Go JSON selection to
-`python3 sensitivity.py --moves`. The inventory includes 112 move leaves
-in addition to producer, copy and parsing coverage.
+`python3 sensitivity.py --moves`. The inventory includes 120 move leaves
+in addition to producer, copy and parsing coverage. It also requires
+the private move tests and their permutation, rollback, tail and work cases.
 
 ### Native merge 2 and the D-0062 alternative
 
@@ -3860,6 +3863,12 @@ Go replay continues from those snapshots.
 | `merge2-successor` | 13 | Among can step into another schema | 21, 22, 23 | 21, 11, 22, 12, 23, 19 |
 | `merge2-before` | 11 | Back can leave the continuation unset | 22, 21 | 21, 22, 11, 12 |
 | `merge2-unsorted` | 12 | Among can exhaust its forward iterator | 22, 21 | 12, 21, 22, 11 |
+
+For the unsorted pair, `lyds_merge_nodes2_front` would insert handle
+11 into the source tree. Its predecessor walk would link 22 before
+11 and then 21 before 22. The resulting destination prefixes would be
+[22,11,12] and [21,22,11,12]. These are source deductions only.
+The driver stops before entry. D-0062 starts separately from the stop.
 
 Only `--quiet --fixed-move` and `--events --fixed-move` admit the
 separate `move/defined` control. Check its exact lines before dispatch.
@@ -3885,8 +3894,8 @@ own frontier without a fresh search through all later arrivals.
 D1. With an existing table the historical winner can still be D4.
 Repeat both with an opaque separator. `TestNativeMoveTail` checks both
 RB branches with nonmembers followed in physical order, including a tie.
-The general driver still refuses incomplete RB runs. The tail and
-ordered empty metadata controls are private Go evidence.
+The general driver still refuses incomplete RB runs. The tail controls remain private.
+The empty-slot tests also have live comparisons in both builds.
 
 ### Rollback, lifetime and work
 
@@ -3894,9 +3903,11 @@ The G4 journal keeps both link sets and table roots. The G5 topology
 journal also keeps rotations, deletion history and ordered annotation
 slots until the outer operation completes. `TestNativeMoveRollback`
 checks cancellation and panic at 445 permutation, 427 postorder, 572
-cold and 141 single-relocation boundaries. `TestNativeMoveBudget`
+cold, 141 single-relocation and 1003 indexed relocation boundaries. `TestNativeMoveBudget`
 exhausts each of 270 debits with an opaque separator. The savepoint
-test rejects a completed inner move. Each failure restores the original
+test rejects a completed inner move. `TestNativeMoveIndexedSavepoint`
+also writes after the inner commit and checks all 1002 budget limits
+across a shrinking source and a growing destination. Each failure restores the original
 roots without a compensating registration. Additional controls cover a
 foreign owner, a retained synthetic schema occurrence with a new
 physical continuation, and collection of retired metadata.
@@ -3907,13 +3918,16 @@ modulo seven. The main comparison uses individual G4 sorted insertions.
 Main has no whole-move kernel. An overlay of the G4 producer from
 `8eb548974bee1e20bfc12146fb98f3240190f156` retained its original
 `link` and supplied the separate placement helper for G7 compilation.
-The G4 triples matched on main and head. Each triple gives counted
+An additional overlay of `4a20f8e` with the missing parser helpers gave the same G4 counts as main.
+Visits and charges matched on main and head. The 64-member distinct
+G4 control measured 1276 allocations on main and 1275 here. The other
+three allocation counts matched. Each triple gives counted
 visits, charged work and allocations. Branch 3 starts with two
 destination members. The others start with one.
 
 | Members | Repeated | G4 main and head | G7 nodes1 | G7 nodes2 policy | G7 nodes3 |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 64 | No | 11255 / 711653 / 1275 | 11213 / 1235920 / 2242 | 9770 / 804842 / 1470 | 8449 / 1132764 / 1786 |
+| 64 | No | 11255 / 711653 / 1276→1275 | 11213 / 1235920 / 2242 | 9770 / 804842 / 1470 | 8449 / 1132764 / 1786 |
 | 64 | Yes | 8989 / 701050 / 1261 | 8600 / 1127630 / 1794 | 10139 / 807636 / 1474 | 9058 / 1134001 / 1786 |
 | 256 | No | 48934 / 3430446 / 5713 | 48550 / 6285155 / 9560 | 40823 / 3765499 / 6480 | 36073 / 5417501 / 7148 |
 | 256 | Yes | 38903 / 2906413 / 5027 | 37188 / 5365721 / 7117 | 42328 / 3717778 / 6420 | 38964 / 5328163 / 7040 |
@@ -3923,32 +3937,64 @@ slot allocation, source visits and registration work. The permutation
 uses linear auxiliary storage and linear visits outside the ordered
 insertions and the existing table primitives.
 
+### G7 comparison checks
+
+A refers to the encoding findings. B refers to the evidence findings.
+The control runs used `f6bf6f19` and the same request files. The Go
+controls changed one value at a time through compiler overlays.
+`TestNativeMoveEvidence` runs `move_mutations.py` against both drivers
+and both modes. The old checks admitted all 170 altered traces.
+The current checks reject all 170. Each control first checks the
+unaltered replay. Only the instrumented events run supplies private steps.
+
+| Findings | Sites checked and change | Regression and earlier result | Limit |
+| --- | --- | --- | --- |
+| A1–2, B8 | `boundary_policy`, `nativeCompletedReplay`, `checkMove` and `Move.command` check setup, successful stop, values, dispatch trees, detached links and unchanged final image. | All four `merge2-*` controls previously admitted suffix, value, owner, status and pre-entry callback changes. `TestNativeMovePairs` also compares each Go setup image. | No native continuation from the stops. |
+| A3, B1 | `instrument.py` saves the annotation parent across `lyd_free_meta_single`. `Move.whole` and Go `watch` check operands at release. | The old `mixed` events used 21 in place of 24. `TestNativeMoveLive/mixed` failed with the earlier observer. | Quiet and comparison builds have no private operands. |
+| A4–5, B7, B9 | `Move.sorted_insert/whole/relocate`, `Tree`, `check_slots` and Go `slots` distinguish absence, empty, singleton and populated trees. Check stored and working roots separately. | `single`, `alone`, `cold`, `postorder` and `defined` admitted early publication, delayed insertion, lost or surviving metadata, invalid owner and colour. | The Go policy publishes earlier than native front. Compare native timing before projection. |
+| A6, B2–3, B11 | `Move.registration`, `Table.change`, `compare` and `watch` check both endpoints, helper fields, statuses, build, remove, insert and bucket-order reinsertion. | `relocate` and `empty` admitted wrong owner, missing tables, no mutation and resize reorder. An injected internal insert status passed `single` with the old Go checks. | Void wrappers use nested results and diagnostics. |
+| A7, B4 | `check_table` computes serials before normalization. It checks every owned table, the allocation registry and observed continuity. | `relocate` admitted retired serial reuse, changed survivors, assurance downgrade and an extra live table. | The unmodified build reports unknown continuity. Restoration is a separate private operation. |
+| A8, B12 | `moveHistory` checks each primitive image and frontier, retained roots, detached remainder, RB edges, schema and both lookup directions. | Swapping arriving instance pointers with intact hashes and slots passed the old `TestNativeMovePermutation`. It now fails. Repeat with existing storage and opaque separators. | Observe G1 writes only during the private controls. No repeated scans in the move kernel. |
+| A9, B12 | `unchanged`, `captureStorage` and `TestNativeMoveIndexedSavepoint` check maps, directories, cells, links, node state, statuses and nested writes. | Exchanged RB mappings, a changed cell, a changed node hash and a changed status each passed the old rollback verifier. All four fail now. | Roots alone cannot establish contents. The native driver has no Go journal. |
+| A10, B5 | `identity.validate`, `move_test.verify` and the Go refusal bridge check launch mode, callback counts and order through each accepted prefix. | The old checks admitted missing detach callbacks, private events before print, a prefix missing 62 attach callbacks and changed prefix JSON. `TestNativeMoveFixedRefusals` retains the exact accepted bytes. | The 21 refusals already returned 4. Their command language stays fixed. |
+| A11, B6, B10 | `compare`, `image`, `moveDescendant` and `checkParseImage` check detached tails, both parents, inner table, reads, result operands, logs and errors. | `postorder`, `descendant` and `alone` admitted a broken cyclic tail, changed flags, changed printed state or added diagnostics. | Context setup retains its bootstrap logs. |
+| A12 and multiple-slot follow-up | `copySlots`, `relocate`, `node_json`, protocol and both projections preserve ordered annotations. Select the first slot independently of tree membership. | `TestNativeMoveEmptyTransfer` previously returned an operation error. `two-slots` produced duplicate JSON members in all four replays. | Keep the single-slot wire shape. Use `rb_slots` with first observed owner and current owner for multiple slots. |
+
+The schedule cache accepts only the listed requests and fixed prefixes.
+It holds at most 40 models with at most 24 commands each. The native
+observer bounds metadata and tree visits per node. The Go copy charges
+for the slot slice and each empty tree before publication. Journal
+restoration retains the original slot order and root identities.
+
 ### G7 frozen cost measurement
 
 `cost.py measure` exited 0 with 92 scenarios and 1100 cells. Four
 allocation cells changed across three calls per scenario. Every visit
-and charge matched the frozen baseline. The two rollback-7 cells
-exceeded their ceilings. The source of this variation remains open.
+and charge matched the frozen baseline. The two newpath cells
+exceeded their ceilings. The earlier G7 measurement exceeded the two
+rollback-7 ceilings by 64 bytes and one allocation. Those cells now
+match baseline. The source of this variation remains open.
 The measurement covers legacy public routes. The G3 cost gate stays
 closed.
 
 | Scenario | Total metric | Baseline and ceiling | Measured | Change |
 | --- | --- | ---: | ---: | ---: |
-| `J-bound/rollback-7` | TotalAlloc | 81144 | 81208 | +64 |
-| `J-bound/rollback-7` | Mallocs | 224 | 225 | +1 |
+| `X-discard/newpath` | TotalAlloc | 47448 | 47496 | +48 |
+| `X-discard/newpath` | Mallocs | 287 | 288 | +1 |
 | `J-bound/rollback-9` | TotalAlloc | 132400 | 132352 | −48 |
 | `J-bound/rollback-9` | Mallocs | 252 | 251 | −1 |
 
 The unchanged baseline digest is
 `58cd52dce5c414a6daeb0c4de66c6ab276765e875845d24fb076c3e25895aa3c`.
-The measured input digest is
-`f1a9133ba60bcc4a90905c2f1b2d02d2a121a12c1cb947d0570476d0a84fc7c1`.
+The measurement preceded the report-count correction in the oracle-only
+Go test and the final documentation updates. The measured input digest is
+`4cd17b6ab67f9376211277cd01ae155cb186fcf8431ae2a27bc9af4cdbd912a1`.
 The candidate digest is
-`5a4f442b8b54d5a10794d34bc05b326e01f47ad7f0087d41b44c593d449e0246`.
+`b91ab58dfaa5d31d97a8a5777468e9ed6f6fbf7197462384895b56a78e917b48`.
 
 ### G7 failure controls
 
-Both builds of the original driver stopped on the new fixed positive
+Before G7, both builds of the original driver stopped on the fixed positive
 case and accepted its altered first destination constructor. All four
 leaves of each regression failed on the original driver. The general
 refusals already existed and still preserve their prefixes.
@@ -3976,7 +4022,7 @@ line index advanced exactly 17 times. The three general refusals ended
 at 11 attachment, 2 duplication and 1 before visit respectively. The
 existing 4096-visit limits still apply.
 
-### G7 verification
+### G7 verification before the comparison changes
 
 The heavy checks ran under the shared lock with UTC on the host and in
 the linux/amd64 container. The make targets used a writable container

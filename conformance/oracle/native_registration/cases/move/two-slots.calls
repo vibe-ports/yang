@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+root 1 c
+root 2 c
+root 3 c
+term 31 3 v 1
+term 32 3 v 2
+dup 11 31 1 64
+dup 12 31 1 64
+attach 2 11
+print 1
+print 2

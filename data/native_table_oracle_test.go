@@ -556,7 +556,7 @@ func nativeCompletedReplay(script string, results []nativeDriverResult, terminal
 				}
 			}
 		}
-		if (terminal == "boundary.tombstoned-handle" || terminal == "boundary.tombstoned-semantic-probe") &&
+		if (terminal == "boundary.tombstoned-handle" || terminal == "boundary.tombstoned-semantic-probe" || terminal == "boundary.merge2-driver-safe-prefix") &&
 			row.Operation == wantTerminal.operation && row.Event != terminal {
 			return fmt.Errorf("native entry before refusal")
 		}

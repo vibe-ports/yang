@@ -1420,7 +1420,7 @@ def main():
                 rc, rows = run(name, option, unmodified=unmodified)
                 assert rc == 0 and rows[-1]['event'] == 'boundary.merge2-driver-safe-prefix', (name, option, unmodified)
                 completed_replay(name, rows)
-                normalized_reads(name, rows)
+                normalized_reads(name, rows, events=option != '--quiet')
                 stop = STOPS[name][0]
                 assert not any(r['operation'] >= stop and not r['event'].startswith('boundary.') for r in rows), 'native merge2 entered after safe prefix'
                 if option == '--events' and not unmodified:

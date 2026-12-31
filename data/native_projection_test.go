@@ -226,6 +226,12 @@ func (r nativeProjectionRow) checkRefs(old, current map[int]any, live any) error
 			}
 		} else {
 			_, hints := node["hints"]
+			if slots, multiple := node["rb_slots"].([]any); multiple {
+				if !ok || len(payload) != 24 || !reflect.DeepEqual(payload[23], nativeMoveSlots(slots, current)) {
+					return fmt.Errorf("invalid projected sorting slots")
+				}
+				payload = payload[:23]
+			}
 			if !ok || !hints && len(payload) != 23 || hints && (len(payload) != 24 || payload[23] != node["hints"]) {
 				return fmt.Errorf("invalid projected allocation payload")
 			}
@@ -319,4 +325,25 @@ func nativeProjectionPrefixes(node nativeCursorRow, projected any) bool {
 		}
 	}
 	return true
+}
+
+func nativeMoveSlots(slots []any, refs map[int]any) []any {
+	ref := func(row nativeCursorRow, key string) any {
+		g := cursorNumber(row, key)
+		if g == 0 {
+			return float64(0)
+		}
+		return refs[g]
+	}
+	out := make([]any, 0, len(slots))
+	for _, v := range slots {
+		slot := v.(nativeCursorRow)
+		edges := []any{}
+		for _, raw := range nativeEvidenceArray(slot["rb"]) {
+			edge := raw.(nativeCursorRow)
+			edges = append(edges, []any{ref(edge, "owner"), ref(edge, "node"), ref(edge, "parent"), ref(edge, "left"), ref(edge, "right"), edge["color"]})
+		}
+		out = append(out, []any{ref(slot, "origin"), ref(slot, "owner"), ref(slot, "rb_root"), ref(slot, "rb_stored_root"), edges})
+	}
+	return out
 }

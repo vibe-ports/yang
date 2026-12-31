@@ -130,7 +130,10 @@ def node_fields(read_context, module, schema, nodetype, sorted_metadata, bound):
                    'hints': int, 'opaque_name': opaque_name, 'opaque_module': opaque_bytes, 'opaque_prefix': opaque_bytes, 'opaque_value': native_bytes}
         if bound:
             fields['prefixes'] = array(required_record({'prefix': opaque_bytes, 'uri': native_bytes}))
-    if sorted_metadata:
+    if sorted_metadata > 1:
+        fields['rb_slots'] = array(required_record({'origin': int, 'owner': int, 'rb_stored_root': int,
+                                                    'rb_root': int, 'rb': array(rb_member)}))
+    elif sorted_metadata:
         fields |= {'rb_stored_root': int, 'rb_root': int, 'rb': array(rb_member)}
     return required_record(fields)
 
@@ -142,8 +145,16 @@ def node(value, read_context, module):
         assert value['current'] in ('unavailable', 'unsafe-native-links', 'constructing'), 'invalid availability'
         assert value['alive'] or value['current'] == 'unavailable', 'invalid tombstone'
         return
-    fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), encoded('lyds_tree') in value.get('metadata', []), value.get('prefix_bound') is True)
+    metadata = value.get('metadata')
+    assert type(metadata) is list
+    count = metadata.count(encoded('lyds_tree'))
+    fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), min(count, 2), value.get('prefix_bound') is True)
     fields(value)
+    if count > 1:
+        assert len(value['rb_slots']) == count
+        for slot in value['rb_slots']:
+            assert slot['owner'] == value['generation'] and slot['origin'] > 0
+            assert all(e['color'] in (0, 1) and e['owner'] == slot['owner'] for e in slot['rb'])
     if 'hints' in value: assert 0 <= value['hints'] <= 0xffffffff, 'invalid hints'
     if value.get('nodetype') in ANY_NODE_TYPES:
         assert not value['first'] or value['value'] is None, 'dual any representation'

@@ -80,7 +80,8 @@ COMMAND_RESULTS |= {cmd: 'read.selection.' + cmd[5:] for cmd in SELECTIONS}
 # These operations have no callbacks in either mode or build. Typed value
 # selection can construct and release a temporary native instance.
 CURSOR_READS = (SELECTIONS - {'read-value'}) | {'read-cursor'}
-PRE_ENTRY = frozenset(('boundary.tombstoned-handle', 'boundary.tombstoned-semantic-probe'))
+PRE_ENTRY = frozenset(('boundary.tombstoned-handle', 'boundary.tombstoned-semantic-probe',
+                       'boundary.merge2-driver-safe-prefix'))
 
 # One inventory for every live input handle. Output handles and historical
 # memory-reuse controls are checked separately; zero denotes a native NULL.
@@ -208,6 +209,12 @@ def boundary_policy(req, rows, *, allow_remote=False):
         if not event.startswith('boundary.'): continue
         assert event in BOUNDARY_COMMANDS, 'unknown native boundary'
         assert 0 < operation <= len(req) and req[operation - 1][0] in BOUNDARY_COMMANDS[event], 'boundary at wrong request'
+        if event == 'boundary.merge2-driver-safe-prefix':
+            assert index and rows[index-1]['operation'] == operation-1 and not row['rc'], 'native merge2 entry/status'
+            assert not row['logs'] and not row['diagnostics']
+            assert all(not r.get('rc') for r in rows if r['event'] in COMMANDS), 'merge2 setup'
+            for key in ('nodes', 'bindings', 'schemas', 'tables'):
+                assert rows[index-1][key] == row[key], 'merge2 changed state or table identity'
         if event == OBSERVATIONAL_BOUNDARY and allow_remote: continue
         assert index == len(rows) - 1, 'evidence after terminal boundary'
 
@@ -1320,6 +1327,15 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
     read_context_evidence = inferred_context if read_context is None else read_context
     assert rows and rows[0]['event'] == 'driver.ready.actual-children-callback', 'missing bootstrap evidence'
     assert rows[0]['operation'] == 0 and sum(r['event'] == 'driver.ready.actual-children-callback' for r in rows) == 1, 'invalid bootstrap count/operation'
+    # Match the trusted request before consulting the trace. Reject missing
+    # callbacks by count before expanding the remaining nested snapshots.
+    move = None
+    if 4 <= len(req) <= 24 and req[0][0] in ('root','context') and any(f[0] in ('attach', 'before', 'detach-siblings', 'dup') for f in req):
+        from move_contract import profile
+        move = profile(req)
+        if move and events is not None:
+            hooks = events and rows[0]['allocation_scope'] == 'every-allocation'
+            assert len(rows) == 1+sum(hooks or not step[2] for step in move.steps), 'move callback inventory'
     # Check every closed layout before walking history. A malformed late row
     # must not require constructing all earlier registries just to reject it.
     for row in rows:
@@ -1333,6 +1349,10 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
         event, operation = row['event'], row.get('operation', 0)
         command = 0 < operation <= len(req) and event == req[operation - 1][0]
         assert event not in COMMANDS or command, 'command at wrong request'
+        if event.startswith(('move.', 'lyds_merge_nodes2_')):
+            assert (operation and req[operation-1][0] == 'attach' and events is not False and
+                    rows[0]['allocation_scope'] == 'every-allocation' and not row['rc']), 'unexpected move callback'
+            assert move is not None, 'move callback outside scheduled replay'
         shape(row, command or event == 'driver.ready.actual-children-callback', read_context_evidence)
         if 'nodes' in row:
             if module_mode is None:
@@ -1359,6 +1379,9 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
     # supply the requested mode even if every copy hook disappeared.
     verbose = events if events is not None else any(
         'nodes' in r and r['event'].endswith(('.before', '.after')) for r in rows)
+    if move:
+        from move_contract import compare
+        compare(move, rows, instrumented and verbose)
     compared, history, captures = {}, [], {}
     prefix_update = prefix_verdict = None
     replay = comparison or Comparison()
@@ -1843,7 +1866,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                     ref = n.get(field, 0)
                     assert ref == 0 or ref in nodes, ('missing link identity', field, ref)
                     if command: assert ref == 0 or nodes[ref]['alive'], ('live link to tombstone', field, ref)
-                for member in n.get('rb', []):
+                for slot in n.get('rb_slots', ()):
+                    assert slot['owner'] == g and slot['origin'] in nodes
+                    for field in ('rb_root', 'rb_stored_root'):
+                        assert not slot[field] or slot[field] in nodes
+                for member in (m for slot in n.get('rb_slots', (n,)) for m in slot.get('rb', ())):
                     for field in ('owner', 'node', 'parent', 'left', 'right'):
                         ref = member[field]
                         assert not ref or ref in nodes, 'missing RB identity'
@@ -2170,6 +2197,11 @@ def validate(script, rows, refs=None, *, project=True, read_context=None, dirty=
                                         n['context'], n['metadata'], n.get('opaque_name'), n.get('opaque_module'), n.get('opaque_prefix'), n.get('opaque_value'),
                                         ref(n.get('rb_root', 0)), ref(n.get('rb_stored_root', 0)),
                                         [{f: ref(v) if f != 'color' else v for f, v in r.items()} for r in n.get('rb', [])])
+                        if 'rb_slots' in n:
+                            live[ref(g)] += ([(ref(slot['origin']), ref(slot['owner']), ref(slot['rb_root']),
+                                               ref(slot['rb_stored_root']),
+                                               [(ref(e['owner']), ref(e['node']), ref(e['parent']),
+                                                 ref(e['left']), ref(e['right']), e['color']) for e in slot['rb']]) for slot in n['rb_slots']],)
                         if 'hints' in n: live[ref(g)] += (n['hints'],)
                 normalized[operation, 'identity.state'] = (live, {h: (ref(b['generation']), b['revision'], b['operation']) for h, b in bs.items()})
                 normalized[operation, 'envelope'] = (row['event'], row['rc'], row.get('modules'),
@@ -2223,7 +2255,14 @@ if __name__ == '__main__':
             setup(script, rows)
         else:
             check(parsing, rows, events and rows[0]['allocation_scope'] == 'every-allocation', script)
-    if case and case.startswith('move/'):
+    if case == 'move-prefix':
+        from move_contract import profile, compare
+        from producer_test import setup
+        rows = payload['rows']
+        setup(script, rows)
+        if requests(script):
+            compare(profile(requests(script)), rows, events and rows[0]['allocation_scope']=='every-allocation')
+    elif case and case.startswith('move/'):
         from move_test import check
         rows = payload['rows']
         check(case[5:], rows, events and rows[0]['allocation_scope'] == 'every-allocation', script)

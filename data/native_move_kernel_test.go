@@ -251,8 +251,10 @@ func (m *moveUnit) relocate(src, dst parseSet, x, before *nativeChild) error {
 			}
 			alone := leader.prev == leader || (leader.prev.node.schema != leader.node.schema && (leader.next == nil || leader.next.node.schema != leader.node.schema))
 			if slots := leader.node.carriedRB; len(slots) != 0 && !alone {
-				d := moveTree(leader)
-				if d == nil || d.work != m.h.work || d.nodes[x.node] == nil || d.narrow != nil || d.undo != nil {
+				// lyds_unlink transfers the selected slot even when
+				// rb_remove_node will have nothing to remove.
+				d := slots[0].order
+				if d == nil || d.work != m.h.work || (d.root == nil) != (len(d.nodes) == 0) || d.narrow != nil || d.undo != nil {
 					return errInProgress
 				}
 				if x == leader {
@@ -263,15 +265,17 @@ func (m *moveUnit) relocate(src, dst parseSet, x, before *nativeChild) error {
 						return err
 					}
 				}
-				if err := m.h.alloc(d.removalBound()*128, d.removalBound()); err != nil {
-					return err
+				if d.nodes[x.node] != nil {
+					if err := m.h.alloc(d.removalBound()*128, d.removalBound()); err != nil {
+						return err
+					}
+					a, err := m.rb.touchParse()
+					if err != nil {
+						return err
+					}
+					a.restore = d.armRemovalUndo(x.node, m.h.work)
+					d.remove(x.node)
 				}
-				a, err := m.rb.touchParse()
-				if err != nil {
-					return err
-				}
-				a.restore = d.armRemovalUndo(x.node, m.h.work)
-				d.remove(x.node)
 			}
 		}
 		if err := m.unlink(src.table, x); err != nil {
@@ -763,4 +767,25 @@ func (r *moveRun) permute(src *nativeChild, d *dirtyOrder) error {
 		}
 	}
 	return nil
+}
+
+// LYD_DUP_NO_LYDS preserves each sorting annotation unless NO_META is
+// also set. The lyds_tree plugin clears the copied tree pointer.
+func (m *moveUnit) copySlots(src, x *nativeChild) error {
+	if !m.owned(src) || !m.owned(x) || src == x || len(src.node.carriedRB) > 64 || len(x.node.carriedRB) != 0 {
+		return errInProgress
+	}
+	n := len(src.node.carriedRB)
+	if n == 0 {
+		return nil
+	}
+	bytes := uint64(unsafe.Sizeof(dirtyOrder{}) + unsafe.Sizeof(rbCarry{}))
+	if err := m.h.alloc(uint64(n)*bytes, uint64(n)*2); err != nil {
+		return err
+	}
+	slots := make([]rbCarry, n)
+	for i := range slots {
+		slots[i].order = &dirtyOrder{work: m.h.work}
+	}
+	return m.metadata(x, slots)
 }

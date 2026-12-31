@@ -149,5 +149,6 @@ start = "    schema = leader_src->schema;\n    for (iter = leader_src;"
 replace(path, start, '    nr_event("move.nodes1", leader_src, NULL, 0, *leader_dst);\n' + start)
 release = "    RBT_SET(root_meta_src, NULL);\n    lyd_free_meta_single(root_meta_src);"
 replace(path, release,
-        '    nr_event("move.nodes3", *first_src, NULL, 0, *leader_dst);\n' + release +
-        '\n    nr_event("move.released", *first_src, NULL, 0, *leader_dst);')
+        '    const struct lyd_node *nr_owner = root_meta_src->parent;\n'
+        '    nr_event("move.nodes3", nr_owner, NULL, 0, *leader_dst);\n' + release +
+        '\n    nr_event("move.released", nr_owner, NULL, 0, *leader_dst);')

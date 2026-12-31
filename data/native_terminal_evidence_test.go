@@ -91,6 +91,12 @@ func TestNativeTerminalSnapshotEvidence(t *testing.T) {
 						if side == "unmodified" {
 							a, b = left, mutant
 						}
+						if tc.terminal == "boundary.merge2-driver-safe-prefix" {
+							if _, err := nativeReplayCommandEvidence(script, mutant, tc.terminal); err == nil {
+								t.Fatal("accepted invalid pre-entry snapshot")
+							}
+							return
+						}
 						if compare(t, a, b) {
 							t.Fatal("accepted changed terminal snapshot")
 						}

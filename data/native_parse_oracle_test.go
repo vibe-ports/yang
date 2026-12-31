@@ -178,7 +178,7 @@ func checkParseImage(t *testing.T, q *producerProbe, row nativeDriverResult, roo
 			item["hash"] != float64(n.hash) || cursorNumber(item, "flags") != int(n.flags) {
 			t.Fatalf("generation %d: different neighbours, identity, hash or flags", g)
 		}
-		if n.schema != nil && (item["schema"] != hex.EncodeToString([]byte(n.Name())) || n.schema.Kind != schema.List && item["value"] != hex.EncodeToString([]byte(n.Value()))) {
+		if n.schema != nil && (item["schema"] != hex.EncodeToString([]byte(n.Name())) || n.schema.Kind != schema.List && n.schema.Kind != schema.Container && item["value"] != hex.EncodeToString([]byte(n.Value()))) {
 			t.Fatalf("generation %d: term mismatch", g)
 		}
 		ids[g] = n

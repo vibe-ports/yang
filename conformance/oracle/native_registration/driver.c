@@ -356,6 +356,25 @@ static void allocate_table(const struct ly_ht *ht)
     for(unsigned i=0;i<retired_count;++i)if(retired_tables[i]==ht)retired_tables[i]=NULL;
 }
 
+/* Multiple empty sorting items can have identical values. Remember the
+ * first observed owner so their append order remains testable. Never emit
+ * an address or dereference a retired item. */
+struct sorting_origin { uintptr_t address; unsigned owner; };
+static struct sorting_origin origins[LIMIT];
+static unsigned origin_count;
+
+static struct sorting_origin *origin_slot(const void *ptr)
+{
+    size_t i=((uintptr_t)ptr >> 4) % LIMIT;
+    struct sorting_origin *free_slot=NULL;
+    for(unsigned visits=0;visits<4096;++visits,i=(i+1)%LIMIT) {
+        if(origins[i].address==(uintptr_t)ptr && origins[i].owner)return &origins[i];
+        if(!free_slot && !origins[i].owner)free_slot=&origins[i];
+        if(!origins[i].address)return free_slot;
+    }
+    exit(97);
+}
+
 /* Linker interposition observes actual frees in the untouched static objects,
  * including validation/autodeletion and failed public calls. Never inspect the
  * freed object, follow parent links, or retire retained foreign occurrences. */
@@ -375,6 +394,10 @@ void __wrap_free(void *ptr)
     }
 #endif
     if(ptr && ptr==(const void *)table_reuse_target && table_reuse_reserved)exit(100);
+    if(ptr && origin_count) {
+        struct sorting_origin *slot=origin_slot(ptr);
+        if(slot->owner) {slot->owner=0;--origin_count;}
+    }
     __real_free(ptr);
     if(ptr && ptr==(const void *)table_reuse_target) {
         while(reuse_held_count+table_reuse_held_count<LIMIT-8) {
@@ -638,16 +661,48 @@ static cJSON *node_json(unsigned i)
         number(j,"hints",a->hints);
         raw_bytes_or_null(j,"value",a->value);
     }
+    cJSON *slots=NULL;
+    unsigned sorted=0, budget=4096;
     cJSON *metas=cJSON_AddArrayToObject(j,"metadata"); for(const struct lyd_meta *m=n->meta;m;m=m->next) {
+        if(!budget--)exit(97);
         if(!cJSON_AddItemToArray(metas,raw_bytes_value(m->name)))exit(91);
+        if(!strcmp(m->name,"lyds_tree"))++sorted;
+    }
+    budget=4096;
+    if(sorted>1 && !(slots=cJSON_AddArrayToObject(j,"rb_slots")))exit(91);
+    for(const struct lyd_meta *m=n->meta;sorted && m;m=m->next) {
         if(!strcmp(m->name,"lyds_tree")) {
-            cJSON *rb=cJSON_AddArrayToObject(j,"rb");
-            const struct nr_rb *stack[4096];unsigned count=0,visits=0;
+            --sorted;
+            struct sorting_origin *origin=origin_slot(m);
+            if(!origin->owner) { *origin=(struct sorting_origin){(uintptr_t)m,i};++origin_count; }
+            cJSON *slot=j;
+            if(slots) {
+                slot=cJSON_CreateObject();
+                if(!slot || !cJSON_AddItemToArray(slots,slot) ||
+                   !cJSON_AddNumberToObject(slot,"owner",i) ||
+                   !cJSON_AddNumberToObject(slot,"origin",origin->owner))exit(91);
+            }
+            cJSON *rb=cJSON_AddArrayToObject(slot,"rb");
+            const struct nr_rb *stack[4096];unsigned count=0;
             const struct nr_rb *stored=sorting_tree(m), *root=rb_root(stored);
-            number(j,"rb_stored_root",identity(stored?stored->dnode:NULL));
-            number(j,"rb_root",identity(root?root->dnode:NULL));
+            if(!rb || !cJSON_AddNumberToObject(slot,"rb_stored_root",identity(stored?stored->dnode:NULL)) ||
+               !cJSON_AddNumberToObject(slot,"rb_root",identity(root?root->dnode:NULL)))exit(91);
             if(root)stack[count++]=root;
-            while(count) {if(++visits>4096)exit(97);const struct nr_rb *r=stack[--count];cJSON *rj=cJSON_CreateObject();number(rj,"owner",i);number(rj,"node",identity(r->dnode));number(rj,"parent",identity(r->parent?r->parent->dnode:NULL));number(rj,"left",identity(r->left?r->left->dnode:NULL));number(rj,"right",identity(r->right?r->right->dnode:NULL));number(rj,"color",r->color);cJSON_AddItemToArray(rb,rj);if(count+2>4096)exit(97);if(r->right)stack[count++]=r->right;if(r->left)stack[count++]=r->left;}
+            while(count) {
+                if(!budget--)exit(97);
+                const struct nr_rb *r=stack[--count];
+                cJSON *rj=cJSON_CreateObject();
+                if(!rj || !cJSON_AddItemToArray(rb,rj) ||
+                   !cJSON_AddNumberToObject(rj,"owner",i) ||
+                   !cJSON_AddNumberToObject(rj,"node",identity(r->dnode)) ||
+                   !cJSON_AddNumberToObject(rj,"parent",identity(r->parent?r->parent->dnode:NULL)) ||
+                   !cJSON_AddNumberToObject(rj,"left",identity(r->left?r->left->dnode:NULL)) ||
+                   !cJSON_AddNumberToObject(rj,"right",identity(r->right?r->right->dnode:NULL)) ||
+                   !cJSON_AddNumberToObject(rj,"color",r->color))exit(91);
+                if(count+2>4096)exit(97);
+                if(r->right)stack[count++]=r->right;
+                if(r->left)stack[count++]=r->left;
+            }
         }
     }
     return j;

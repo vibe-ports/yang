@@ -111,7 +111,7 @@ def parsing_leaves():
 
 
 def move_leaves():
-    live = 'empty schema relocate single alone descendant cold retained postorder mixed defined'.split()
+    live = 'empty-slot two-slots empty schema relocate single alone descendant cold retained postorder mixed defined'.split()
     return {f'TestNativeMove{kind}/{case}/{role}/{mode}'
             for kind, cases, verbose in (('Live', live, True),
                                          ('Pairs', ('defined', 'successor', 'before', 'unsorted'), True),
@@ -120,7 +120,22 @@ def move_leaves():
             for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
 
 
-def replay_results(records, expected):
+def private_moves():
+    names = ('Evidence Permutation Tail Rollback Savepoint Lifetime Budget Guards Work ColdMetadata '
+             'Residual EmptyTransfer IndexedSavepoint').split()
+    required = {'TestNativeMove'+name for name in names}
+    required |= {'TestNativeMoveRollback/'+kind
+                 for kind in ('permutation', 'postorder', 'cold', 'relocation', 'indexed')}
+    for flag in ('false', 'true'):
+        required.add('TestNativeMoveTail/'+flag)
+        for other in ('false', 'true'):
+            required.add(f'TestNativeMovePermutation/existing={flag}/opaque={other}')
+        for size in (64, 256):
+            required.add(f'TestNativeMoveWork/{size}/repeated={flag}')
+    return required
+
+
+def replay_results(records, expected, private=()):
     """Check one successful, unskipped data package and the exact replay leaves."""
     pending, passed = set(), set()
     terminal = False
@@ -142,6 +157,7 @@ def replay_results(records, expected):
     roots = {n.split('/')[0] for n in expected}
     actual = {n for n in passed if n.split('/')[0] in roots and n.count('/') >= 3}
     assert actual == expected, ('wrong replay leaves', expected ^ actual)
+    assert not set(private)-passed, ('missing private move tests', set(private)-passed)
     return len(actual)
 
 
@@ -155,7 +171,9 @@ if __name__ == '__main__':
     required = producer_leaves() | copy_leaves()
     if sys.argv[1:]:
         required |= parsing_leaves()
+    private = set()
     if sys.argv[1:] == ['--moves']:
+        private = private_moves()
         required |= move_leaves()
-    count = replay_results((decode_json(line) for line in sys.stdin), required)
+    count = replay_results((decode_json(line) for line in sys.stdin), required, private)
     print(f'{count} required leaves passed, zero skips')
