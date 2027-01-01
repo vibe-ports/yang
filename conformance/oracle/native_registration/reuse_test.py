@@ -59,12 +59,12 @@ def evidence(name, rows):
             assert any(r['old_generation'] == rows[-1]['generation'] for r in check.commands(rows, 'allocation.address-reuse'))
 
 
-def compile_control(source, directory):
+def compile_control(source, directory, *, extra=()):
     binaries = []
     for plain in (False, True):
         binary = directory / ('driver-unmodified' if plain else 'driver')
         tree, config = ('source', 'config') if plain else ('instrumented', 'static')
-        args = ['gcc', *(['-DNR_UNMODIFIED'] if plain else []), '-DNDEBUG', '-O3', '-Wall', '-Wextra',
+        args = ['gcc', *extra, *(['-DNR_UNMODIFIED'] if plain else []), '-DNDEBUG', '-O3', '-Wall', '-Wextra',
                 '-Wpedantic', '-std=c11', '-Wl,--wrap=free', *(['-Wl,--wrap=lyht_remove,--wrap=lyht_remove_with_resize_cb,--wrap=lyht_find_next,--wrap=lyht_find_next_with_collision_cb'] if '__wrap_lyht_remove_with_resize_cb' in source.read_text() else []), '-Dlys_find_child=nr_entry_find_child', '-I' + str(ROOT),
                 '-I' + str(ROOT / '.build' / tree / 'src'),
                 '-I' + str(ROOT / '.build' / config / 'libyang'),

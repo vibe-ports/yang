@@ -384,7 +384,7 @@ func checkMove(t *testing.T, script string, rows []nativeDriverResult, hooks boo
 
 func TestNativeMoveLive(t *testing.T) {
 	t.Parallel()
-	for _, name := range strings.Fields("empty-slot two-slots empty schema relocate single alone descendant cold retained postorder mixed defined") {
+	for _, name := range strings.Fields("empty-slot two-slots cold-origin empty schema relocate single alone descendant cold retained postorder mixed defined") {
 		t.Run(name, func(t *testing.T) {
 			script := moveInput(t, "move/"+name)
 			var extra []string

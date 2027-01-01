@@ -111,7 +111,7 @@ def parsing_leaves():
 
 
 def move_leaves():
-    live = 'empty-slot two-slots empty schema relocate single alone descendant cold retained postorder mixed defined'.split()
+    live = 'empty-slot two-slots cold-origin empty schema relocate single alone descendant cold retained postorder mixed defined'.split()
     return {f'TestNativeMove{kind}/{case}/{role}/{mode}'
             for kind, cases, verbose in (('Live', live, True),
                                          ('Pairs', ('defined', 'successor', 'before', 'unsorted'), True),

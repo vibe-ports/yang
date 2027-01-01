@@ -46,6 +46,12 @@ def changes(case, rows, hooks, observed):
         yield from patch('value', node(end, 22), value=encoded('99'))
         yield from patch('owner', node(end, 21)['rb'][0], owner=node(end, 11)['generation'])
         yield from inject(end, 'lyds_merge_nodes2_front.before')
+    elif case == 'cold-origin':
+        # A matched change in all four replays must still fail the model.
+        completed = event('attach', 10)
+        empty, populated = node(completed, 12)['rb_slots']
+        yield from patch('callback-origin', populated, origin=node(completed, 11)['generation'])
+        yield from patch('swapped-empty-origin', empty, origin=populated['origin'])
     elif case == 'alone':
         end = rows[-1]
         yield from inject(rows[1], 'move.released')
@@ -146,7 +152,7 @@ def verify():
     count = 0
     root = Path(__file__).parent / 'cases'
     for case in ('merge2-defined', 'merge2-successor', 'merge2-before', 'merge2-unsorted',
-                 'alone', 'defined', 'postorder', 'descendant', 'relocate', 'single', 'empty', 'cold', 'mixed'):
+                 'alone', 'defined', 'postorder', 'descendant', 'relocate', 'single', 'empty', 'cold', 'cold-origin', 'mixed'):
         legacy = case.startswith('merge2-')
         script = read_script(root / (('' if legacy else 'move/') + case + '.calls'))
         for observed, driver in ((True, os.environ['YANG_NATIVE_REGISTRATION_DRIVER']), (False, comparison_driver())):

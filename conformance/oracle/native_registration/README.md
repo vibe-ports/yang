@@ -3829,6 +3829,7 @@ owner. The unmodified build provides no occurrence-lifetime evidence.
 | Request under `cases/move` | Decisive observation |
 | --- | --- |
 | `empty-slot`, `two-slots` | Copy an empty sorting annotation with flags 64. Transfer it to the successor, after any earlier annotation. |
+| `cold-origin` | Insert 1 before two cold copies of 3. Move 1 and then the first 3 to the other parent. Check both annotation origins on the remaining 3. |
 | `empty` | Choose the empty route once. Keep the existing source order and sorting tree through the fourth-child build. |
 | `schema`, `mixed` | Choose the current anchor or leader for each run. In `mixed`, p and q build the table before the sorted run. End with z. |
 | `relocate` | Remove while linked. Move across parents, shrink the source, then move back before the saved sibling. Both positive moves create history. |
@@ -3838,7 +3839,7 @@ owner. The unmodified build provides no occurrence-lifetime evidence.
 | `defined` | Observe front, metadata transfer, among and back. The native source arrivals are 21, 22, 23. |
 | `postorder`, `mixed` | Observe `move.nodes3` and `move.released` before the first member removal. The five-member RB postorder is 21, 23, 24, 25, 22. Check all three equal values by identity. |
 
-The checker rejects omission of each of the 1870 private callbacks,
+The checker rejects omission of each of the 1922 private callbacks,
 including setup, sibling detachment, removal, insertion and resize. It also
 checks 21 refusals, including the three scripts separated by blank lines
 in `move/refuse.calls`, one changed line at each position of the fixed
@@ -3846,7 +3847,7 @@ control and an extra command. Each refusal must exit 4 with the exact
 accepted stdout prefix. `TestNativeMoveFixedRefusals` also substitutes
 values, flags, sibling positions, a schema successor, a different print
 target and an extra request. Feed each complete Go JSON selection to
-`python3 sensitivity.py --moves`. The inventory includes 120 move leaves
+`python3 sensitivity.py --moves`. The inventory includes 124 move leaves
 in addition to producer, copy and parsing coverage. It also requires
 the private move tests and their permutation, rollback, tail and work cases.
 
@@ -3944,7 +3945,7 @@ The control runs used `f6bf6f19` and the same request files. The Go
 controls changed one value at a time through compiler overlays.
 `TestNativeMoveEvidence` runs `move_mutations.py` against both drivers
 and both modes. The old checks admitted all 170 altered traces.
-The current checks reject all 170. Each control first checks the
+The current checks reject all 170 and eight additional origin changes. Each control first checks the
 unaltered replay. Only the instrumented events run supplies private steps.
 
 | Findings | Sites checked and change | Regression and earlier result | Limit |
@@ -3958,7 +3959,30 @@ unaltered replay. Only the instrumented events run supplies private steps.
 | A9, B12 | `unchanged`, `captureStorage` and `TestNativeMoveIndexedSavepoint` check maps, directories, cells, links, node state, statuses and nested writes. | Exchanged RB mappings, a changed cell, a changed node hash and a changed status each passed the old rollback verifier. All four fail now. | Roots alone cannot establish contents. The native driver has no Go journal. |
 | A10, B5 | `identity.validate`, `move_test.verify` and the Go refusal bridge check launch mode, callback counts and order through each accepted prefix. | The old checks admitted missing detach callbacks, private events before print, a prefix missing 62 attach callbacks and changed prefix JSON. `TestNativeMoveFixedRefusals` retains the exact accepted bytes. | The 21 refusals already returned 4. Their command language stays fixed. |
 | A11, B6, B10 | `compare`, `image`, `moveDescendant` and `checkParseImage` check detached tails, both parents, inner table, reads, result operands, logs and errors. | `postorder`, `descendant` and `alone` admitted a broken cyclic tail, changed flags, changed printed state or added diagnostics. | Context setup retains its bootstrap logs. |
-| A12 and multiple-slot follow-up | `copySlots`, `relocate`, `node_json`, protocol and both projections preserve ordered annotations. Select the first slot independently of tree membership. | `TestNativeMoveEmptyTransfer` previously returned an operation error. `two-slots` produced duplicate JSON members in all four replays. | Keep the single-slot wire shape. Use `rb_slots` with first observed owner and current owner for multiple slots. |
+| A12 and multiple-slot follow-up | `copySlots`, `relocate`, `node_json`, protocol and both projections preserve ordered annotations. Select the first slot independently of tree membership. | `TestNativeMoveEmptyTransfer` previously returned an operation error. `two-slots` produced duplicate JSON members in all four replays. | Keep the single-slot wire shape. Use `rb_slots` with origin and current owner for multiple slots. |
+
+The origin is the owner at the first completed command that exposes
+the annotation. The ready snapshot establishes the bootstrap origins.
+Each item keeps its origin through transfers until the native free.
+Private callbacks use the current owner for an unpublished item without
+recording it. This rule also covers items that start in a single slot.
+
+In `cold-origin`, handle 12 has an empty annotation. Command 8 creates
+a tree on 11 and transfers it to 13. Commands 9 and 10 move the tree
+back to 11 and then to 12. On `5e61a229`, only instrumented events
+reported 11 as the second origin. Projections differed at commands
+10 through 12. All four replays must report origins 12 and 13, in that
+order, with owner 12 for both slots.
+
+Run `python3 -B origin_work_test.py` after the static build. It counts
+allocation calls, serialized sorting items and origin lookups in
+`node_json` for main (`8eb54897`), `5e61a229` and the working tree.
+All 16 comparisons preserve allocation and item counts. For 24
+descending terms, instrumented events use 1,118,273 allocation calls.
+For 24 terms cycling through three values, they use 798,448. Main
+has no origin table. The fix reduces lookups from 869 and 617 to 49
+in both cases. The other three replays retain 49 lookups each.
+The count excludes the separate retirement check in `__wrap_free`.
 
 The schedule cache accepts only the listed requests and fixed prefixes.
 It holds at most 40 models with at most 24 commands each. The native

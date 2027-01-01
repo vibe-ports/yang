@@ -85,7 +85,7 @@ def check_table(t, image, b, observed):
 
 class Tree:
     """One selected annotation. The stored pointer can trail the current root."""
-    def __init__(self, origin):
+    def __init__(self, origin=None):
         self.origin = origin
         self.stored = self.root = 0
         self.child = {}
@@ -138,7 +138,10 @@ class Tree:
             self.rotate(g, side)
         self.red.discard(self.root)
 
-    def image(self):
+    def image(self, owner, private):
+        # A new item can move before its first completed command.
+        if self.origin is None and not private:
+            self.origin = owner
         edges = []
         def visit(x):
             if x:
@@ -148,7 +151,7 @@ class Tree:
                 visit(right)
         if self.stored:
             visit(self.root)
-        return self.origin, self.stored, self.root if self.stored else 0, tuple(edges)
+        return self.origin or owner, self.stored, self.root if self.stored else 0, tuple(edges)
 
 
 def check_slots(n, want, b):
@@ -156,7 +159,8 @@ def check_slots(n, want, b):
     slots = n.get('rb_slots', [n] if want else [])
     for slot, (origin, stored, root, edges) in zip(slots, want, strict=True):
         if len(want) > 1:
-            assert slot['origin'] == b[origin] and slot['owner'] == n['generation']
+            assert slot['origin'] == b[origin] and slot['owner'] == n['generation'], (
+                'sorting provenance', slot['origin'], b[origin], slot['owner'], n['generation'])
         assert slot['rb_stored_root'] == b[stored] and slot['rb_root'] == b[root], 'RB publication'
         assert slot['rb'] == [dict(owner=n['generation'], node=b[x], parent=b[p], left=b[l],
                                    right=b[r], color=c) for x, p, l, r, c in edges], 'RB topology'
@@ -188,7 +192,7 @@ class Move:
         for g, link in links.items():
             kids = self.forest.get(g)
             endpoints = None if kids is None else ((kids[0], kids[-1]) if kids else (0, 0))
-            nodes[g] = (link, endpoints, tuple(tree.image() for tree in self.slots[g]))
+            nodes[g] = (link, endpoints, tuple(tree.image(g, private) for tree in self.slots[g]))
         tables = {p: t.image() for p, t in self.tables.items()}
         self.steps.append((self.op, event, private, x, anchor, output, nodes, tables,
                            table.image() if table else None, self.working))
@@ -267,11 +271,14 @@ class Move:
         run = [y for y in self.forest[p] if self.names[y] == 'v']
         leader = run[0]
         if not self.slots[leader]:
-            d = Tree(leader)
-            d.add(leader, self.values)
-            d.stored = leader
+            d = Tree()
             self.slots[leader].append(d)
         d = self.slots[leader][0]
+        if not d.root:
+            # Cold runs here are already ordered, including equal siblings.
+            for y in run:
+                d.add(y, self.values)
+            d.stored = d.root
         d.add(x, self.values)
         if detach:
             self.unlink(0, x)
@@ -345,7 +352,7 @@ class Move:
                 self.unlink(0, x)
                 self.link(1, x, before=12)
         if self.case == 'cold':
-            d = Tree(11)
+            d = Tree()
             self.slots[11].append(d)
             for x in (11, 12):
                 d.add(x, self.values)
@@ -396,7 +403,7 @@ class Move:
                 assert opts in (64, 66)
                 self.node(x, 'v', self.values[src])
                 if opts == 64:
-                    self.slots[x] = [Tree(x) for _ in self.slots[src]]
+                    self.slots[x] = [Tree() for _ in self.slots[src]]
             else:
                 p = int(args[1])
                 self.node(x, args[2], args[3])

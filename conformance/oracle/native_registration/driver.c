@@ -356,9 +356,9 @@ static void allocate_table(const struct ly_ht *ht)
     for(unsigned i=0;i<retired_count;++i)if(retired_tables[i]==ht)retired_tables[i]=NULL;
 }
 
-/* Multiple empty sorting items can have identical values. Remember the
- * first observed owner so their append order remains testable. Never emit
- * an address or dereference a retired item. */
+/* Multiple empty sorting items can have identical values. Remember each
+ * item's first command-boundary owner, even while it is the only slot.
+ * Never emit an address or dereference a retired item. */
 struct sorting_origin { uintptr_t address; unsigned owner; };
 static struct sorting_origin origins[LIMIT];
 static unsigned origin_count;
@@ -621,7 +621,7 @@ static void xml_prefixes(cJSON *j, const struct lyd_node_opaq *o)
     }
 }
 
-static cJSON *node_json(unsigned i)
+static cJSON *node_json(unsigned i, int command_boundary)
 {
     cJSON *j=cJSON_CreateObject(); struct identity *id=&identities[i];
     number(j,"generation",i); number(j,"id",id->script); number(j,"creation_operation",id->operation); number(j,"creation_ordinal",id->ordinal); number(j,"source",id->source); number(j,"attempt",id->attempt); cJSON_AddBoolToObject(j,"alive",id->alive);
@@ -673,14 +673,23 @@ static cJSON *node_json(unsigned i)
     for(const struct lyd_meta *m=n->meta;sorted && m;m=m->next) {
         if(!strcmp(m->name,"lyds_tree")) {
             --sorted;
-            struct sorting_origin *origin=origin_slot(m);
-            if(!origin->owner) { *origin=(struct sorting_origin){(uintptr_t)m,i};++origin_count; }
+            /* A callback may see a new item before lyds_move_meta. Use its
+             * current owner locally until both builds reach the boundary. */
+            unsigned owner=i;
+            if(command_boundary || slots) {
+                struct sorting_origin *origin=origin_slot(m);
+                if(origin->owner)owner=origin->owner;
+                else if(command_boundary) {
+                    *origin=(struct sorting_origin){(uintptr_t)m,i};
+                    ++origin_count;
+                }
+            }
             cJSON *slot=j;
             if(slots) {
                 slot=cJSON_CreateObject();
                 if(!slot || !cJSON_AddItemToArray(slots,slot) ||
                    !cJSON_AddNumberToObject(slot,"owner",i) ||
-                   !cJSON_AddNumberToObject(slot,"origin",origin->owner))exit(91);
+                   !cJSON_AddNumberToObject(slot,"origin",owner))exit(91);
             }
             cJSON *rb=cJSON_AddArrayToObject(slot,"rb");
             const struct nr_rb *stack[4096];unsigned count=0;
@@ -712,7 +721,7 @@ static cJSON *node_json(unsigned i)
  * identify their operand by the destination's duplication provenance. */
 static const struct lyd_node *any_target, *any_source;
 static void snapshot_args(const char *event, const void *node, const struct ly_ht *ht, int rc, const void *source,
-        const char *value, unsigned argument)
+        const char *value, unsigned argument, int command_boundary)
 {
     cJSON *j=cJSON_CreateObject(); cJSON_AddStringToObject(j,"event",event); number(j,"operation",op); number(j,"rc",rc); number(j,"node_generation",identity(node)); number(j,"source_generation",identity(source));
     if(!strcmp(event,"any.cleared")) {
@@ -748,7 +757,7 @@ static void snapshot_args(const char *event, const void *node, const struct ly_h
         if(unsafe_snapshot && table_identities[t].alive)cJSON_AddItemToObject(r,"storage",table_json(table_identities[t].ptr));
         cJSON_AddItemToArray(registry,r);
     }
-    cJSON *a=cJSON_AddArrayToObject(j,"nodes"); for(unsigned i=1;i<=identity_count;++i) cJSON_AddItemToArray(a,node_json(i));
+    cJSON *a=cJSON_AddArrayToObject(j,"nodes"); for(unsigned i=1;i<=identity_count;++i) cJSON_AddItemToArray(a,node_json(i,command_boundary));
     /* Compiled ancestry is independent of the current data-parent links,
      * including RPC input/output and synthetic moved-schema frontiers. */
     cJSON *sr=cJSON_AddArrayToObject(j,"schemas");
@@ -776,7 +785,12 @@ static void snapshot_args(const char *event, const void *node, const struct ly_h
 
 static void snapshot(const char *event, const void *node, const struct ly_ht *ht, int rc, const void *source)
 {
-    snapshot_args(event,node,ht,rc,source,NULL,0);
+    snapshot_args(event,node,ht,rc,source,NULL,0,0);
+}
+
+static void command_snapshot(const char *event, const struct ly_ht *ht, int rc)
+{
+    snapshot_args(event,NULL,ht,rc,NULL,NULL,0,1);
 }
 
 static cJSON *typed_result(LY_ERR rc, const struct lyd_node *temporary);
@@ -797,11 +811,11 @@ void nr_event(const char *event, const void *node, const void *table, int rc, co
      * Keep the observer ABI linkable by the frozen historical probes. */
     if(!strcmp(event,"any.cleared")) {
         const struct nr_any_args *args=table;
-        if(events)snapshot_args(event,node,NULL,rc,source,args->value,args->hints);
+        if(events)snapshot_args(event,node,NULL,rc,source,args->value,args->hints,0);
         return;
     }
     if(!strcmp(event,"prefix.compare")) {
-        if(events)snapshot_args(event,node,NULL,rc,source,NULL,*(const uint32_t *)table);
+        if(events)snapshot_args(event,node,NULL,rc,source,NULL,*(const uint32_t *)table,0);
         return;
     }
     if(!strcmp(event,"read.target")) {
@@ -2638,7 +2652,7 @@ int main(int argc, char **argv)
     discover_boundary(seed);
 #endif
     events=(argc>1 && !strcmp(argv[1],"--quiet"))?0:1;
-    snapshot("driver.ready.actual-children-callback",NULL,NULL,0,NULL);
+    command_snapshot("driver.ready.actual-children-callback",NULL,0);
     struct read_position position={0};
     int terminal=0;
     struct key_probe probe={0};
@@ -3118,7 +3132,7 @@ int main(int argc, char **argv)
             if(creating && nodes[a] && identities[identity(nodes[a])].operation==op && !identities[identity(nodes[a])].script)identities[identity(nodes[a])].script=a;
         }
         finish_table_reuse();
-        snapshot(cmd,NULL,generic,rc,NULL);
+        command_snapshot(cmd,generic,rc);
         if(fixed && (rc || (creating && !nodes[a])))return 4;
     }
     if(ferror(stdin))return 6;

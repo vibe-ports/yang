@@ -12,6 +12,7 @@ from transport import read_script, replay_rows, split_refusal
 EXPECTED = {
     'empty-slot': (['{"m:c":{"v":[2]}}', '{"m:c":{"v":[1]}}'], []),
     'two-slots': (['{"m:c":{"v":[1]}}', '{"m:c":{"v":[1]}}'], []),
+    'cold-origin': (['{"m:c":{"v":[3]}}', '{"m:c":{"v":[1,3]}}'], []),
     'empty': (['{"m:c":{"p":"P","q":"Q","v":[2,3,4],"z":"Z"}}', '{}'], [23]),
     'schema': (['{"m:c":{"p":"P","q":"Q","ll":["QQ==","Qg==","Qw=="],"v":[2,3],"z":"Z"}}'], [12]),
     'relocate': (['{"m:c":{"ll":["QQ==","Qg==","Qw=="]}}',
