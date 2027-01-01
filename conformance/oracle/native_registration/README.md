@@ -2440,6 +2440,16 @@ the red-black tree (`tree_data_sorted.h:24-32,58-65,86-99`,
 
 | libyang call | Caller expectation and source | Driver check or fixed argument | Refusal case or disposition |
 | --- | --- | --- | --- |
+| G8 and G9 setup, `ly_ctx_new`, `lys_parse_mem`, `lyd_parse_data_mem`, `lyd_child`, `lyd_parent`, `lyd_child_no_keys`, `lysc_is_key`, `LYD_CTX`, `lyd_get_value`, `lyd_get_meta_value`, `lyd_print_mem` | Use distinct live roots in one context. Preserve schema order, complete string keys and compatible any payloads. Require a successful parse and a new output slot. | Exclusive `--edits` accepts a fixed preparation, its specific action and a probe in order. Built-in JSON, options and callbacks only. Reject any other line before dispatch. Compare status, diagnostics, links, metadata and printed bytes. | `cases/edits` and each altered line, including an extra line after the probe. |
+| G8 `lyd_find_sibling_dup_inst_set`, `lyd_first_sibling`, `lysc_data_parent`, `lysc_is_dup_inst_list`, `lyd_find_sibling_first`, `lyht_find`, `lyht_find_next`, `lyht_find_next_with_collision_cb`, `lyd_hash_table_val_equal`, `lyd_compare_single`, `ly_set_new`, `ly_set_add`, `ly_set_free` | Check parent and context before rewind. Use the distinguished first instance, then the current iterator hash. Filter candidate,target in a table and target,candidate without one. Recurse for duplicate-instance schemas only (tree_data.c 3311–3385). | Check exact pointer order with different keyed descendants and repeated state. Bound repeated-pointer iteration separately. | Linear and indexed sets, state, G1 find-next watchdog. |
+| `lyd_dup_inst_get`, `lyht_dup_inst_ht_equal_cb`, `lyd_dup_inst_next`, `lysc_is_userordered`, `lyd_dup_inst_free`, `lyht_dup_inst_ht_free_cb`, `lyht_new`, `lyht_insert`, `lyht_free` | Index by first pointer and current hash. Collect once in current siblings. Exhaust user and duplicate instances only (tree_data_common.c 55–161). | Preserve saved order and used position after relocation and change. Release the cache at each recursion boundary. | Set and merge controls, private rollback. |
+| `lyd_merge_tree`, `lyd_merge`, `lyd_merge_sibling_r`, `lyd_find_sibling_opaq_next`, `lyd_find_sibling_schema`, `lyd_find_sibling_val`, `lyd_change_term_val`, `lyd_any_copy_value`, `ly_dup_prefix_data`, `lyd_dup_single`, `lyd_dup_r`, `lyd_insert_node`, `lyds_pool_clean` | Match before recursive copy. Consume the first newly inserted instance. Skip keys on descent. Update matched terms, opaque prefixes and payloads (tree_data.c 2639–2847). | Non-destructive merge only. Retain the G6 opaque control. Compare each insertion with prior arrivals visible. | Merge, pending, payload and `copy/prefix`. |
+| `lyd_diff_apply_module`, `lyd_diff_apply_r`, `lyd_diff_find_match`, `lyd_diff_get_op`, `lyd_diff_str2op`, `lyd_find_meta`, `lyd_diff_apply_metadata`, `lyd_diff_apply_metadata_parse`, `lyd_diff_metadata_find`, `lyd_diff_meta_store`, `lyd_diff_metadata_replace_orig_align`, `lyd_new_meta`, `lyd_change_meta`, `lyd_free_meta_single`, `lyd_change_term`, `lyd_free_tree`, `lyd_free_subtree` | Use generated operations. Duplicate shallowly with NO_META. Apply annotations before the callback and process non-key children afterwards. Delete returns immediately (diff.c 1690–1968). | Compare each callback prefix including leading keys, recursive payloads, parent and child errors. Refuse unsupported any replacement privately before writing. | Apply, stop, keys, payload, delete and replacement controls. |
+| `lyd_diff_insert`, `LYD_LIST_FOR_INST`, `lyd_insert_before`, `lyd_insert_after`, `lyd_insert_child`, `lyd_insert_sibling`, `lyd_unlink_tree`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_insert_hash`, `lyd_insert_hash_add` and G7 link and resize primitives | Resolve first, typed or positive positional anchors against the selected run. Check actual ownership before unlink. Insert after the resolved anchor or before the first instance (diff.c 1450–1543). | Fixed distinct compatible nodes only. Compare current neighbours, registrations and move history. Keep move-self and D-0121 refusals private. | Anchor, position, partial and moved controls. |
+| G9 `lyd_diff_siblings`, `lyd_diff`, `lyd_diff_siblings_r`, `lyd_diff_attrs`, `lyd_diff_userord_get`, `lyd_diff_userord_attrs`, `lyd_diff_find_match`, `lyd_diff_node_metadata_check`, `lyd_diff_node_metadata_r`, `lyd_diff_node_metadata`, `lyd_diff_node_metadata_add` | Related roots, independent consumed sets in each direction. Rewind the supplied first and select its schema independently of the array key. Match each copied child in both trees (diff.c 538–568,990–1438). | Compare run identities, changes and metadata operands. Propagate failed selection. | Generation, key metadata and array controls. |
+| `lyd_diff_add`, `lyd_diff_dup`, `lyd_diff_insert_sibling`, `lyd_compare_schema_equal`, `lyd_diff_add_create_nested_userord`, `lyd_diff_find_meta`, `lyd_diff_del_meta`, `lyd_diff_op2str`, `lyd_diff_change_op` | Reuse existing ancestors. Copy missing parents and leading keys. Set explicit or inherited operations and nested anchors (diff.c 118–168,331–528). | One independent result, including threshold storage. Check the same addition path used by validation without invoking validation reads. | Ancestor, generation and later lookup controls. |
+| `lyd_diff_merge_all`, `lyd_diff_merge_module`, `lyd_diff_merge_r`, `lyd_diff_merge_delete`, `lyd_diff_merge_none`, `lyd_diff_merge_create`, `lyd_diff_merge_replace`, `lyd_diff_merge_metadata_r`, `lyd_diff_merge_metadata`, `lyd_diff_propagate_meta`, `lyd_diff_is_redundant`, `lyd_diff_is_redundant_meta`, `lyd_diff_is_redundant_userord_move` | Compose successive generated changes. Preserve an inherited child operation only on a hit in the deleting subtree. Skip keys, explicit operations and duplicate-instance descendants (diff.c 2502–2597,2848–3037). | Check presence calls before recursion and redundant subtree removal. | Composition and delete controls. |
+| `lyd_diff_reverse_all`, `lyd_dup_siblings`, `ly_ctx_get_module_implemented`, `lyd_diff_reverse_siblings_r`, `lyd_diff_reverse_value`, `lyd_diff_reverse_default`, `lyd_diff_reverse_metadata_diff`, `lyd_diff_reverse_meta`, `lyd_diff_rename_meta`, `lyd_diff_reverse_userord`, `lyd_free_siblings` | Copy recursively. Reverse values, defaults and annotations. Unlink the entire prefix before reinserting in reverse order (diff.c 3046–3504). | Compare inherited capacity, shrink, collision history and the last-only frontier. Discard failed private results. | Reverse and failure controls. |
 | G7 `lyd_insert_child`, `lyd_insert_check_schema`, `LYD_CTX`, `lyd_parent`, `lyd_child`, `lysc_data_parent`, `lysc_is_key`, `lyd_unlink_check`, `lyd_unlink_tree`, `lyd_unlink`, `lyds_unlink`, `LYD_NODE_IS_ALONE`, `lyds_insert`, `rb_remove_node`, `rb_remove`, `rb_free_node`, `lyd_insert_node` | Move a single attached node, a nonfirst sibling or a singleton. Check every member for a parentless first sibling with a suffix (tree_data.c 864–878,1064–1111,1242–1263). | Keep `attachment_inputs`, including context, parent, ancestry, prefix, source leader and promotion checks. Preserve descendant tables and allocation identities. | `move/relocate`, `move/alone`, `move/descendant`, `move/refuse`, G10–G14 |
 | `lyd_insert_before`, `lyd_unlink_siblings`, `lyds_split`, `lyd_find_sibling_val`, `lyd_first_sibling`, `lyd_unlink_ignore_lyds`, `lyd_unlink_hash`, `lyd_np_cont_dflt_set` | Use a compatible user anchor. Detach from the first instance in whole-move setups. Remove each registration while linked. A parentless removal has no table effect (tree_data.c 1139–1158,1187–1290). | Retain anchor, alias and source checks. Keep sibling detach as native setup. Compare forward relocation separately from Go rollback. | `move/relocate`, `move/empty`, `move/refuse`. No new split API. |
 | `lyd_move_nodes`, `lyd_move_nodes_at_once`, `lyd_move_nodes_by_schema`, `lyd_move_nodes_ordby_schema`, `lyd_insert_node_find_anchor`, `lyd_insert_get_next_anchor`, `lyd_find_sibling_schema`, `lyds_is_supported` | Select the empty route once. Otherwise find the leader or anchor for each run against the current destination (tree_data.c 502–591,890–1044). | Require local winners, intact runs and matching compiled schema. Check the first and last links of both sets at each step. | `move/empty`, `move/schema`, `move/mixed`, `candidates/attach-leader` |
@@ -4079,3 +4089,241 @@ timeout and both driver variables. The separate Go selections used
 Local logs and exit files are under `.build/g7/` and
 `.build/g7/status/`. The replays use live requests. No manifest
 entries or goldens changed.
+
+## G8 merge and ApplyDiff evidence in the test driver
+
+Design 18 rows 6b4m and 6b4a use the G1 table, G4 links, G5 undo
+frames, G6 duplication and G7 relocation primitives. These controls
+run only in tests. One work counter and one owner govern all forests
+in a replay. The model pays for each comparison, table read, copied
+reference and undo entry. A committed inner frame remains reversible
+until the outer operation completes.
+
+### Requests and comparison
+
+The request-validation table lists the native calls for both sections.
+Use `--quiet --edits` or `--events --edits` with either driver. Each
+file in `cases/edits` selects a fixed pair of trees, an action and
+`probe`. The inputs use one context, direct children, primitive values,
+one string key and one optional annotation. The driver accepts no
+caller-supplied node numbers, changes, options, callbacks or schemas in
+this mode. Preparation costs 1 through 25 name comparisons in the order
+in `edit_test.CASES`. Each subsequent line costs one dispatch check.
+The line reader rejects embedded NUL and overlength input. Empty input
+and each complete prefix can stop successfully.
+
+`edit_test.verify` compares both builds in both modes. It appends
+`dump` at each of the four boundaries of every script. All 100 refusals
+per build and mode must exit 4 with the exact accepted bytes. The
+checker requires the full request, step order, counts, visit numbers,
+diagnostics, logs and final JSON. It binds surviving generations to
+their first completed physical positions. Only instrumented events
+supply private decisions. Compare native comparison operands, match
+pairs, annotation lookups, membership, callbacks and later winners.
+Corruption controls substitute operands, options, statuses and visits.
+The unmodified build provides surviving state and observed frees.
+
+`TestNativeEditLive` constructs independent typed inputs. It compares
+the active trees at setup, after the action and after the probe. It
+also compares callback images, values, flags, hashes, links, capacity,
+chains and free slots. The four collection scripts check both operand
+directions against the actual comparison calls. The last lookup uses
+the tail schema. Empty results print `{}` and have no lookup.
+
+| Requests | Decisive observation |
+| --- | --- |
+| `linear`, `indexed` | Equal list keys with different descendants enter the set. Linear filtering compares target then candidate. Indexed filtering compares candidate then target after the distinguished first. |
+| `state`, `keyless` | Full recursion filters the unequal middle instance. After a change or move the cache still returns its second saved member, then exhaustion. |
+| `pending`, `nested` | A miss publishes and consumes the new first instance before the next sibling. Equal subsequent keys survive. Two existing matches receive different leaf changes. |
+| `any` | Compare through the payload container. Release the old payload and enroll the full replacement with its own table. |
+| `parent`, `child`, `create` | A source table of size 16 yields a parent with its annotation and no child table at callback time. Ordinary errors retain the exact parent or child prefix. Full creation adds seven children individually. |
+| `keys`, `payload` | The list callback sees its leading key only. The anydata callback sees an independent recursive payload. |
+| `delete` | Replace a leaf and remove another child. The deleted child has no callback or subsequent child actions. |
+| `anchor`, `position` | Resolve a typed binary anchor or a positive state position. An existing instance leaves its current table before it arrives at the new location. |
+| `remote` | A synthetic live schema record in one parent selects a run under the other parent. The new child belongs to the actual anchor's parent. |
+| `partial` | The physical anchor survives a collision during table construction. The index misses it. Preserve the earlier callback, error code and missing-anchor message. |
+
+`TestNativeEditCache` covers child commit followed by outer undo,
+a changed hash on the same pointer and non-user exhaustion.
+`TestNativeEditRemote` starts collection in the winner's current
+siblings and refuses both forms of self placement. `TestNativeEditCycle`
+reuses the G1 find-next watchdog case. Repeated pointer searches
+consume the governing budget and expose no partial set.
+`TestNativeEditCallback` distinguishes ordinary failures from a guard
+refusal, budget failure, panic or a failed final poll.
+
+The model replays pending arrivals immediately in source order. It
+uses the existing G6 opaque replacement control and preserves the
+existing D-0133 and any-replace boundaries. The fixed merge requests
+exclude foreign contexts, destructive pool reuse and sorted group
+transfers. G7 covers sorted group movement. No public Merge or
+ApplyDiff code changes here.
+
+## G9 diff generation, merge and reversal evidence in the test driver
+
+Design 18 rows 6b4g, 6b4d and 6b4r reuse G8 selection and
+consumption. The two generation passes have separate cursors.
+The user-order array key comes from the calling pass. Its initial
+contents start at the schema winner selected from the supplied
+instance's siblings. The private model bounds each array at 64 entries
+and each ancestor path at 16 nodes. It charges array moves before
+changing the sequence. The result remains private until the last
+successful poll.
+
+| Requests | Decisive observation |
+| --- | --- |
+| `ancestor` | Two direct `lyd_diff_add` calls reuse a missing ancestor and its leading key. This exercises the addition used by validation producers. |
+| `generate`, `same` | A nested replacement plus four creations builds a result table. Probe that table later. Equal inputs yield no result owner. |
+| `metadata` | A list move changes a key annotation. Select the key independently in both inputs and preserve both annotation values. |
+| `compose` | Compose a create with the corresponding delete. Check each inherited child operation against the deleting subtree before recursive elimination. The result is empty. |
+| `reverse`, `collision` | A recursive copy inherits capacity 16. Remove six predecessors before reinserting any. At the observed boundary only the last node remains and capacity is 8. Reinsert in reverse order after each evolving anchor. Preserve the collision diagnostics and source image. |
+| `value` | Exchange a leaf's old and new values and reverse its original-default information. |
+
+`TestNativeEditRun` separates the lookup schema, cache key and remote
+physical run. A missing first instance follows D-0121.
+`TestNativeEditPresence` removes one registration while keeping its
+physical node. Only registered hits without explicit operations
+inherit the previous operation. `TestNativeEditLifetime` keeps a
+reversed tree alive while checking collection of the source and a
+retired anydata payload.
+
+`TestNativeEditRollback` interrupts each of 8189 charged steps in
+11 cases. The two reversals cover 1859 and 1644 interruptions, including
+the last-only boundary. Each failure checks the original bindings,
+annotations, links, table roots, flags, values and cleared undo lists.
+A failed generation or reversal returns no result. These controls
+exercise a single root per forest and the create-then-delete path
+of diff composition. They do not route the public diff APIs.
+
+### Boundary with G10
+
+G10 owns paid XPath, validation reads, canonical updates and JSON
+selection. Printing and probing the fixed results here adds no such
+route. Actual validation and operation producers and production
+ownership remain later work. The controls use live requests only.
+No manifest entries or golden files changed.
+
+### Counted work for G8 and G9
+
+`TestNativeEditWork` uses the unchanged G4 selector from
+`337c85924a441a196377d86f0815b3df0b1bc1c2` on the same index.
+`TestNativeEditActionWork` uses that revision's G6 recursive copy.
+Main has no private edit runner. These are component comparisons.
+The frozen public measurement below covers the public routes.
+Inputs and instrumentation setup are outside each measurement.
+Each cell gives visits / charged units / allocations on linux/amd64.
+
+| Input | Main selection | First set and consume | Cached consume | User-order array |
+| --- | ---: | ---: | ---: | ---: |
+| Descending 16 | 14/14/0 | 69/637/7 | 5/5/0 | 34/1121/1 |
+| Descending 64 | 14/14/0 | 64/632/7 | 5/5/0 | 82/1169/1 |
+| Descending 256 | 14/14/0 | 59/627/7 | 5/5/0 | outside array profile |
+| Equal 16 | 19/19/0 | 1089/1923/22 | 7/264/2 | 39/1126/1 |
+| Equal 64 | 14/14/0 | 11588/13286/70 | 7/264/2 | 82/1169/1 |
+| Equal 256 | 14/14/0 | 169124/174278/262 | 7/264/2 | outside array profile |
+
+Each native find-next re-finds the current pointer from the bucket
+head. Equal input can therefore require quadratic first collection.
+Every directory and record visit is charged. Reuse advances one saved
+cursor without another scan.
+
+| Input | Main copy | Merge | Apply children | Generate | Reverse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Descending 8 | 510/97202/192 | 1550/82581/215 | 872/77368/175 | 1123/92860/212 | 1894/248732/515 |
+| Descending 24 | 1618/309798/544 | 7680/299967/719 | 3947/282611/599 | 4738/319139/684 | 4371/827377/1499 |
+| Equal 8 | 550/97242/192 | 1141/78207/173 | 947/77443/175 | 1138/92875/212 | 2319/249157/515 |
+| Equal 24 | 1708/309888/544 | 4857/284107/581 | 4287/282951/599 | 4683/319084/684 | 4551/827557/1499 |
+
+### Frozen public measurement
+
+`cost.py measure` exited 0 with 92 scenarios and 1100 cells. All
+visits and charges matched. Four total allocation cells changed
+across three calls. The discard-tree pair exceeds its ceiling.
+The cause of the allocation variation remains open. The G3 gate
+stays closed.
+
+| Scenario | Metric | Baseline and ceiling | Measured | Change |
+| --- | --- | ---: | ---: | ---: |
+| `J-bound/rollback-9` | TotalAlloc | 132400 | 132352 | −48 |
+| `J-bound/rollback-9` | Mallocs | 252 | 251 | −1 |
+| `X-discard/discard-tree` | TotalAlloc | 7048 | 7160 | +112 |
+| `X-discard/discard-tree` | Mallocs | 65 | 66 | +1 |
+
+The unchanged baseline digest is
+`58cd52dce5c414a6daeb0c4de66c6ab276765e875845d24fb076c3e25895aa3c`.
+The measured input digest is
+`44026324d17e6e1efb8640ac35821c2bb0550138e94aa2038047775a4bdca319`.
+The candidate digest is
+`5135d16a2aa60bbfdf335225047744e251331bb4065b8fb87f062260d8b2c197`.
+
+### Failure controls and replay
+
+Both drivers built from `337c85924a441a196377d86f0815b3df0b1bc1c2`
+rejected all 100 valid edit replays. They also accepted the standalone
+`dump` in all four combinations. The new drivers accept all valid
+requests and reject that line before executing a command.
+
+A temporary Go compiler overlay changed seven decisions. The following
+tests failed with the changed code and passed without the overlay.
+
+| Changed decision | Failing test |
+| --- | --- |
+| Exchange indexed comparison operands | `TestNativeEditLive/indexed` |
+| Omit consumption of the first new arrival | `TestNativeEditLive/pending` |
+| Duplicate the parent recursively | `TestNativeEditLive/parent` |
+| Require a local anchor | `TestNativeEditLive/remote` |
+| Drop the right metadata lookup | `TestNativeEditModel/metadata` |
+| Invert the child-presence check | `TestNativeEditPresence`, `TestNativeEditLive/compose` |
+| Observe the reversal boundary before the removals | `TestNativeEditLive/reverse` |
+
+The first integrated comparison failed on `any` and `remote` in all
+four combinations. The payload comparison stopped one level early.
+The image checker required every registration to belong to a local
+child. The revised checks descend through anydata and resolve the
+observed remote generation separately. A guard returned from the
+callback initially committed a prefix because it shared the ordinary
+operation error type. `TestNativeEditCallback` failed until the model
+used the existing guard predicate. The independent evidence
+corruption test exposed a missing preparation check. It now verifies
+the matching pairs of both preparation passes.
+
+Use `sensitivity.py --edits` on each complete Go JSON stream.
+It requires the 652 earlier leaves, all 100 new live leaves, the
+private tests and the four initial refusal checks. It rejects skipped
+tests. The ignored directory `.build/g89/status/` holds exit codes.
+
+The separate ordinary-work comparison used a clean archive of
+`origin/main` and the worktree. Both ran
+`go test -tags oracle ./data -count=5 -run '^TestNativeOrdinaryWorkBaseline$' -v`
+with `GOMAXPROCS` set to 1 and 4. Every one of the 12 tuples was
+identical in all 20 runs. The 256-node journaled control recorded
+26608 visits, 44994 units, 4256 allocations and 1425512 bytes. The
+first full oracle run measured 16 additional bytes for that control.
+Its cause remains open. The ordinary ceilings are unchanged.
+
+### Verification of the merge and diff controls
+
+The heavy checks ran one at a time under the shared lock. Both the
+host and the linux/amd64 container used UTC. The make commands used
+a writable container copy after an exact Git status comparison.
+Both make commands used `-p=6 -parallel=20`, both driver variables
+and the original 30-minute package timeout.
+
+| Check | First exit | Repeat exit | Result |
+| --- | ---: | ---: | --- |
+| `build.sh` | 0 | | Both final binaries built. During development an ambiguous reversal marker failed a draft build. Scoping the marker to the native anchor comment fixed it. |
+| `go test -tags oracle ./data -run '^TestNativeEdit\|^TestNativeCursorReports$' -count=1 -v` | 1 | 0 | Initial payload and remote image mismatches. The final targeted suite also passed with direct comparison and action work checks. |
+| `cost.py measure` | 0 | | Four changed cells, two above ceiling |
+| `make ci` | 2 | 0 | First timeout during the custom schema sweep. The repeat passed the data oracle suite in 1791.764 seconds and the conformance oracle suite in 559.175 seconds. All 3236 golden cases matched. |
+| `make test-oracle oracle-check` | 2 | 2 | First run exceeded the ordinary allocation ceiling by 16 bytes. The repeat timed out during the custom schema sweep. Neither attempt reached the golden comparison. CI executed both targets successfully. |
+| `go test -tags oracle ./data -run '^TestNative\|^TestValuePrefix' -count=1 -json -parallel=20 -timeout=60m` with both variables | 0 | | 270 top-level tests, 1547.438 seconds |
+| Same selection with only the primary variable | 0 | | 270 top-level tests, 1505.623 seconds |
+| `sensitivity.py --edits` on both streams | 0 | | 752 required leaves per stream, zero skips |
+| `check.py --driver .build/driver --comparison-driver .build/driver-unmodified` | 0 | | 25 edit cases, 100 refusal points per combination, four zero skip counts |
+| `g2_mutants.py` | 0 | | 54 controls |
+
+The first CI run used `GOMAXPROCS=6` and disabled Python bytecode
+writes. Its repeat used 4 and the default cache. The first standalone
+oracle command used 4 and a temporary Python cache. The repeat used
+1 with `GOGC=200` after the allocation failure. The separate Go
+selections used 1 and a temporary cache. No test ceilings changed.

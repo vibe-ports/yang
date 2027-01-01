@@ -33,7 +33,7 @@ gcc -DNR_UNMODIFIED -DNDEBUG -O3 -Wall -Wextra -Wpedantic -std=c11 -Wl,--wrap=fr
     -I"$build_root/config/libyang" -I"$build_root/config/compat" -I"$build_root/source/src/plugins_exts" \
     -o "$build_root/driver-unmodified.new" driver.c entry_contracts.c ../cjson/cJSON.c "$build_root/libyang-unmodified.a" -lpcre2-8 -lm -lpthread -ldl
 mv "$build_root/driver-unmodified.new" "$build_root/driver-unmodified"
-{ git -C "$build_root/source" rev-parse HEAD; sha256sum instrument.py native_observer.h driver.c entry_contracts.c build.sh "$build_root/instrumentation.patch"; \
+{ git -C "$build_root/source" rev-parse HEAD; sha256sum instrument.py native_observer.h driver.c edits.h entry_contracts.c build.sh "$build_root/instrumentation.patch"; \
   printf "%s\n" "driver entry flag: -Dlys_find_child=nr_entry_find_child"; \
   gcc -dumpfullversion; "$cmake_bin" --version | head -1; uname -m; \
   "$build_root/driver" --abi; \

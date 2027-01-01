@@ -1287,6 +1287,8 @@ def main():
         if args.suite == "all":
             from custom_schema_test import sweep
             sweep(binary, plain)
+        from edit_test import verify as edit_controls
+        edit_controls(binary, plain)
         from move_test import verify as move_controls
         move_controls(binary, plain, request_script, run)
         from parsing_test import verify as parsing_controls

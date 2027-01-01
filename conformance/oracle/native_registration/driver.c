@@ -77,7 +77,7 @@ static unsigned schema_count;
 static const struct ly_ctx *read_contexts[16];
 static unsigned read_context_count;
 static int event_schema_enabled, read_schema_enabled;
-static int observe_read;
+static int observe_read, edit_mode;
 static const struct ly_ht *retired_tables[LIMIT];
 static unsigned retired_count;
 static struct lyd_node *nodes[4096];
@@ -634,7 +634,7 @@ static cJSON *node_json(unsigned i, int command_boundary)
         return j;
     }
     number(j,"context",LYD_CTX(n)==ctx?1:0);
-    if(read_schema_enabled)number(j,"context_generation",context_identity(LYD_CTX(n)));
+    if(read_schema_enabled || edit_mode)number(j,"context_generation",context_identity(LYD_CTX(n)));
     number(j,"hash",n->hash); number(j,"flags",n->flags);
     struct observed_links *out=&links[i];
     out->nodetype=n->schema?n->schema->nodetype:0;
@@ -733,6 +733,7 @@ static void snapshot_args(const char *event, const void *node, const struct ly_h
     if(ht) cJSON_AddItemToObject(j,"table",table_json(ht));
     number(j,"output_handle",output_handle);number(j,"output_generation",output_generation);
     if(!strcmp(event,"any-text") || !strcmp(event,"any-copy") || !strcmp(event,"prefix-replace") || !strcmp(event,"new-path") || !strcmp(event,"repeat-key") || !strcmp(event,"key-step") || !strcmp(event,"parse-op"))number(j,"visits",producer_visits);
+    if(edit_mode && command_boundary && op)number(j,"visits",producer_visits);
     if(!strcmp(event,"parse-op")) {
         number(j,"parse_parent",parse_entry.parent);
         number(j,"parse_context",parse_entry.context);
@@ -807,6 +808,7 @@ void nr_event(const char *event, const void *node, const void *table, int rc, co
 {
     const struct ly_ht *ht=table;
     if(!enabled) return;
+    if(!edit_mode && !strncmp(event,"edit.",5))return;
     /* These two events carry call arguments instead of table storage.
      * Keep the observer ABI linkable by the frozen historical probes. */
     if(!strcmp(event,"any.cleared")) {
@@ -2599,11 +2601,17 @@ static const char *const defined_move[] = {
     "attach 1 21", "schema 1 12", "print 1", NULL
 };
 
+#include "edits.h"
+
 int main(int argc, char **argv)
 {
     int fixed=0;
     unsigned line_index=0;
     for(int i=1;i<argc;++i) {
+        if(!strcmp(argv[i],"--edits")) {
+            if(argc!=3 || i!=2 || (strcmp(argv[1],"--quiet") && strcmp(argv[1],"--events")))return 4;
+            edit_mode=1;
+        }
         if(strcmp(argv[i],"--fixed-move"))continue;
         if(argc!=3 || i!=2 || (strcmp(argv[1],"--quiet") && strcmp(argv[1],"--events")))return 4;
         fixed=1;
@@ -2638,7 +2646,7 @@ int main(int argc, char **argv)
     for(int i=2;i<argc;++i)if(!strcmp(argv[i],"--event-schema"))event_schema_enabled=1;
     for(int i=2;i<argc;++i)if(!strcmp(argv[i],"--read-schema"))read_schema_enabled=1;
     if(ctx)context_identity(ctx);
-    if(!rc) rc=lys_parse_mem(ctx,read_schema_enabled?read_schema:event_schema_enabled?event_schema:schema,LYS_IN_YANG,&mod);
+    if(!rc) rc=lys_parse_mem(ctx,edit_mode?edit_schema:read_schema_enabled?read_schema:event_schema_enabled?event_schema:schema,LYS_IN_YANG,&mod);
     if(rc) return 2;
     enabled=1;
     /* A real children table supplies the hidden native callback. */
@@ -2653,6 +2661,7 @@ int main(int argc, char **argv)
 #endif
     events=(argc>1 && !strcmp(argv[1],"--quiet"))?0:1;
     command_snapshot("driver.ready.actual-children-callback",NULL,0);
+    if(edit_mode)return edit_replay();
     struct read_position position={0};
     int terminal=0;
     struct key_probe probe={0};

@@ -235,7 +235,12 @@ def schema(value, read):
         assert flags in (0, 1, 128, 129) or (value['nodetype'] == 16 and flags == 512), 'invalid dispatch'
 
 
-def shape(row, snapshot, read_context):
+EDIT_STEPS = frozenset(('edit.prepare', 'edit.action', 'edit.probe'))
+EDIT_EVENTS = EDIT_STEPS | frozenset('edit.' + name for name in
+    ('callback', 'lookup', 'member', 'used', 'merge', 'match', 'run', 'metadata', 'presence', 'reverse'))
+
+
+def shape(row, snapshot, read_context, *, edits=False):
     event = row['event']
     common = {'event': str, 'operation': int, 'request': array(opaque_name)}
     if event == 'allocation.address-reuse':
@@ -256,17 +261,18 @@ def shape(row, snapshot, read_context):
             optional.update(typed=typed_target, observed=typed_target, temporary=int)
         record(row, fields, optional)
     else:
-        assert event in SNAPSHOTS, 'unknown snapshot kind'
+        assert event in SNAPSHOTS or edits and event in EDIT_EVENTS, 'unknown snapshot kind'
         # Native event snapshots use exactly the same contract as completed commands.
         module_evidence = read_context or any(type(x) is dict and 'module' in x for x in row.get('nodes', []))
         required = common | dict.fromkeys(('rc', 'node_generation', 'source_generation', 'output_handle', 'output_generation', 'node_count', 'table_count'), int)
-        required |= {'allocation_scope': str, 'nodes': array(lambda n: node(n, read_context, module_evidence)),
+        required |= {'allocation_scope': str, 'nodes': array(lambda n: node(n, read_context or edits, module_evidence)),
                      'bindings': array(lambda b: record(b, dict.fromkeys(('handle', 'generation', 'revision', 'operation'), int))),
                      'schemas': array(lambda s: schema(s, read_context)),
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),
                      'diagnostics': array(diagnostic), 'logs': array(log)}
         optional = {'table': table, 'working_rb_root': int}
         if event in ('new-path', 'repeat-key', 'key-step', 'parse-op', 'any-text', 'any-copy', 'prefix-replace'): required['visits'] = int
+        if edits and event in EDIT_STEPS: required['visits'] = int
         if event == 'any.cleared':
             required.update(input_value=opaque_bytes, input_hints=int, input_generation=int)
         if event == 'prefix.compare': required['options'] = int

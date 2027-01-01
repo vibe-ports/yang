@@ -120,6 +120,22 @@ def move_leaves():
             for mode in (('verbose=false', 'verbose=true') if verbose else ('--quiet', '--events'))}
 
 
+def edit_leaves():
+    live = ('linear indexed state keyless pending nested any parent child create keys payload delete '
+            'anchor position remote partial ancestor generate metadata same compose reverse collision value').split()
+    return {f'TestNativeEditLive/{case}/{role}/{mode}' for case in live
+            for role in (0, 1) for mode in ('--quiet', '--events')}
+
+
+def private_edits():
+    names = 'Model Cache Cycle Run Rollback Lifetime Callback Presence Remote Work ActionWork'.split()
+    required = {'TestNativeEdit'+name for name in names}
+    required |= {f'TestNativeEditRefusal/{role}/{mode}' for role in (0, 1) for mode in ('--quiet', '--events')}
+    required |= {'TestNativeEditRollback/'+case for case in
+                 'reverse collision create anchor remote generate pending compose any delete metadata'.split()}
+    return required
+
+
 def private_moves():
     names = ('Evidence Permutation Tail Rollback Savepoint Lifetime Budget Guards Work ColdMetadata '
              'Residual EmptyTransfer IndexedSavepoint').split()
@@ -157,7 +173,7 @@ def replay_results(records, expected, private=()):
     roots = {n.split('/')[0] for n in expected}
     actual = {n for n in passed if n.split('/')[0] in roots and n.count('/') >= 3}
     assert actual == expected, ('wrong replay leaves', expected ^ actual)
-    assert not set(private)-passed, ('missing private move tests', set(private)-passed)
+    assert not set(private)-passed, ('missing private tests', set(private)-passed)
     return len(actual)
 
 
@@ -167,13 +183,16 @@ def producer_results(records):
 
 if __name__ == '__main__':
     import sys
-    assert sys.argv[1:] in ([], ['--parsing'], ['--moves'])
+    assert sys.argv[1:] in ([], ['--parsing'], ['--moves'], ['--edits'])
     required = producer_leaves() | copy_leaves()
     if sys.argv[1:]:
         required |= parsing_leaves()
     private = set()
-    if sys.argv[1:] == ['--moves']:
+    if sys.argv[1:] in (['--moves'], ['--edits']):
         private = private_moves()
         required |= move_leaves()
+    if sys.argv[1:] == ['--edits']:
+        private |= private_edits()
+        required |= edit_leaves()
     count = replay_results((decode_json(line) for line in sys.stdin), required, private)
     print(f'{count} required leaves passed, zero skips')

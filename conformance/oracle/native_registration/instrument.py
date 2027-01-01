@@ -152,3 +152,21 @@ replace(path, release,
         '    const struct lyd_node *nr_owner = root_meta_src->parent;\n'
         '    nr_event("move.nodes3", nr_owner, NULL, 0, *leader_dst);\n' + release +
         '\n    nr_event("move.released", nr_owner, NULL, 0, *leader_dst);')
+
+# G8 and G9. Capture native choices with the arguments still alive. Do
+# not repeat a lookup or infer an earlier match from the final links.
+path = root / "src/tree_data.c"
+mark = "    if (match_trg) {\n        /* call callback */"
+replace(path, mark, '    nr_event("edit.merge", match_trg, NULL, first_inst, sibling_src);\n' + mark)
+path = root / "src/diff.c"
+path.write_text('#include "native_observer.h"\n' + path.read_text())
+mark = "        *node = iter;"
+replace(path, mark, mark + '\n            nr_event("edit.run", iter, NULL, 0, first);')
+mark = "    if (*match && ((*match)->flags & LYD_DEFAULT) && !defaults) {"
+replace(path, mark, '    nr_event("edit.match", *match, NULL, 0, target);\n' + mark)
+mark = "        LY_CHECK_RET(lyd_diff_node_metadata_r(first, second, keys_only, diff_node));"
+replace(path, mark, '        nr_event("edit.metadata", first, NULL, keys_only, second);\n' + mark)
+mark = "            if (!r) {\n                LY_CHECK_RET(lyd_diff_change_op(child, cur_op));"
+replace(path, mark, '            nr_event("edit.presence", child, NULL, r, src_diff);\n' + mark)
+mark = "        /* use the last as the anchor, becomes the first node */\n        anchor = (*nodes_p)[u];"
+replace(path, mark, mark + '\n        nr_event("edit.reverse", anchor, NULL, 0, NULL);')

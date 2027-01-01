@@ -52,6 +52,12 @@ func TestNativeCopyRefusals(t *testing.T) {
 // Compare both next links and all free slots, including retained empty tables.
 func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[string]any) {
 	t.Helper()
+	checkCopyBindings(t, row, p, n, nil, nil)
+}
+
+// A retained schema occurrence may reference a live node in another forest.
+func checkCopyBindings(t *testing.T, row nativeDriverResult, p *nativeChild, n map[string]any, remote *nativeChild, generation any) {
+	t.Helper()
 	all := nativeEvidenceArray(row.raw["nodes"])
 	if n["hash"] != float64(p.node.hash) || n["flags"] != float64(p.node.flags) || n["context_generation"] != float64(p.binding.ctx.id) {
 		t.Fatalf("operation %d: hash/flags/context %v %v %v want %v %v %v", row.Operation, n["hash"], n["flags"], n["context_generation"], p.node.hash, p.node.flags, p.binding.ctx.id)
@@ -124,6 +130,10 @@ func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[
 	}
 	if !table.Present {
 		return
+	}
+	if remote != nil {
+		nodes = append(nodes, remote.node)
+		position[generation] = len(nodes)
 	}
 	expected := table.nativeImage
 	expected.Chains = slices.Clone(expected.Chains)
