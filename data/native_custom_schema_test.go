@@ -278,6 +278,43 @@ func TestNativeSummarySkips(t *testing.T) {
 	}
 }
 
+// Stop at the first live pair in each mode. Both workers must reach the
+// barrier before either can finish, and a worker failure must fail the sweep.
+func TestNativeCustomSchemaScheduling(t *testing.T) {
+	if os.Getenv("YANG_NATIVE_REGISTRATION_DRIVER") == "" {
+		t.Skip("set native drivers")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-c", `
+import multiprocessing as mp
+import os
+import custom_schema_test as custom
+
+# Inherit this probe in the two workers.
+mp.set_start_method('fork')
+barrier = mp.Barrier(2, timeout=5)
+pids = mp.Array('i', 2)
+paired = custom.paired
+def probe(driver, plain, script, mode):
+    paired(driver, plain, script, mode)
+    pids[('--quiet', '--events').index(mode)] = os.getpid()
+    barrier.wait()
+    assert all(pids) and pids[0] != pids[1], list(pids)
+    raise RuntimeError('stop after concurrent pairs')
+
+custom.paired = probe
+driver = os.environ['YANG_NATIVE_REGISTRATION_DRIVER']
+custom.sweep(driver, custom.comparison_driver(driver))
+`)
+	cmd.Dir = filepath.Join("..", "conformance", "oracle", "native_registration")
+	out, err := nativeCommandOutput(cmd)
+	var failure *exec.ExitError
+	if !errors.As(err, &failure) || failure.ExitCode() != 1 || len(out) != 0 || !strings.Contains(err.Error(), "RuntimeError: stop after concurrent pairs") {
+		t.Fatalf("expected concurrent worker failure: %v\n%s", err, out)
+	}
+}
+
 func TestNativeCustomSchemaSweep(t *testing.T) {
 	// The two Python sweeps use independent processes and read-only inputs.
 	// Run them together within the oracle package time limit.

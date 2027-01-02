@@ -290,9 +290,10 @@ func TestNativeMoveTail(t *testing.T) {
 // Capture the raw roots plus every original data and topology cell. Rebuilt
 // equivalent roots or compensating U/I would fail this check.
 type moveStorage struct {
-	root    nativeTable
-	buckets []nativeBucket
-	records []nativeOccurrence
+	root        nativeTable
+	buckets     []nativeBucket
+	records     []nativeOccurrence
+	descriptors []*nativeChild
 }
 
 func captureStorage(table *nativeTable) moveStorage {
@@ -300,6 +301,9 @@ func captureStorage(table *nativeTable) moveStorage {
 	for i := uint32(0); i < table.size; i++ {
 		s.buckets = append(s.buckets, nativeInspect(table.buckets, i))
 		s.records = append(s.records, nativeInspect(table.records, i))
+		if table.descriptors.root != nil {
+			s.descriptors = append(s.descriptors, nativeInspect(table.descriptors, i))
+		}
 	}
 	return s
 }
@@ -309,6 +313,9 @@ func (s moveStorage) matches(table *nativeTable) bool {
 		return false
 	}
 	for i := uint32(0); i < table.size; i++ {
+		if table.descriptors.root != nil && nativeInspect(table.descriptors, i) != s.descriptors[i] {
+			return false
+		}
 		if nativeInspect(table.buckets, i) != s.buckets[i] || nativeInspect(table.records, i) != s.records[i] {
 			return false
 		}

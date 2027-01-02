@@ -55,9 +55,12 @@ type nativeArray[T any] struct {
 }
 
 type nativeTable struct {
-	owner            *nativeHarness
-	records          nativeArray[nativeOccurrence]
-	buckets          nativeArray[nativeBucket]
+	owner   *nativeHarness
+	records nativeArray[nativeOccurrence]
+	buckets nativeArray[nativeBucket]
+	// Only the edit fixture retains descriptors with registration storage.
+	// The slot and its descriptor share the same epoch and rollback root.
+	descriptors      nativeArray[*nativeChild]
 	size, used, free uint32
 	mode             uint8
 	present          bool
@@ -67,6 +70,7 @@ type nativeHarness struct {
 	// Test observer, including the triggering insert before a resize and
 	// every replayed bucket member. No observer on measured operations.
 	recordChange     func(*nativeTable)
+	keepDescriptors  bool
 	work             *workCounter
 	ctx              context.Context
 	epoch            uint64
@@ -123,7 +127,7 @@ func (h *nativeHarness) alloc(bytes, cells uint64) error {
 	return h.pay(rounded + cells)
 }
 
-// touch captures the scalar state and the two persistent page roots before any
+// touch captures the scalar state and all persistent page roots before any
 // table write. Directory/page touch below secures paid bounded copies before
 // changing a cell. On Go failure restoring this image allocates and charges
 // nothing. A semantic stop retains the successful native prefix.
@@ -254,11 +258,19 @@ func (h *nativeHarness) initialize(t *nativeTable, size uint32, mode uint8) erro
 	// edit succeeds, and allocation failure restores the old roots.
 	t.records = nativeArray[nativeOccurrence]{size: size}
 	t.buckets = nativeArray[nativeBucket]{size: size}
+	if h.keepDescriptors {
+		t.descriptors = nativeArray[*nativeChild]{size: size}
+	}
 	t.size, t.used, t.free, t.mode, t.present = size, 0, 0, mode, true
 	for i := uint32(0); i < size; i++ {
 		r, err := t.records.touch(h, i)
 		if err != nil {
 			return err
+		}
+		if h.keepDescriptors {
+			if _, err := t.descriptors.touch(h, i); err != nil {
+				return err
+			}
 		}
 		*r = nativeOccurrence{next: i + 1} // native's inert terminal link is size
 		b, err := t.buckets.touch(h, i)
@@ -296,6 +308,10 @@ func (h *nativeHarness) pair(t *nativeTable, n *Node, hash uint32) (uint32, uint
 }
 
 func (h *nativeHarness) insert(t *nativeTable, n *Node, hash uint32, check bool) (nativeStatus, error) {
+	return h.insertBound(t, n, hash, check, nil)
+}
+
+func (h *nativeHarness) insertBound(t *nativeTable, n *Node, hash uint32, check bool, child *nativeChild) (nativeStatus, error) {
 	if !t.present || n == nil {
 		return nativeOK, h.refuse("insertion precondition")
 	}
@@ -340,6 +356,18 @@ func (h *nativeHarness) insert(t *nativeTable, n *Node, hash uint32, check bool)
 		}
 		tail.next = i
 	}
+	if h.keepDescriptors {
+		// Raw table probes do not carry a descriptor. Linked producers
+		// supply one, including during threshold builds and promotion.
+		if child != nil && (child.owner != h || child.node != n) {
+			return nativeOK, errInProgress
+		}
+		dst, err := t.descriptors.touch(h, i)
+		if err != nil {
+			return nativeOK, err
+		}
+		*dst = child
+	}
 	*r = nativeOccurrence{n, hash, nativeNoRecord}
 	b.last = i
 	t.free, t.used, t.mode = free, t.used+1, mode
@@ -380,6 +408,13 @@ func (h *nativeHarness) remove(t *nativeTable, n *Node, hash uint32) (nativeStat
 	if b.last == i {
 		b.last = prev
 	}
+	if h.keepDescriptors {
+		dst, err := t.descriptors.touch(h, i)
+		if err != nil {
+			return nativeOK, err
+		}
+		*dst = nil
+	}
 	*r = nativeOccurrence{next: t.free} // do not retain an inactive node pointer
 	t.free, t.used = i, t.used-1
 	if h.recordChange != nil {
@@ -406,7 +441,14 @@ func (h *nativeHarness) resize(t *nativeTable, size uint32, check bool) error {
 			if err != nil {
 				return err
 			}
-			rc, err := h.insert(t, r.node, r.hash, check)
+			var child *nativeChild
+			if h.keepDescriptors {
+				child, err = old.descriptors.read(h, slot)
+				if err != nil {
+					return err
+				}
+			}
+			rc, err := h.insertBound(t, r.node, r.hash, check, child)
 			if err != nil {
 				return err
 			}
@@ -465,7 +507,7 @@ func (c *nativeChild) list() bool {
 }
 
 func (h *nativeHarness) add(t *nativeTable, c *nativeChild, empty bool) (nativeStatus, error) {
-	if rc, err := h.insert(t, c.node, c.node.hash, false); rc != nativeOK || err != nil {
+	if rc, err := h.insertBound(t, c.node, c.node.hash, false, c); rc != nativeOK || err != nil {
 		return rc, err
 	}
 	if !c.list() || !c.runStart() {
@@ -480,7 +522,7 @@ func (h *nativeHarness) add(t *nativeTable, c *nativeChild, empty bool) (nativeS
 			return nativeInternal, err
 		}
 	}
-	if rc, err := h.insert(t, c.node, hash, true); rc != nativeOK || err != nil {
+	if rc, err := h.insertBound(t, c.node, hash, true, c); rc != nativeOK || err != nil {
 		return nativeInternal, err
 	}
 	return nativeOK, nil
@@ -577,7 +619,7 @@ func (h *nativeHarness) unlink(t *nativeTable, c *nativeChild) (nativeStatus, er
 		return nativeInternal, err
 	}
 	if c.next != nil && c.next.node.schema == c.node.schema {
-		if rc, err := h.insert(t, c.next.node, hash, true); rc != nativeOK || err != nil {
+		if rc, err := h.insertBound(t, c.next.node, hash, true, c.next); rc != nativeOK || err != nil {
 			return nativeInternal, err
 		}
 	}

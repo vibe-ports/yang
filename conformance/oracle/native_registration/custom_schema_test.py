@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Deterministic, bounded live-oracle requests for custom-schema contracts."""
 import argparse
+from collections import Counter
 import json
+from multiprocessing import Pipe, Process, parent_process
 import os
 import pathlib
-import subprocess
 
 from check import compare_custom
 from drivers import comparison_driver, native_run, verify_pair
@@ -19,6 +20,10 @@ KINDS = ('leaf', 'leaf-list', 'container', 'list0', 'list1', 'list2', 'list3', '
 
 
 def execute(driver, script, mode, *, instrumented):
+    # Stop scheduling native calls if the Go deadline killed the coordinator.
+    parent = parent_process()
+    if parent is not None and not parent.is_alive():
+        raise RuntimeError('custom schema coordinator exited')
     result = native_run(driver, instrumented=instrumented, options=[mode, '--read-schema'], input=script,
                         timeout=25, env=dict(os.environ, GLIBC_TUNABLES='glibc.malloc.tcache_count=7'))
     assert result.returncode in (0, 4), ('unexpected driver exit', result.returncode, result.stderr, script)
@@ -102,7 +107,7 @@ def generated(name, kind, depth):
     return script, command, kind.startswith('list') and keys <= 1
 
 
-def precondition_sweep(driver, plain):
+def precondition_sweep(driver, plain, mode, cases):
     """Exercise both operand orders and every multi-input command with live
     schema/NULL-schema nodes from retained and current contexts. The third
     input rotates independently; malformed layouts must stop before entry.
@@ -162,74 +167,77 @@ def precondition_sweep(driver, plain):
         raise AssertionError(command)
 
     accepted = refused = runs = 0
-    for mode in ('--quiet', '--events'):
-        setup = paired(driver, plain, prefix, mode)
-        table_setup = paired(driver, plain, prefix + tables, mode)
-        runs += 4
-        for command, template in templates.items():
-            command_prefix = prefix + tables if command in ('record', 'record-as') else prefix
-            command_setup = table_setup if command in ('record', 'record-as') else setup
-            for i, a in enumerate(handles):
-                for j, b in enumerate(handles):
-                    c = handles[(i + 2*j) % len(handles)]
-                    script = command_prefix + template.format(a=a, b=b, c=c) + '\n'
-                    results = [execute(binary, script, mode, instrumented=instrumented) for instrumented, binary in ((True, driver), (False, plain))]
-                    runs += 2
-                    assert results[0][0] == results[1][0] == (0 if expected(command, a, b, c) else 4), ('admission differs', script, [r[0] for r in results])
-                    if results[0][0] == 4:
-                        assert [output for _, output in results] == command_setup, ('entered rejected native call', script)
-                        refused += 1
-                    else:
-                        decoded = [replay_rows(output, not i) for i, (_, output) in enumerate(results)]
-                        for rows in decoded:
-                            assert not any(r['event'].startswith('boundary.') for r in rows), script
-                            assert rows[-1]['operation'] == len(requests(script)), script
-                        compare_custom(script, *decoded)
-                        accepted += 1
-        controls = (
-            'root 1 c\nterm 2 1 p A\nroot 3 c\nnull-reads 3 2\n',
-            'root 1 c\nroot 2 c\nroot 3 c\nroot 4 c\nroot 5 c\nfrontier 1 2 3 4 5\n',
-            'opaque 1 0 u A\nroot 2 c\nequal 1 2 4\nequal 2 1 4\nequal 0 1 0\nequal 1 0 0\n',
-        )
-        for script in controls:
-            paired(driver, plain, 'context\n' + script, mode)
-            accepted += 1; runs += 2
-        # Optional free/reuse operands are historical handles, so they are not
-        # listed as two live INPUTS. Complete each admitted allocator control.
-        reuse_prefix = prefix + 'root 31 c\nterm 32 31 p spare\n'
-        setup_reuse = paired(driver, plain, reuse_prefix, mode)
-        runs += 2
-        for command in ('free', 'free-root'):
-            for a in handles:
-                for b in handles:
-                    valid = bool(a and b and (a == b or (a % 10 == 1 and b == a + 1) or
-                                              (command == 'free-root' and b % 10 in (1, 2) and
-                                               a % 10 in (1, 2) and a // 10 == b // 10)))
-                    # Opaque reuse storage has no supported allocator layout.
-                    valid = valid and b % 10 in (1, 2)
-                    suffix = ('root 90 c' if b % 10 == 1 else 'term 90 31 p A')
-                    script = reuse_prefix + f'{command} {a} {b}\n'
-                    if valid: script += '# reuse-next self\n' + suffix + '\n'
-                    traces = [execute(binary, script, mode, instrumented=instrumented) for instrumented, binary in ((True, driver), (False, plain))]
-                    assert all(rc == (0 if valid else 4) for rc, _ in traces), (command, a, b)
-                    if valid:
-                        compare_custom(script, *(replay_rows(output, not i) for i, (_, output) in enumerate(traces))); accepted += 1
-                    else:
-                        assert [output for _, output in traces] == setup_reuse
-                        refused += 1
-                    runs += 2
-        # Every newly rejected precondition has an independent named live case.
-        for file in sorted((ROOT / 'cases' / 'preconditions').glob('*.calls')):
-            script = 'context\n' + read_script(file)
-            before, command = split_refusal(script)
-            traces = paired(driver, plain, before, mode)
-            rejected(driver, plain, before, command, mode, traces)
-            refused += 1; runs += 4
+    setup = paired(driver, plain, prefix, mode)
+    table_setup = paired(driver, plain, prefix + tables, mode)
+    runs += 4
+    for command, template in templates.items():
+        command_prefix = prefix + tables if command in ('record', 'record-as') else prefix
+        command_setup = table_setup if command in ('record', 'record-as') else setup
+        for i, a in enumerate(handles):
+            for j, b in enumerate(handles):
+                c = handles[(i + 2*j) % len(handles)]
+                script = command_prefix + template.format(a=a, b=b, c=c) + '\n'
+                cases.add(('input', script))
+                results = [execute(binary, script, mode, instrumented=instrumented) for instrumented, binary in ((True, driver), (False, plain))]
+                runs += 2
+                assert results[0][0] == results[1][0] == (0 if expected(command, a, b, c) else 4), ('admission differs', script, [r[0] for r in results])
+                if results[0][0] == 4:
+                    assert [output for _, output in results] == command_setup, ('entered rejected native call', script)
+                    refused += 1
+                else:
+                    decoded = [replay_rows(output, not i) for i, (_, output) in enumerate(results)]
+                    for rows in decoded:
+                        assert not any(r['event'].startswith('boundary.') for r in rows), script
+                        assert rows[-1]['operation'] == len(requests(script)), script
+                    compare_custom(script, *decoded)
+                    accepted += 1
+    controls = (
+        'root 1 c\nterm 2 1 p A\nroot 3 c\nnull-reads 3 2\n',
+        'root 1 c\nroot 2 c\nroot 3 c\nroot 4 c\nroot 5 c\nfrontier 1 2 3 4 5\n',
+        'opaque 1 0 u A\nroot 2 c\nequal 1 2 4\nequal 2 1 4\nequal 0 1 0\nequal 1 0 0\n',
+    )
+    for script in controls:
+        cases.add(('control', script))
+        paired(driver, plain, 'context\n' + script, mode)
+        accepted += 1; runs += 2
+    # Optional free/reuse operands are historical handles, so they are not
+    # listed as two live INPUTS. Complete each admitted allocator control.
+    reuse_prefix = prefix + 'root 31 c\nterm 32 31 p spare\n'
+    setup_reuse = paired(driver, plain, reuse_prefix, mode)
+    runs += 2
+    for command in ('free', 'free-root'):
+        for a in handles:
+            for b in handles:
+                valid = bool(a and b and (a == b or (a % 10 == 1 and b == a + 1) or
+                                          (command == 'free-root' and b % 10 in (1, 2) and
+                                           a % 10 in (1, 2) and a // 10 == b // 10)))
+                # Opaque reuse storage has no supported allocator layout.
+                valid = valid and b % 10 in (1, 2)
+                suffix = ('root 90 c' if b % 10 == 1 else 'term 90 31 p A')
+                script = reuse_prefix + f'{command} {a} {b}\n'
+                if valid: script += '# reuse-next self\n' + suffix + '\n'
+                cases.add(('reuse', script))
+                traces = [execute(binary, script, mode, instrumented=instrumented) for instrumented, binary in ((True, driver), (False, plain))]
+                assert all(rc == (0 if valid else 4) for rc, _ in traces), (command, a, b)
+                if valid:
+                    compare_custom(script, *(replay_rows(output, not i) for i, (_, output) in enumerate(traces))); accepted += 1
+                else:
+                    assert [output for _, output in traces] == setup_reuse
+                    refused += 1
+                runs += 2
+    # Every newly rejected precondition has an independent named live case.
+    for file in sorted((ROOT / 'cases' / 'preconditions').glob('*.calls')):
+        script = 'context\n' + read_script(file)
+        cases.add(('precondition', file.name, script))
+        before, command = split_refusal(script)
+        traces = paired(driver, plain, before, mode)
+        rejected(driver, plain, before, command, mode, traces)
+        refused += 1; runs += 4
     return {'contexts': 3, 'commands': len(templates) + 2, 'valid_pairs': accepted, 'rejected_pairs': refused,
             'driver_runs': runs, 'skips': 0}
 
 
-def admission_sweep(driver, plain):
+def admission_sweep(driver, plain, mode, cases):
     """Resolved aliases and actual destination paths, independent of source
     path lookup. Each rejected request preserves the exact completed prefix.
     """
@@ -237,16 +245,16 @@ def admission_sweep(driver, plain):
 
     def check(prefix, command, accepted):
         nonlocal valid, refused, runs
-        for mode in ('--quiet', '--events'):
-            traces = paired(driver, plain, prefix, mode)
-            runs += 2
-            if accepted:
-                paired(driver, plain, prefix + command + '\n', mode)
-                valid += 1
-            else:
-                rejected(driver, plain, prefix, command, mode, traces)
-                refused += 1
-            runs += 2
+        cases.add(('admission', prefix, command))
+        traces = paired(driver, plain, prefix, mode)
+        runs += 2
+        if accepted:
+            paired(driver, plain, prefix + command + '\n', mode)
+            valid += 1
+        else:
+            rejected(driver, plain, prefix, command, mode, traces)
+            refused += 1
+        runs += 2
 
     # All multi-input commands have distinct handles resolving to one node.
     # Reads and pointer-only record controls permit aliases; link writers do
@@ -356,30 +364,88 @@ def admission_sweep(driver, plain):
             'ancestries': 3, 'valid_pairs': valid, 'rejected_pairs': refused, 'driver_runs': runs, 'skips': 0}
 
 
-def sweep(driver, plain):
+def sweep_mode(driver, plain, mode):
+    cases = set()
     valid = rejected_count = runs = 0
     for file in sorted((ROOT / 'cases' / 'custom').glob('*.calls')):
-        for mode in ('--quiet', '--events'):
-            paired(driver, plain, read_script(file), mode)
-            valid += 1; runs += 2
+        script = read_script(file)
+        cases.add(('custom', file.name, script))
+        paired(driver, plain, script, mode)
+        valid += 1; runs += 2
     for index, name in enumerate(NAMES):
         for variant, kind in enumerate(KINDS):
             script, command, supported = generated(name, kind, (index + variant) % 3)
-            for mode in ('--quiet', '--events'):
-                traces = paired(driver, plain, script, mode)
+            cases.add(('generated', script))
+            traces = paired(driver, plain, script, mode)
+            valid += 1; runs += 2
+            cases.add(('generated', script, command))
+            if supported:
+                paired(driver, plain, script + command + '\n', mode)
                 valid += 1; runs += 2
-                if supported:
-                    paired(driver, plain, script + command + '\n', mode)
-                    valid += 1; runs += 2
-                else:
-                    rejected(driver, plain, script, command, mode, traces)
-                    rejected_count += 1; runs += 2
-                # Exact protocol arity, including extra value tokens.
-                rejected(driver, plain, script, command + ' B C', mode, traces)
+            else:
+                rejected(driver, plain, script, command, mode, traces)
                 rejected_count += 1; runs += 2
-    preconditions = precondition_sweep(driver, plain)
-    summary = {'admission': admission_sweep(driver, plain), 'preconditions': preconditions, 'custom_schema_sweep': True, 'names': len(NAMES), 'kinds': len(KINDS),
+            # Exact protocol arity, including extra value tokens.
+            cases.add(('generated', script, command + ' B C'))
+            rejected(driver, plain, script, command + ' B C', mode, traces)
+            rejected_count += 1; runs += 2
+    preconditions = precondition_sweep(driver, plain, mode, cases)
+    summary = {'admission': admission_sweep(driver, plain, mode, cases), 'preconditions': preconditions, 'custom_schema_sweep': True, 'names': len(NAMES), 'kinds': len(KINDS),
                'valid_pairs': valid, 'rejected_pairs': rejected_count, 'driver_runs': runs, 'skips': 0}
+    return mode, cases, summary
+
+
+def _worker(driver, plain, mode, output):
+    with output:
+        output.send(sweep_mode(driver, plain, mode))
+
+
+def _partitions(driver, plain):
+    # One process per mode keeps the accepted prefixes local. Close each
+    # sender in the parent so an early worker exit cannot stall recv().
+    workers = []
+    try:
+        for mode in ('--quiet', '--events'):
+            reader, writer = Pipe(duplex=False)
+            with writer:
+                process = Process(target=_worker, args=(driver, plain, mode, writer))
+                process.start()
+            workers.append((process, reader))
+        results = []
+        for process, reader in workers:
+            try:
+                results.append(reader.recv())
+            finally:
+                # On EOF, let the worker finish writing its traceback.
+                process.join()
+            assert process.exitcode == 0, ('custom schema worker exit', process.exitcode)
+        return results
+    finally:
+        for process, reader in workers:
+            reader.close()
+            if process.is_alive():
+                process.terminate()
+                process.join()
+            process.close()
+
+
+def sweep(driver, plain):
+    (left, left_cases, summary), (right, right_cases, other) = _partitions(driver, plain)
+
+    # The mode is part of every case ID. Within a mode, count each distinct
+    # request once, including generated constructors and their arity controls.
+    assert (left, right) == ('--quiet', '--events')
+    assert left_cases == right_cases, 'different custom schema case inventories'
+    inventory = Counter(case[0] for case in left_cases)
+    assert inventory == {'custom': 4, 'generated': 567, 'input': 1800, 'control': 3,
+                         'reuse': 200, 'precondition': 62, 'admission': 439}, inventory
+    assert summary == other, 'different custom schema mode summaries'
+    for section, runs in ((None, 1142), ('preconditions', 4260), ('admission', 1756)):
+        total = summary[section] if section else summary
+        peer = other[section] if section else other
+        assert total['driver_runs'] == runs and total['skips'] == 0, (section, total)
+        for key in ('valid_pairs', 'rejected_pairs', 'driver_runs'):
+            total[key] += peer[key]
     print(json.dumps(summary), flush=True)
     return summary
 

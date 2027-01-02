@@ -52,6 +52,12 @@ func TestNativeCopyRefusals(t *testing.T) {
 // Compare both next links and all free slots, including retained empty tables.
 func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[string]any) {
 	t.Helper()
+	checkCopyBindings(t, row, p, n, nil, nil)
+}
+
+// A retained schema occurrence may reference a live node in another forest.
+func checkCopyBindings(t *testing.T, row nativeDriverResult, p *nativeChild, n map[string]any, remote *nativeChild, generation any) {
+	t.Helper()
 	all := nativeEvidenceArray(row.raw["nodes"])
 	if n["hash"] != float64(p.node.hash) || n["flags"] != float64(p.node.flags) || n["context_generation"] != float64(p.binding.ctx.id) {
 		t.Fatalf("operation %d: hash/flags/context %v %v %v want %v %v %v", row.Operation, n["hash"], n["flags"], n["context_generation"], p.node.hash, p.node.flags, p.binding.ctx.id)
@@ -98,14 +104,20 @@ func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[
 	var nodes []*Node
 	first := n["first"]
 	previous := n["tail"]
+	var prior *nativeChild
 	if p.first == nil && previous != float64(0) {
 		t.Fatal("unexpected tail")
 	}
 	for c := p.first; c != nil; c = c.next {
-		if first == nil || first == float64(0) || position[first] != 0 || c.parent != p || c.prev == nil || c.next == nil && p.first.prev != c {
+		if first == nil || first == float64(0) || position[first] != 0 || c.parent != p || c.prev == nil || prior != nil && c.prev != prior || c.next == nil && p.first.prev != c {
 			t.Fatal("broken copied links")
 		}
-		child := all[int(first.(float64))-1].(map[string]any)
+		id, ok := first.(float64)
+		if !ok || id < 1 || id > float64(len(all)) || id != float64(int(id)) {
+			t.Fatal("invalid child generation")
+		}
+		child := all[int(id)-1].(map[string]any)
+		prior = c
 		if child["parent"] != n["generation"] || child["prev"] != previous || c.next == nil && first != n["tail"] {
 			t.Fatal("wrong native parent, previous or tail link")
 		}
@@ -124,6 +136,10 @@ func checkCopyImage(t *testing.T, row nativeDriverResult, p *nativeChild, n map[
 	}
 	if !table.Present {
 		return
+	}
+	if remote != nil {
+		nodes = append(nodes, remote.node)
+		position[generation] = len(nodes)
 	}
 	expected := table.nativeImage
 	expected.Chains = slices.Clone(expected.Chains)
