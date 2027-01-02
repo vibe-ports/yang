@@ -30,7 +30,8 @@ HISTORICAL_FIELDS = (
 )
 
 
-FIELDS = HISTORICAL_FIELDS + (('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'), ('j', 'value', 'a->value'), ('j', 'input_value', 'value'))
+FIELDS = HISTORICAL_FIELDS + (('entry', 'prefix', 'ns->prefix'), ('entry', 'uri', 'ns->uri'), ('j', 'value', 'a->value'), ('j', 'input_value', 'value'),
+    ('a', 'origin', 'm->annotation->module->name'), ('a', 'canonical', 'canonical'))
 
 
 def main():
@@ -46,6 +47,14 @@ def main():
     inventory = (ROOT / 'README.md').read_text()
     assert f'all {len(FIELDS) + 3} replay byte emitters' in inventory
     assert f'{len(HISTORICAL_FIELDS) + 2} historical replay byte emitters' in inventory
+    if current:
+        # Keep the header free of independent byte conversions. Exercise
+        # drift detection even when driver.c itself has not changed.
+        header = (ROOT / 'edits.h').read_text()
+        emitter = re.compile(r'\b(?:(?:raw_)?bytes_(?:value|or_null)|cJSON_(?:CreateString|AddStringToObject))\(')
+        assert not emitter.search(header), 'edit header bypasses shared emitter'
+        assert emitter.search(header.replace('request_argument(line)', 'bytes_value(line)'))
+        assert header.count('request_argument(line)') == header.count('print_result(root)') == 1
     inventory_source = '\n'.join(line for line in source.splitlines() if not line.startswith('#define'))
     # Each real call is copied verbatim except its byte argument. This isolates
     # encoding from native grammar restrictions and optional log dispatch.

@@ -39,8 +39,14 @@ type editFixture struct {
 func edits(t *testing.T) *editFixture {
 	q := newCopyProbe(t, editSchema)
 	q.ctx.id = 1
+	q.h.keepDescriptors = true
 	q.bindings = make(producerBindings, 64)
 	return &editFixture{q: q, editUnit: &editUnit{moveUnit: &moveUnit{producerUnit: &q.producerUnit}, notes: make(map[*nativeChild]editNote, 64)}}
+}
+
+// Synthetic registrations use the same descriptor lifetime as inserts.
+func (f *editFixture) register(t *nativeTable, x *nativeChild, hash uint32, check bool) (nativeStatus, error) {
+	return f.h.edit(t, func() (nativeStatus, error) { return f.h.insertBound(t, x.node, hash, check, x) })
 }
 
 func (f *editFixture) must(err error) {
@@ -66,10 +72,10 @@ func (f *editFixture) data(text string) *nativeChild {
 	p := f.makeNode(s, "")
 	for _, token := range strings.Fields(text) {
 		if token == "@" {
-			f.notes[p] = editNote{tag: "T"}
+			f.notes[p] = editNote{tag: "T", hasTag: true}
 			continue
 		}
-		idx := strings.IndexByte("pqrslbuna", token[0])
+		idx := strings.IndexByte("pqrslbunav", token[0])
 		if idx < 0 {
 			f.q.t.Fatal(token)
 		}
@@ -83,14 +89,14 @@ func (f *editFixture) data(text string) *nativeChild {
 		case 'l', 'n':
 			for j, v := range token[1:] {
 				if v == '@' {
-					f.notes[x.first] = editNote{tag: token[j+2:]}
+					f.notes[x.first] = editNote{tag: token[j+2:], hasTag: true}
 					break
 				}
 				k := f.makeNode(sn.Children[j], string(v))
 				f.q.must(func() error { return f.insert(&x.binding.table, &p.binding.table, x, k, nil) })
 			}
 			if token[0] == 'n' {
-				x.node.hash = types.FinishHash32(types.FinishHash32(schemaHash(sn)))
+				f.q.must(func() error { return f.rehash(x) })
 			}
 		case 'a':
 			body := editFour
@@ -139,12 +145,30 @@ func editInputs() []editInput {
 		{"reverse", "reverse", "", editBinary, 0},
 		{"collision", "reverse", "", "bQg== bKpfzBg== bQQ== bQw== bRA== bRQ== bSA==", 0},
 		{"value", "reverse", "pold", "pnew", 0},
+		{"defaults", "reverse", "pold", "pnew", 0},
+		{"empty", "apply", "b", "b bQQ==", 0},
+		{"stationary", "generate", "lB@old", "lB@new", 0},
+		{"tag", "generate", "", "@", 0},
+		{"keycopy", "merge", "", "lK@T", 0},
+		{"keylesscopy", "merge", editFour, "na", 0},
+		{"keylessdrop", "compose", "-", "na", 0},
+		{"sorted", "merge", "v1 v4", "v2 v2 v3", 0},
 	}
 }
 
 func (f *editFixture) prepare(in editInput) {
 	a, b := f.data(in.left), f.data(in.right)
 	f.roots[1], f.roots[2], f.stop = a, b, in.stop
+	if in.name == "defaults" {
+		f.defaults = true
+		f.must(f.apply(func() error {
+			if err := f.touch(nil, nil, a.first.node); err != nil {
+				return err
+			}
+			a.first.node.flags |= FlagDefault
+			return nil
+		}))
+	}
 	if in.action != "apply" && in.action != "reverse" && in.action != "compose" {
 		return
 	}
@@ -152,7 +176,7 @@ func (f *editFixture) prepare(in editInput) {
 	f.roots[3], err = f.generate(a, b)
 	f.must(err)
 	switch in.name {
-	case "compose":
+	case "compose", "keylessdrop":
 		f.roots[4], err = f.generate(b, nil)
 		f.must(err)
 	case "partial":
@@ -161,7 +185,7 @@ func (f *editFixture) prepare(in editInput) {
 		f.roots[4] = f.data(editFour)
 		hash, err := f.h.schemaHash(a.first.node.schema)
 		f.must(err)
-		rc, err := f.h.primitive(&f.roots[4].binding.table, a.first.node, hash, true, false)
+		rc, err := f.register(&f.roots[4].binding.table, a.first, hash, true)
 		nativeRequire(f.q.t, rc, err, nativeOK)
 	}
 }
@@ -284,7 +308,7 @@ func TestNativeEditModel(t *testing.T) {
 			f := edits(t)
 			f.prepare(in)
 			result := f.roots[f.execute(in)]
-			if (result == nil) != (in.name == "same" || in.name == "compose") {
+			if (result == nil) != (in.name == "same" || in.action == "compose") {
 				t.Fatal("result presence")
 			}
 			switch in.name {
@@ -296,6 +320,10 @@ func TestNativeEditModel(t *testing.T) {
 				n := f.notes[result.first.first]
 				if n.to != "new" || n.from != "old" || !n.explicit && f.notes[result.first].op != diffReplace {
 					t.Fatal(n)
+				}
+			case "defaults":
+				if result.first.node.flags&FlagDefault == 0 || f.notes[result.first].dflt != 0 {
+					t.Fatal("default flags were not exchanged")
 				}
 			case "value":
 				if result.first.node.Value() != "old" || f.notes[result.first].orig.Canonical() != "new" {
@@ -368,7 +396,7 @@ func TestNativeEditCycle(t *testing.T) {
 	f := edits(t)
 	p := f.data(editFour + " ua")
 	x := p.first.prev
-	rc, err := f.h.primitive(&p.binding.table, x.node, x.node.hash, false, false)
+	rc, err := f.register(&p.binding.table, x, x.node.hash, false)
 	nativeRequire(t, rc, err, nativeOK)
 	w := f.h.work
 	w.hashLimit = w.hashUsed + 4000
@@ -392,7 +420,7 @@ func TestNativeEditRun(t *testing.T) {
 	key := a.first.node.schema
 	rc, err := f.h.primitive(&a.binding.table, first.prev.node, types.FinishHash32(schemaHash(first.node.schema)), true, true)
 	nativeRequire(t, rc, err, nativeOK)
-	rc, err = f.h.primitive(&a.binding.table, b.first.node, types.FinishHash32(schemaHash(first.node.schema)), true, false)
+	rc, err = f.register(&a.binding.table, b.first, types.FinishHash32(schemaHash(first.node.schema)), true)
 	nativeRequire(t, rc, err, nativeOK)
 	var runs *editRun
 	r, err := f.order(first, key, &runs)
@@ -411,7 +439,7 @@ func TestNativeEditRun(t *testing.T) {
 }
 
 func TestNativeEditRollback(t *testing.T) {
-	for _, name := range []string{"reverse", "collision", "create", "anchor", "remote", "generate", "pending", "compose", "any", "delete", "metadata"} {
+	for _, name := range []string{"reverse", "collision", "create", "anchor", "remote", "generate", "pending", "compose", "any", "delete", "metadata", "sorted"} {
 		t.Run(name, func(t *testing.T) {
 			in := editInputs()[slices.IndexFunc(editInputs(), func(c editInput) bool { return c.name == name })]
 			f := edits(t)
@@ -432,6 +460,12 @@ func TestNativeEditRollback(t *testing.T) {
 				return m
 			}
 			before := capture()
+			roots, childRC, parentRC := f.roots, f.childRC, f.parentRC
+			tables := make(map[*nativeTable]moveStorage)
+			for x := range before {
+				tables[&x.binding.table] = captureStorage(&x.binding.table)
+			}
+
 			w := f.h.work
 			base := w.hashUsed
 			var debits []uint64
@@ -490,7 +524,12 @@ func TestNativeEditRollback(t *testing.T) {
 			for i, limit := range debits {
 				w.hashUsed, w.hashLimit, w.hashErr = base, limit-1, nil
 				err := trial()
-				if !errors.Is(err, yang.ErrBudget) || !maps.Equal(bindings, f.bindings) || !reflect.DeepEqual(notes, f.notes) || !reflect.DeepEqual(before, capture()) || f.undo != nil || f.rb.undoParse != nil {
+				for table, stored := range tables {
+					if !stored.matches(table) {
+						t.Fatalf("table changed at debit %d", i)
+					}
+				}
+				if f.roots != roots || f.childRC != childRC || f.parentRC != parentRC || !errors.Is(err, yang.ErrBudget) || !maps.Equal(bindings, f.bindings) || !reflect.DeepEqual(notes, f.notes) || !reflect.DeepEqual(before, capture()) || f.undo != nil || f.rb.undoParse != nil {
 					t.Fatalf("debit %d/%d: %v", i, len(debits), err)
 				}
 			}
@@ -502,37 +541,84 @@ func TestNativeEditRollback(t *testing.T) {
 	}
 }
 
+type editWeak struct {
+	child       weak.Pointer[nativeChild]
+	node        weak.Pointer[Node]
+	binding     weak.Pointer[copyBinding]
+	records     weak.Pointer[nativePageDir[nativeOccurrence]]
+	buckets     weak.Pointer[nativePageDir[nativeBucket]]
+	descriptors weak.Pointer[nativePageDir[*nativeChild]]
+}
+
+func watchEdit(t *testing.T, root *nativeChild) editWeak {
+	t.Helper()
+	table := root.binding.table
+	if !table.present || root.first == nil {
+		t.Fatal("missing lifetime control")
+	}
+	w := editWeak{weak.Make(root.first), weak.Make(root.first.node), weak.Make(root.binding), weak.Make(table.records.root), weak.Make(table.buckets.root), weak.Make(table.descriptors.root)}
+	runtime.GC()
+	if w.child.Value() == nil || w.node.Value() == nil || w.binding.Value() == nil || w.records.Value() == nil || w.buckets.Value() == nil || w.descriptors.Value() == nil {
+		t.Fatal("lost retained allocation")
+	}
+	runtime.KeepAlive(root)
+	return w
+}
+func (w editWeak) released() bool {
+	return w.child.Value() == nil && w.node.Value() == nil && w.binding.Value() == nil && w.records.Value() == nil && w.buckets.Value() == nil && w.descriptors.Value() == nil
+}
+
 func TestNativeEditLifetime(t *testing.T) {
 	f := edits(t)
-	p := f.data("a")
-	src := f.data("a4")
-	old := weak.Make(p.first.first)
+	p := f.data("a4")
+	src := f.data("a")
+	old := watchEdit(t, p.first.first)
 	f.must(f.mutate(func() error { return f.merge(p, src) }))
 	if f.bindings[p.first.first.node] != p.first.first {
 		t.Fatal("unbound payload")
 	}
-	// Keep the result and all its registrations live after the replay ends.
-	out, source := func() (*nativeChild, weak.Pointer[nativeChild]) {
-		q := edits(t)
-		d, err := q.generate(q.data(""), q.data(editBinary))
+	q := edits(t)
+	out, source := func() (*nativeChild, editWeak) {
+		a, b := q.data(""), q.data(editBinary)
+		d, err := q.generate(a, b)
 		q.must(err)
+		w := watchEdit(t, d)
 		r, err := q.reverse(d)
 		q.must(err)
 		if r.first == d.first.prev || r.binding.table.size != 16 {
 			t.Fatal("shared reverse result")
 		}
-		return r, weak.Make(d.first)
+		q.must(q.apply(func() error {
+			for _, x := range []*nativeChild{d, a, b} {
+				if err := q.release(x); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		return r, w
 	}()
-	for range 5 {
+	for range 8 {
 		runtime.GC()
-		if source.Value() == nil && old.Value() == nil {
+		if source.released() && old.released() {
 			break
 		}
 	}
-	if source.Value() != nil || old.Value() != nil || f.undo != nil || f.rb.undoParse != nil {
+	if !source.released() || !old.released() || f.undo != nil || f.rb.undoParse != nil {
 		t.Fatal("retained input or discarded payload")
 	}
-	runtime.KeepAlive(out)
+	hit, err := q.selectSchema(&out.binding.table, out, out.first.node.schema, q.bindings)
+	q.must(err)
+	if hit != out.first || q.notes[hit].op != diffDelete {
+		t.Fatal("lost usable result")
+	}
+	again, err := q.reverse(out)
+	q.must(err)
+	if again.first.node.Value() != "QQ==" || q.notes[again.first].op != diffCreate {
+		t.Fatal("unusable reversal")
+	}
+	runtime.KeepAlive(q)
+	runtime.KeepAlive(p)
 	runtime.KeepAlive(f)
 }
 
@@ -600,7 +686,7 @@ func TestNativeEditRemote(t *testing.T) {
 	local, remote, target := f.data(editFour), f.data("ua ub ua"), f.data("ua")
 	hash, err := f.h.schemaHash(remote.first.node.schema)
 	f.must(err)
-	rc, err := f.h.primitive(&local.binding.table, remote.first.node, hash, true, false)
+	rc, err := f.register(&local.binding.table, remote.first, hash, true)
 	nativeRequire(t, rc, err, nativeOK)
 	f.must(f.apply(func() error {
 		var cache editCache
@@ -617,9 +703,26 @@ func TestNativeEditRemote(t *testing.T) {
 	}))
 	// A self anchor must be refused before unlink, even through a remote record.
 	for _, pos := range []int{0, 1} {
-		err = f.mutate(func() error { return f.insertDiff(local, remote.first, editAnchor{pos: pos}) })
+		original := remote.first
+		links := map[*nativeChild]nativeChild{}
+		for _, x := range f.bindings {
+			links[x] = *x
+		}
+		left, right := captureStorage(&local.binding.table), captureStorage(&remote.binding.table)
+		f.h.recordChange = func(*nativeTable) { t.Fatal("self move wrote registration") }
+		f.observeTouch = func() { t.Fatal("self move reached a write") }
+
+		err = f.mutate(func() error {
+			return f.insertDiff(local, original, editAnchor{kind: "position", canonical: []string{"", "1"}[pos]})
+		})
+		for x, old := range links {
+			if *x != old {
+				t.Fatal("self move changed links")
+			}
+		}
+
 		var op *opError
-		if !errors.As(err, &op) || op.Err != "LY_EINVAL" || !strings.Contains(err.Error(), "sibling != node") || remote.first.parent != remote {
+		if !errors.As(err, &op) || op.Err != "LY_EINVAL" || !strings.Contains(err.Error(), "sibling != node") || remote.first != original || original.parent != remote || !left.matches(&local.binding.table) || !right.matches(&remote.binding.table) {
 			t.Fatal(err)
 		}
 	}

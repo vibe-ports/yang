@@ -4,10 +4,61 @@
 package data
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/vibe-ports/yang/internal/schema"
+	"github.com/vibe-ports/yang/internal/types"
 )
+
+// Build the native path from the private links, including predicates.
+// The edit profile has one top-level module and one string key.
+func (e *editUnit) pathError(x *nativeChild, format string) error {
+	var parts [16]string
+	depth := 0
+	for ; x != nil; x = x.parent {
+		if depth == len(parts) {
+			return e.h.refuse("edit path")
+		}
+		if err := e.check(x); err != nil {
+			return err
+		}
+		if err := e.h.alloc(2048, 1); err != nil {
+			return err
+		}
+		s := x.node.schema
+		part := "/" + s.Name
+		if x.parent == nil {
+			part = "/" + s.Module.Name + ":" + s.Name
+		}
+		switch {
+		case isDupInstList(s):
+			pos := 1
+			for y := x; y.prev != nil && y.prev.next != nil && y.prev.node.schema == s; y = y.prev {
+				if err := e.check(y); err != nil {
+					return err
+				}
+				pos++
+			}
+			part += "[" + strconv.Itoa(pos) + "]"
+		case s.Kind == schema.List:
+			if err := e.check(x.first); err != nil {
+				return err
+			}
+			part += "[k=" + quoted(x.first.node.Value()) + "]"
+		case s.Kind == schema.LeafList:
+			part += "[.=" + quoted(x.node.Value()) + "]"
+		}
+		depth++
+		parts[len(parts)-depth] = part
+	}
+	return &opError{"LY_EINVAL", fmt.Sprintf(format, strings.Join(parts[:], ""))}
+}
+func (e *editUnit) missingMeta(x *nativeChild, name string) error {
+	return e.pathError(x, `Failed to find metadata "`+name+`" for node "%s".`)
+}
 
 // Resolve both the predecessor and the destination from the selected node.
 // After unlink its successor may have changed, including an adjacent move.
@@ -50,11 +101,24 @@ func (e *editUnit) insertDiff(p, x *nativeChild, a editAnchor) error {
 	if err := e.check(p); err != nil {
 		return err
 	}
+	if err := e.check(x); err != nil {
+		return err
+	}
+	if len(a.canonical) > 512 {
+		return e.h.refuse("edit anchor")
+	}
+	if err := e.h.pay(1 + uint64(len(a.canonical))); err != nil {
+		return err
+	}
 	if p.binding.ctx != x.binding.ctx {
 		return errInProgress
 	}
 	s := x.node.schema
-	after := a.pos != 0 || a.value.Type() != nil
+	name, _ := anchorNames(s)
+	if a.kind != name {
+		return e.missingMeta(x, "yang:"+name)
+	}
+	after := a.canonical != ""
 	if p.first == nil {
 		if after {
 			return anchorErr(x.node)
@@ -69,10 +133,25 @@ func (e *editUnit) insertDiff(p, x *nativeChild, a editAnchor) error {
 			return err
 		}
 		if !after && anchor == nil {
-			return e.place(p, x)
+			if x.parent == nil {
+				return e.place(p, x)
+			}
+			if x == p.first {
+				return argErr("sibling != node", "lyd_insert_sibling")
+			}
+			if !e.bound(x.parent) || !e.member(x.parent, x) {
+				return errInProgress
+			}
+			return e.frame(func() error {
+				if err := e.unlink(&x.parent.binding.table, x); err != nil {
+					return err
+				}
+				return e.place(p, x)
+			})
 		}
 		if after {
-			if a.pos < 1 {
+			pos, parseErr := strconv.Atoi(a.canonical)
+			if parseErr != nil || pos < 1 {
 				return anchorErr(x.node)
 			}
 			for i := 1; anchor != nil; i++ {
@@ -82,24 +161,39 @@ func (e *editUnit) insertDiff(p, x *nativeChild, a editAnchor) error {
 				if anchor.node.schema != s {
 					return anchorErr(x.node)
 				}
-				if i == a.pos {
+				if i == pos {
 					break
 				}
 				anchor = anchor.next
 			}
 		}
 	} else {
-		// Use a private typed target. The fixtures supply the canonical
-		// value and stored hash at the same boundary as G2's value probes.
-		if err = e.h.alloc(2*uint64(unsafe.Sizeof(Node{})+unsafe.Sizeof(nativeChild{})), 4); err != nil {
+		// Parse the serialized annotation. A predicate with an empty key
+		// still selects an instance. An empty annotation selects the head.
+		if err = e.h.alloc(1024+2*uint64(unsafe.Sizeof(Node{})+unsafe.Sizeof(nativeChild{})), 6); err != nil {
 			return err
 		}
-		target := &nativeChild{owner: e.h, binding: x.binding, node: &Node{schema: s, hash: a.hash, value: a.value}}
+		target := &nativeChild{owner: e.h, binding: x.binding, node: &Node{schema: s}}
+		term, value := target, a.canonical
 		if s.Kind == schema.List {
-			if len(s.Keys) != 1 {
+			if len(s.Keys) != 1 || len(value) < 6 || !strings.HasPrefix(value, "[k=") || value[len(value)-1] != ']' || (value[3] != 39 && value[3] != '"') || value[len(value)-2] != value[3] {
 				return errInProgress
 			}
-			target.first = &nativeChild{owner: e.h, binding: x.first.binding, node: &Node{schema: s.Keys[0], hash: x.first.node.hash, value: a.value}}
+			if err = e.check(x.first); err != nil {
+				return err
+			}
+			value = value[4 : len(value)-2]
+			term = &nativeChild{owner: e.h, binding: x.first.binding, parent: target, node: &Node{schema: s.Keys[0], hash: x.first.node.hash}}
+			target.first = term
+		}
+		sn := term.node.schema
+		v, diag := types.StoreOnly(sn.Type, value, types.FormatJSON, types.HintData, nil, sn)
+		if diag != nil {
+			return anchorErr(x.node)
+		}
+		term.node.value = v
+		if err = e.rehash(target); err != nil {
+			return err
 		}
 		anchor, err = e.instance(p.first, target)
 		if err != nil {
@@ -134,6 +228,10 @@ func (e *editUnit) applyDiff(dst, src *nativeChild, callback editCallback) (*nat
 				return err
 			}
 		} else {
+			e.trace("match", root, src)
+			if root == nil {
+				return e.pathError(src, `Failed to find node "%s" instance in data.`)
+			}
 			if err := e.check(root); err != nil {
 				return err
 			}
@@ -158,12 +256,15 @@ func (e *editUnit) applyDiff(dst, src *nativeChild, callback editCallback) (*nat
 
 func (e *editUnit) applyTag(x, d *nativeChild) error {
 	n := e.notes[d]
-	if n.from != "" || n.to != "" {
+	if n.hasFrom || n.hasTo {
 		data := e.notes[x]
-		if data.tag != n.from {
-			return errInProgress
+		if err := e.h.pay(1 + uint64(max(len(data.tag), len(n.from)))); err != nil {
+			return err
 		}
-		data.tag = n.to
+		if n.hasFrom && (!data.hasTag || data.tag != n.from) {
+			return &opError{"LY_EINT", "Internal error."}
+		}
+		data.tag, data.hasTag = n.to, n.hasTo
 		if err := e.annotate(x, data); err != nil {
 			return err
 		}
@@ -215,6 +316,12 @@ func (e *editUnit) applyChildren(p, src *nativeChild, op diffOp, callback editCa
 		}
 		var x *nativeChild
 		if n.op == diffCreate {
+			if isUserOrdered(d.node.schema) {
+				name, _ := anchorNames(d.node.schema)
+				if n.prev.kind != name {
+					return e.missingMeta(d, "yang:"+name)
+				}
+			}
 			err = e.frame(func() error {
 				var ex error
 				x, ex = e.copy(d, dupNoMeta)
@@ -231,11 +338,12 @@ func (e *editUnit) applyChildren(p, src *nativeChild, op diffOp, callback editCa
 			}
 		} else {
 			x, err = e.match(p, d, &cache)
+			e.trace("match", x, d)
 			if err != nil {
 				return err
 			}
 			if x == nil {
-				return &opError{"LY_EINVAL", "missing diff instance"}
+				return e.pathError(d, `Failed to find node "%s" instance in data.`)
 			}
 			switch n.op {
 			case diffDelete:
@@ -255,7 +363,7 @@ func (e *editUnit) applyChildren(p, src *nativeChild, op diffOp, callback editCa
 				case isAny(d.node.schema):
 					return ErrUnsupported
 				case d.node.schema.Kind == schema.Leaf:
-					if err = e.replace(x, d); err != nil {
+					if err = e.changeEdit(x, d, true); err != nil {
 						return err
 					}
 					if err = e.touch(nil, nil, x.node); err != nil {

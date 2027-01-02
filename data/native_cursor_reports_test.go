@@ -111,7 +111,7 @@ func nativeObserverReports(out []byte) (map[string]map[string]bool, error) {
 			return nil, fmt.Errorf("expected observer report object")
 		}
 		if _, ok := row["edit_cases"]; ok {
-			if edits || len(row) != 4 || string(row["edit_cases"]) != "25" || string(row["refusals"]) != "100" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
+			if edits || len(row) != 4 || string(row["edit_cases"]) != "33" || string(row["refusals"]) != "660" || string(row["builds"]) != "2" || string(row["modes"]) != "2" {
 				return nil, fmt.Errorf("invalid edit coverage")
 			}
 			edits = true
@@ -244,7 +244,7 @@ func TestNativeCursorReports(t *testing.T) {
 	copies := []byte(`{"copy_cases":11,"removed":1443,"refusals":17,"modes":2,"builds":2}` + "\n")
 	parsing := []byte(`{"parsing_cases":18,"refusals":17,"guards":4,"modes":2,"builds":2}` + "\n")
 	moves := []byte(`{"move_cases":14,"removed":1922,"refusals":21,"modes":2,"builds":2}` + "\n")
-	edits := []byte(`{"edit_cases":25,"refusals":100,"builds":2,"modes":2}` + "\n")
+	edits := []byte(`{"edit_cases":33,"refusals":660,"builds":2,"modes":2}` + "\n")
 	good := bytes.Join([][]byte{parsing, edits, moves, summary, matrix.Bytes(), extra.Bytes(), copies, coverage}, nil)
 	for _, bad := range [][]byte{bytes.Replace(good, edits, nil, 1), bytes.Join([][]byte{good, edits}, nil), bytes.Replace(good, moves, nil, 1), bytes.Join([][]byte{good, moves}, nil), good[len(parsing):], bytes.Join([][]byte{good, parsing}, nil), bytes.Replace(good, copies, nil, 1), bytes.Join([][]byte{good, copies}, nil), good[:len(good)-len(coverage)], bytes.Join([][]byte{good, coverage}, nil)} {
 		if _, err := nativeObserverReports(bad); err == nil {
@@ -255,7 +255,8 @@ func TestNativeCursorReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, change := range [][2]string{
-		{`"edit_cases":25`, `"edit_cases":24`}, {`"refusals":100`, `"refusals":99`},
+		{`"edit_cases":33`, `"edit_cases":25`}, {`"refusals":660`, `"refusals":100`},
+		{`"edit_cases":33`, `"edit_cases":32`}, {`"refusals":660`, `"refusals":659`},
 		{`"move_cases":14`, `"move_cases":13`}, {`"removed":1922`, `"removed":1870`}, {`"refusals":21`, `"refusals":20`},
 		{`"copy_cases":11`, `"copy_cases":10`}, {`"removed":1443`, `"removed":1442`},
 		{`"parsing_cases":18`, `"parsing_cases":17`},

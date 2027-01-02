@@ -51,7 +51,16 @@ static const struct edit_case edit_cases[] = {
     {"compose", "compose", NULL, C_DATA(FOUR), 0},
     {"reverse", "reverse", C_DATA(""), C_DATA(ORDER), 0},
     {"collision", "reverse", C_DATA(""), C_DATA("\"ll\":[\"Qg==\",\"KpfzBg==\",\"QQ==\",\"Qw==\",\"RA==\",\"RQ==\",\"SA==\"]"), 0},
-    {"value", "reverse", C_DATA("\"p\":\"old\""), C_DATA("\"p\":\"new\""), 0}
+    {"value", "reverse", C_DATA("\"p\":\"old\""), C_DATA("\"p\":\"new\""), 0},
+    {"defaults", "reverse", C_DATA("\"p\":\"old\""), C_DATA("\"p\":\"new\""), 0},
+    {"empty", "apply", C_DATA("\"ll\":[\"\"]"), C_DATA("\"ll\":[\"\",\"QQ==\"]"), 0},
+    {"stationary", "generate", C_DATA("\"l\":[{\"k\":\"B\",\"@k\":{\"m:tag\":\"old\"}}]"),
+        C_DATA("\"l\":[{\"k\":\"B\",\"@k\":{\"m:tag\":\"new\"}}]"), 0},
+    {"tag", "generate", C_DATA(""), C_DATA("\"@\":{\"m:tag\":\"T\"}"), 0},
+    {"keycopy", "merge", C_DATA(""), C_DATA("\"l\":[{\"k\":\"K\",\"@k\":{\"m:tag\":\"T\"}}]"), 0},
+    {"keylesscopy", "merge", C_DATA(FOUR), C_DATA("\"n\":[{\"x\":\"a\"}]"), 0},
+    {"keylessdrop", "compose", NULL, C_DATA("\"n\":[{\"x\":\"a\"}]"), 0},
+    {"sorted", "merge", C_DATA("\"v\":[1,4]"), C_DATA("\"v\":[2,2,3]"), 0}
 };
 
 static void edit_discover(struct lyd_node *root)
@@ -74,6 +83,7 @@ static void edit_bind(unsigned h)
 static LY_ERR edit_parse(unsigned h, const char *json)
 {
     if (!json) return LY_SUCCESS;
+    pending_script = h;
     LY_ERR rc = lyd_parse_data_mem(ctx, json, LYD_JSON, LYD_PARSE_ONLY | LYD_PARSE_STRICT | LYD_PARSE_ORDERED, 0, &nodes[h]);
     if (rc || !nodes[h]) return rc ? rc : LY_EINT;
     edit_bind(h);
@@ -88,10 +98,19 @@ static LY_ERR edit_prepare(const struct edit_case *c)
     if (!rc) rc = edit_parse(2, c->second);
     if (rc || !strcmp(c->action,"collect") || !strcmp(c->action,"merge") ||
             !strcmp(c->action,"add") || !strcmp(c->action,"generate")) return rc;
-    rc = lyd_diff_siblings(nodes[1], nodes[2], LYD_DIFF_META, &nodes[3]);
+    pending_script = 3;
+    uint16_t options = LYD_DIFF_META;
+    if (!strcmp(c->name,"defaults")) {
+        struct lyd_node *p = lyd_child(nodes[1]);
+        if (!p) return LY_EINT;
+        p->flags |= LYD_DEFAULT;
+        options |= LYD_DIFF_DEFAULTS;
+    }
+    rc = lyd_diff_siblings(nodes[1], nodes[2], options, &nodes[3]);
     if (rc || !nodes[3]) return rc ? rc : LY_EINT;
     edit_bind(3);
     if (!strcmp(c->action,"compose")) {
+        pending_script = 4;
         rc = lyd_diff_siblings(nodes[2], NULL, LYD_DIFF_META, &nodes[4]);
         if (!rc && nodes[4]) edit_bind(4);
         else if (!rc) return LY_EINT;
@@ -157,20 +176,22 @@ static LY_ERR edit_action(const struct edit_case *c, struct lyd_node **result)
     LY_ERR rc;
     unsigned stop = c->stop;
     unsigned dst = 1;
+    pending_script = 1;
     if (!strcmp(c->action,"collect")) {
         rc = edit_collect();
     } else if (!strcmp(c->action,"merge")) {
         rc = lyd_merge_tree(&nodes[1], nodes[2], 0);
     } else if (!strcmp(c->action,"apply")) {
         if (nodes[4]) dst = 4;
+        pending_script = dst;
         rc = lyd_diff_apply_module(&nodes[dst], nodes[3], NULL, edit_callback, &stop);
         if (!c->first) edit_bind(dst);
     } else if (!strcmp(c->action,"compose")) {
-        dst = 3;
+        pending_script = dst = 3;
         rc = lyd_diff_merge_all(&nodes[3], nodes[4], 0);
         bind_handle(3);
     } else {
-        dst = 5;
+        pending_script = dst = 5;
         if (!strcmp(c->action,"generate")) {
             rc = lyd_diff_siblings(nodes[1], nodes[2], LYD_DIFF_META, &nodes[5]);
         } else if (!strcmp(c->action,"add")) {
@@ -191,6 +212,8 @@ static LY_ERR edit_action(const struct edit_case *c, struct lyd_node **result)
     }
     *result = nodes[dst];
     edit_discover(*result);
+    output_handle = dst;
+    output_generation = *result ? identity(*result) : 0;
     return rc;
 }
 
@@ -202,17 +225,7 @@ static LY_ERR edit_probe(struct lyd_node *root)
         if (rc && rc != LY_ENOTFOUND) return rc;
         snapshot("edit.lookup", winner, NULL, rc, first->prev);
     }
-    char *json = NULL;
-    LY_ERR rc = lyd_print_mem(&json, root, LYD_JSON, LYD_PRINT_SHRINK);
-    if (!rc && json) {
-        cJSON *j = cJSON_CreateObject();
-        cJSON_AddStringToObject(j,"event","public.result");
-        number(j,"rc",rc);
-        raw_bytes_or_null(j,"json",json);
-        emit(j);
-    } else if (!rc) rc = LY_EINT;
-    free(json);
-    return rc;
+    return print_result(root);
 }
 
 static int edit_replay(void)
@@ -234,9 +247,10 @@ static int edit_replay(void)
         }
         cJSON_Delete(request_arguments);
         request_arguments = cJSON_CreateArray();
-        cJSON_AddItemToArray(request_arguments,bytes_value(line));
+        if (!request_arguments) exit(91);
+        request_argument(line);
         ++op;
-        ordinal = 0;
+        ordinal = pending_script = output_handle = output_generation = 0;
         ly_err_clean(ctx,NULL);
         cJSON_Delete(log_messages);
         log_messages = NULL;

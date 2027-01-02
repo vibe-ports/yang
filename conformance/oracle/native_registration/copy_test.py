@@ -318,10 +318,10 @@ def printer_probes(revision=None):
     source = (ROOT/'driver.c').read_text() if not revision else run(
         ['git', 'show', revision+':conformance/oracle/native_registration/driver.c'],
         cwd=ROOT, check=True, text=True).stdout
-    call = 'rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);'
+    call = 'rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);' if revision else 'LY_ERR rc=lyd_print_mem(&json,root,LYD_JSON,LYD_PRINT_SHRINK);'
     assert source.count(call) == 1
     source = source.replace(call, '''
-        printing=op==10;
+        printing=op==10 || op==3;
         '''+call+'''
         if(printing && fprintf(stderr,"%u %u %u\\n",formats,growth,injected)<0)exit(102);
         printing=0;
@@ -352,17 +352,19 @@ void *__wrap_realloc(void *ptr, size_t size) {
             binary = probe(Path(temp), 'printer', source, plain, extra=['-Wl,--wrap=vasprintf,--wrap=realloc'])
             verify_driver(binary, not plain)
             for mode in ('--quiet', '--events'):
-                def attempt(fmt, grow):
-                    return run([binary, mode, '--read-schema'], input=script,
-                               env={'FORMAT': str(fmt), 'GROW': str(grow)})
-                ok = attempt(0, 0)
-                assert not ok.returncode
-                rows = replay_rows(ok.stdout, not plain)
-                completion(script, rows)
-                assert rows[-2]['json'] == encoded('{"m:b":"plain"}')
-                formats, growth, injected = map(int, ok.stderr.split())
-                assert formats and growth and not injected
-                for args in ((formats, 0), (0, growth)):
-                    bad = attempt(*args)
-                    assert bad.stderr.split()[-1] == b'1' and bad.returncode == 91, (plain, mode, args, bad.returncode, bad.stderr)
-                    assert bad.stdout == ok.stdout.rsplit(b'\n', 3)[0]+b'\n'
+                for profile, request in [('--read-schema', script)] + ([] if revision else [('--edits','value\nreverse\nprobe\n')]):
+                    def attempt(fmt, grow):
+                        return run([binary, mode, profile], input=request,
+                                   env={'FORMAT': str(fmt), 'GROW': str(grow)})
+                    ok = attempt(0, 0)
+                    assert not ok.returncode
+                    rows = replay_rows(ok.stdout, not plain)
+                    if profile == "--read-schema":
+                        completion(script, rows)
+                        assert rows[-2]['json'] == encoded('{"m:b":"plain"}')
+                    formats, growth, injected = map(int, ok.stderr.split())
+                    assert formats and growth and not injected
+                    for args in ((formats, 0), (0, growth)):
+                        bad = attempt(*args)
+                        assert bad.stderr.split()[-1] == b'1' and bad.returncode == 91, (plain, mode, args, bad.returncode, bad.stderr)
+                        assert bad.stdout == ok.stdout.rsplit(b'\n', 3)[0]+b'\n'

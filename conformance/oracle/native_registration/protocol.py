@@ -138,7 +138,7 @@ def node_fields(read_context, module, schema, nodetype, sorted_metadata, bound):
     return required_record(fields)
 
 
-def node(value, read_context, module):
+def node(value, read_context, module, edits=False):
     assert type(value) is dict, 'expected node object'
     if not value.get('alive') or 'current' in value:
         unavailable(value)
@@ -147,6 +147,12 @@ def node(value, read_context, module):
         return
     metadata = value.get('metadata')
     assert type(metadata) is list
+    if edits:
+        assert not module and 'schema' in value
+        value = value.copy()
+        annotations = value.pop('annotations', None)
+        array(required_record({'origin': native_bytes, 'canonical': native_bytes}))(annotations)
+        assert len(annotations) == len(metadata) - metadata.count(encoded('lyds_tree'))
     count = metadata.count(encoded('lyds_tree'))
     fields = node_fields(read_context, module, 'schema' in value, value.get('nodetype', 0), min(count, 2), value.get('prefix_bound') is True)
     fields(value)
@@ -265,7 +271,7 @@ def shape(row, snapshot, read_context, *, edits=False):
         # Native event snapshots use exactly the same contract as completed commands.
         module_evidence = read_context or any(type(x) is dict and 'module' in x for x in row.get('nodes', []))
         required = common | dict.fromkeys(('rc', 'node_generation', 'source_generation', 'output_handle', 'output_generation', 'node_count', 'table_count'), int)
-        required |= {'allocation_scope': str, 'nodes': array(lambda n: node(n, read_context or edits, module_evidence)),
+        required |= {'allocation_scope': str, 'nodes': array(lambda n: node(n, read_context or edits, module_evidence, edits)),
                      'bindings': array(lambda b: record(b, dict.fromkeys(('handle', 'generation', 'revision', 'operation'), int))),
                      'schemas': array(lambda s: schema(s, read_context)),
                      'tables': array(lambda t: record(t, {'identity': int, 'alive': bool}, {'storage': table})),

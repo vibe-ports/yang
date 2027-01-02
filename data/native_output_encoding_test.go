@@ -38,7 +38,7 @@ func TestNativeOutputByteEmitters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("byte emitter controls: %v\n%s", err, output)
 	}
-	for _, count := range []int{29, 24} {
+	for _, count := range []int{31, 24} {
 		if count == 24 {
 			// Use the independently pinned pre-prefix inventory on both libraries.
 			src, err := nativeCommandOutput(exec.Command("git", "show", "0ddcbfc1ffba5212cb3adf6a104fc2eb83816f95:conformance/oracle/native_registration/driver.c"))

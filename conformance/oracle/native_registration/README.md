@@ -132,7 +132,7 @@ consumer relaxes transport UTF-8 checks or parses/replaces native printer bytes.
 `cases/read/output-invalid-xml.calls` is the reviewer's live printer replay.
 `TestNativeOutputInvalidXML` requires successful printing and the exact `ff`
 byte in both builds. `TestNativeOutputByteEmitters` compiles output-statement
-probes for all 29 replay byte emitters against both native libraries; only the copied
+probes for all 31 replay byte emitters against both native libraries; only the copied
 argument is replaced with a 256-byte pattern containing control bytes, quotes,
 backslashes and malformed UTF-8 (`01 0a 0d 09 22 5c ff fe c0 80`). This covers fields whose native
 syntax forbids malformed UTF-8, without changing native storage or claiming
@@ -4107,14 +4107,15 @@ file in `cases/edits` selects a fixed pair of trees, an action and
 `probe`. The inputs use one context, direct children, primitive values,
 one string key and one optional annotation. The driver accepts no
 caller-supplied node numbers, changes, options, callbacks or schemas in
-this mode. Preparation costs 1 through 25 name comparisons in the order
+this mode. Preparation costs 1 through 33 name comparisons in the order
 in `edit_test.CASES`. Each subsequent line costs one dispatch check.
 The line reader rejects embedded NUL and overlength input. Empty input
 and each complete prefix can stop successfully.
 
-`edit_test.verify` compares both builds in both modes. It appends
-`dump` at each of the four boundaries of every script. All 100 refusals
-per build and mode must exit 4 with the exact accepted bytes. The
+`edit_test.verify` compares both builds in both modes. It checks five
+invalid continuations at each of four boundaries. All 660 refusals per
+build and mode must exit 4. Each accepted prefix and each refusal must
+reproduce the exact bytes through that operation in the full replay. The
 checker requires the full request, step order, counts, visit numbers,
 diagnostics, logs and final JSON. It binds surviving generations to
 their first completed physical positions. Only instrumented events
@@ -4123,7 +4124,8 @@ pairs, annotation lookups, membership, callbacks and later winners.
 Corruption controls substitute operands, options, statuses and visits.
 The unmodified build provides surviving state and observed frees.
 
-`TestNativeEditLive` constructs independent typed inputs. It compares
+`TestNativeEditLive` checks the bounded raw stream with the same closed
+wire schema before Go decodes it. It constructs independent typed inputs. It compares
 the active trees at setup, after the action and after the probe. It
 also compares callback images, values, flags, hashes, links, capacity,
 chains and free slots. The four collection scripts check both operand
@@ -4134,6 +4136,9 @@ the tail schema. Empty results print `{}` and have no lookup.
 | --- | --- |
 | `linear`, `indexed` | Equal list keys with different descendants enter the set. Linear filtering compares target then candidate. Indexed filtering compares candidate then target after the distinguished first. |
 | `state`, `keyless` | Full recursion filters the unequal middle instance. After a change or move the cache still returns its second saved member, then exhaustion. |
+| `sorted` | Merge 2,2,3 into 1,4. The second 2 selects the newly registered 2. `TestNativeEditPending` also checks the actual Go pending batch, flush, index and rollback. |
+| `keycopy`, `keylesscopy` | Preserve a key annotation. Find a copied state list by its instance hash. |
+| `empty` | Treat an empty binary predecessor as first position. |
 | `pending`, `nested` | A miss publishes and consumes the new first instance before the next sibling. Equal subsequent keys survive. Two existing matches receive different leaf changes. |
 | `any` | Compare through the payload container. Release the old payload and enroll the full replacement with its own table. |
 | `parent`, `child`, `create` | A source table of size 16 yields a parent with its annotation and no child table at callback time. Ordinary errors retain the exact parent or child prefix. Full creation adds seven children individually. |
@@ -4177,7 +4182,9 @@ successful poll.
 | `metadata` | A list move changes a key annotation. Select the key independently in both inputs and preserve both annotation values. |
 | `compose` | Compose a create with the corresponding delete. Check each inherited child operation against the deleting subtree before recursive elimination. The result is empty. |
 | `reverse`, `collision` | A recursive copy inherits capacity 16. Remove six predecessors before reinserting any. At the observed boundary only the last node remains and capacity is 8. Reinsert in reverse order after each evolving anchor. Preserve the collision diagnostics and source image. |
-| `value` | Exchange a leaf's old and new values and reverse its original-default information. |
+| `value`, `defaults` | Exchange a leaf's old and new values. Test a true original-default bit separately, including omission by the printer. |
+| `tag`, `stationary` | Preserve a root annotation change and a key-only annotation replacement without a move. |
+| `keylessdrop` | Cancel a create with its delete without composing the identity children. |
 
 `TestNativeEditRun` separates the lookup schema, cache key and remote
 physical run. A missing first instance follows D-0121.
@@ -4187,8 +4194,8 @@ inherit the previous operation. `TestNativeEditLifetime` keeps a
 reversed tree alive while checking collection of the source and a
 retired anydata payload.
 
-`TestNativeEditRollback` interrupts each of 8189 charged steps in
-11 cases. The two reversals cover 1859 and 1644 interruptions, including
+`TestNativeEditRollback` interrupts each of 10872 charged steps in
+12 cases. The two reversals cover 2481 and 2211 interruptions, including
 the last-only boundary. Each failure checks the original bindings,
 annotations, links, table roots, flags, values and cleared undo lists.
 A failed generation or reversal returns no result. These controls
@@ -4205,9 +4212,10 @@ No manifest entries or golden files changed.
 
 ### Counted work for G8 and G9
 
-`TestNativeEditWork` uses the unchanged G4 selector from
-`337c85924a441a196377d86f0815b3df0b1bc1c2` on the same index.
-`TestNativeEditActionWork` uses that revision's G6 recursive copy.
+`TestNativeEditWork` pairs the G4 selector with the consumption path
+on the same index. The selection counts below agree with
+`337c85924a441a196377d86f0815b3df0b1bc1c2`.
+`TestNativeEditActionWork` also measures the G6 recursive copy.
 Main has no private edit runner. These are component comparisons.
 The frozen public measurement below covers the public routes.
 Inputs and instrumentation setup are outside each measurement.
@@ -4227,6 +4235,9 @@ head. Equal input can therefore require quadratic first collection.
 Every directory and record visit is charged. Reuse advances one saved
 cursor without another scan.
 
+The following action counts precede the fixes at `d3945e71`. The G6
+copy code and the occurrence layout at that revision match main.
+
 | Input | Main copy | Merge | Apply children | Generate | Reverse |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Descending 8 | 510/97202/192 | 1550/82581/215 | 872/77368/175 | 1123/92860/212 | 1894/248732/515 |
@@ -4234,9 +4245,67 @@ cursor without another scan.
 | Equal 8 | 550/97242/192 | 1141/78207/173 | 947/77443/175 | 1138/92875/212 | 2319/249157/515 |
 | Equal 24 | 1708/309888/544 | 4857/284107/581 | 4287/282951/599 | 4683/319084/684 | 4551/827557/1499 |
 
+The same controls after the fixes give the following counts.
+
+| Input | G6 copy | Merge | Apply children | Generate | Reverse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Descending 8 | 689/124511/246 | 1851/106734/283 | 1165/95368/211 | 1426/114455/248 | 2564/326485/692 |
+| Descending 24 | 2213/398019/694 | 9089/394768/959 | 5332/358969/743 | 6149/407286/828 | 5827/1084528/2000 |
+| Equal 8 | 729/124551/246 | 1442/102360/241 | 1240/95443/211 | 1441/114470/248 | 2989/326910/692 |
+| Equal 24 | 2303/398109/694 | 6266/378908/821 | 5672/359309/743 | 6094/407231/828 | 6007/1084708/2000 |
+
+The edit fixture keeps a separate descriptor index by slot. Its page
+allocations, reads, writes and resize transfers use the table journal
+and work counter. The shared occurrence layout stays unchanged.
+The 64 and 256 child first-build controls still record 4305/21237
+and 17200/58864 visits/units. A single record page touch still costs
+3031 units over 13 checkpoints on amd64. Copying notes,
+saving flag changes, parsing anchors and walking the copied descendants
+use the same work counter as registration. The increased allocation counts
+include undo entries. No private measurement resets the counter inside an action.
+
+`TestNativeEditKeylessWork` compares the G6 recursive copy and merge with
+one identity child per list. Fourteen instances fit both forests inside
+the 64-binding profile. All keyless instances have the same instance hash,
+so unequal descendants can require a quadratic search. The model pays
+for each lookup, comparison, descendant and final hash mix.
+
+| Input | Main G6 copy | Current G6 copy | Current merge |
+| --- | ---: | ---: | ---: |
+| Descending 8 | 687/132707/264 | 879/160029/318 | 3424/139589/339 |
+| Descending 14 | 1219/233167/450 | 1563/281229/540 | 10308/275654/639 |
+| Equal 8 | 687/132707/264 | 879/160029/318 | 1663/133813/297 |
+| Equal 14 | 1219/233167/450 | 1563/281229/540 | 3746/261516/561 |
+
 ### Frozen public measurement
 
-`cost.py measure` exited 0 with 92 scenarios and 1100 cells. All
+The first `cost.py measure` of this pass exited 0. Only
+`J-bound/rollback-9` TotalAlloc exceeded the frozen ceiling, by 16 bytes.
+The initial descriptor storage also increased the shared G1 page size
+and failed the independent accounting tests. The edit-only index
+restores the original G1 counts. The second measurement used this
+layout and the updated Go coverage reader. It exited 0 with 92
+scenarios and 1100 cells. All visit and charge cells matched. Seven
+allocation cells differed from the frozen baseline. Three exceeded
+their ceilings. The cause of the variation on these public paths
+remains open. The measurement does not open G3.
+
+| Scenario | Total metric | Baseline | Ceiling | Final | Change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `R-bulk/shrink` | TotalAlloc | 1117368 | 1117368 | 1117320 | −48 |
+| `R-bulk/shrink` | Mallocs | 3424 | 3424 | 3423 | −1 |
+| `J-bound/rollback-7` | TotalAlloc | 81144 | 81144 | 81240 | +96 |
+| `J-bound/rollback-7` | Mallocs | 224 | 224 | 226 | +2 |
+| `J-bound/rollback-9` | TotalAlloc | 132400 | 132400 | 132416 | +16 |
+| `X-partial/partial` | TotalAlloc | 111624 | 111720 | 111704 | +80 |
+| `X-partial/partial` | Mallocs | 872 | 875 | 873 | +1 |
+
+The unchanged baseline digest appears below. The final input digest is
+`738a1c9aca724c35964d821ac1c1cc76aa8743f4320ac93a311eb1954d131f67`.
+The candidate digest is
+`636681d6aabd8a49ccb3897c103edd130a0cae0d8085611690930f9ed72ef00c`.
+
+Before the fixes, `cost.py measure` exited 0 with 92 scenarios and 1100 cells. All
 visits and charges matched. Four total allocation cells changed
 across three calls. The discard-tree pair exceeds its ceiling.
 The cause of the allocation variation remains open. The G3 gate
@@ -4288,7 +4357,7 @@ corruption test exposed a missing preparation check. It now verifies
 the matching pairs of both preparation passes.
 
 Use `sensitivity.py --edits` on each complete Go JSON stream.
-It requires the 652 earlier leaves, all 100 new live leaves, the
+It requires the 652 earlier leaves, all 132 edit leaves, the
 private tests and the four initial refusal checks. It rejects skipped
 tests. The ignored directory `.build/g89/status/` holds exit codes.
 
@@ -4301,7 +4370,7 @@ identical in all 20 runs. The 256-node journaled control recorded
 first full oracle run measured 16 additional bytes for that control.
 Its cause remains open. The ordinary ceilings are unchanged.
 
-### Verification of the merge and diff controls
+### Verification of the original merge and diff controls
 
 The heavy checks ran one at a time under the shared lock. Both the
 host and the linux/amd64 container used UTC. The make commands used
@@ -4327,3 +4396,77 @@ writes. Its repeat used 4 and the default cache. The first standalone
 oracle command used 4 and a temporary Python cache. The repeat used
 1 with `GOGC=200` after the allocation failure. The separate Go
 selections used 1 and a temporary cache. No test ceilings changed.
+
+## G8 and G9 input validation and evidence comparison
+
+The table groups 72 findings from the four reviews of `d3945e71`.
+A refers to admission, C to encoding, E to evidence and L to lifetime.
+Each number appears once. The Go test prefix is `TestNativeEdit`.
+A case name identifies the live request under `cases/edits`.
+`edit_api_test.verify_calls` also executes seven fixed calls with both
+libraries and both modes. Its temporary driver accepts no additional
+commands in the installed test driver.
+
+| Findings | Cause and sites checked | Change and regression evidence | Exclusions |
+| --- | --- | --- | --- |
+| A1 C18 E2 | Python compared two potentially short prefixes. Go omitted the middle boundaries. Checked the line reader, dispatch and both replay loops. | `boundaries`, `exact_prefix` and `Live` derive the byte limit from each completed command. The old verifier credited all 400 shortened responses across 25 scripts. Check wrong actions, repetition, unknown commands, NUL and overlength input. `TestNativeCursorReports` rejects the old coverage counts and off-by-one counts. | Native dispatch already refused invalid input. Valid first-line case names stay valid. |
+| A2 C1 C2 E4 E6 L14 L15 | Separate lists of members, cache hits, merges and matches lost their order relative to writes. | `decisions`, `hooks`, `editEvidence` and `editIDs` follow one generation through collection, relocation, arrivals and later lookups. The old checks accepted early use in `state`, exchanged equal survivors, early selection in `pending` and a wrong source in `nested`. | Actual low-level comparison operands are observed for collection. Other requests compare decision operands and resulting state. |
+| A8 | The user-ordered `pending` case never entered the sorted batch. Checked eligibility, duplicate lookup, publication and abort. | `sorted` selects the preceding arrival for the second 2. `Pending` exercises the existing Go pending slice, identity, flush, index and rollback. | A coverage gap. No failure in the production batch was established. |
+| A9 L1 | The cache stored the query pointer after a nonfirst selection. Checked lookup, insertion, advance and undo. | `consume` stores the collected first member and the original full hash. `Contracts/cache` previously consumed the second equal member. `SavedCursor` exercises a populated cache across rollback and a changed hash in the same bucket. | The nonfirst query is a private control. The native debug build expects a first member. The original cursor undo itself passed. |
+| A3 C3 C4 E5 L16 | A schema match could conceal wrong callback nodes, anchor identities, key completion or move order. | `History`, `decisions`, `editEvidence` and `checkCopyBindings` compare linked owners, predecessors, callback prefixes and source pairs. The old verifier accepted a late `create` callback, a diff node as the `child` destination, wrong `keys` hash operands and an insertion before unlink in `anchor`. | Callback effects are limited to the fixed return codes. No arbitrary callbacks. |
+| A4 L2 | A keyless list skipped the empty key stream's first finalization. Checked constructor and recursive copy, merge, apply, generation and reversal. | `rehash` charges the second mix. `Contracts/keyless` previously produced 532923512 in place of 1206178821. `keylesscopy` checks the native hash and index. | Schema-only hashing remains unchanged. |
+| A5 A6 | Implicit placement used the queried owner. Missing leader lookup could send a linked node to the detached insertion path. | `place`, `completeKey`, `insertDiff` and `shift` select the actual destination and preserve the saved key parent. `Contracts/remote` and `fallback` formerly stopped on the guard. Native calls verify the remote owner and attached fallback. | Retained occurrences refer to live, same-context nodes only. |
+| A7 L8 | Zero-valued anchors represented both absent annotations and explicit first positions. Checked construction, nested creation, insertion and reversal. | `editAnchor` stores kind and canonical text. `insertDiff` parses the serialized position, predicate or value. `reverseLevel` checks required originals. `Contracts/empty` formerly inserted after the empty value. `missing` published a failed reversal. The live `empty` request and nested-delete call cover both. | The predicate parser handles the one string key of this schema. |
+| A10 A11 | Apply shared merge's acceptance of an unchanged value. A key metadata error triggered guard rollback. | `changeEdit`, `pathError`, `applyChildren` and `applyTag` stop at the right action and preserve completed writes. `Contracts/apply` formerly succeeded on a repeated replacement. `badtag` lost the completed move. Native calls verify absent and repeated leaves, callback counts and the retained move. | Resource and guard errors still undo the operation. Merge retains its own unchanged-value semantics. |
+| A12 L6 L7 | Metadata-only differences disappeared. Recursive copies lost annotations or new flags. | `tagChange`, `attrs`, `generate`, `metadataDiff`, `copyNotes`, `applyTag` and `reverseLevel` preserve presence, including empty tags. `Contracts/annotations` and `copy` failed before. See `stationary`, `tag`, `metadata` and `keycopy`. | One optional annotation. The sorted-tree pointer never enters scalar encoding. |
+| A13 L3 | Composition treated keyless identity children as separately editable. | `preserve` and `mergeDelete` stop at the duplicate instance. `Contracts/composition` formerly retained descendants and failed. `keylessdrop` checks the empty result and null rebinding. | Only create followed by delete is in the composition profile. |
+| A15 | The bookkeeping guard omitted the schema and reported a later check first. | `attrs` identifies the affected schema and the first failed condition. `Contracts/preconditions` checks all five messages and the unchanged run. The old first failure lacked the schema. | D-0121 remains a Go refusal. Invalid native array accesses are excluded. |
+| A16 | The original test read the replacement first node after a possible unlink. | `Remote` keeps the original node, links and both tables. `observeTouch` and `recordChange` detect temporary writes. An injected detachment passed before and failed at the first write afterward. | This mutation tests the private refusal path. No new native entry point. |
+| L4 L5 | Payload comparison used physical order. Retiring a subtree made its indexed nodes undiscoverable through retained references. | `equalChildren`, `instance`, `bucket`, `selectSchema`, `insertBound` and resize preserve recursive selection and descriptor identity. `Contracts/order`, `opaque` and `retained` failed before. The native call compares opposite system orders both ways. | `RetainedIndex` checks a remote reference through growth and collection after removal. Only the private model re-queries a retained subtree. No native access after free. Raw table controls can still lack descriptors. |
+| L9 | A generated replacement retained no original anydata payload. | `generateLevel`, `mergeDelete`, `applyChildren` and `reverseLevel` preserve U-0112. `Contracts/unsupported` previously returned a diff. `any` and `payload` exercise supported copy routes. | No new public anydata replacement representation. |
+| C5 C6 E8 L12 | Independent subsequences concealed incorrect run, metadata, presence, copy and reinsertion history. | `decisions`, `hooks`, `History.primitive` and the Go decision log validate both passes, inherited capacity, detached siblings and the evolving insertion anchors. Early recursion in `compose` and early reinsertion in `reverse` passed before. | The comparison only expects private hooks in instrumented event mode. |
+| A14 C7 C8 C11 E9 E15 L17 L18 | Metadata names did not identify values. A later selection could use another forest or a fabricated image. | `node_json`, `edit_action`, `expected_notes`, `lookup`, `editAnnotations` and `editIDs.tree` compare canonical values, flags, paths, output handle, returned generation and the actual tail. Stripping `value` annotations or substituting the `keys` tail passed before. `defaults` changes the original-default bit. | No process pointer values cross runs. Empty results have no later lookup. |
+| C9 C10 E11 E12 E13 E14 L10 L11 | Early normalization discarded bootstrap state, provenance, reuse, cleared bindings, schema ancestry, table ownership and serials. | `edit_parse`, `edit_prepare`, `edit_action`, `seed`, `schema_set` and `History` check local identities before mapping. Old checks accepted a missing `compose` refresh, fictitious `same` binding, changed birth, reuse of a live root, removed tombstone and duplicate occurrence. | The comparison build observes survivors and frees. It cannot certify unobserved allocations or occurrence continuity. |
+| C12 E1 E7 L13 | Generic events, helper errors and intermediate storage could disappear under a successful enclosing command. | `History.primitive` and `Registrations` check pairs, ownership, slots, serials, free chains, resize replay, retirement and payload clear. Old checks accepted a watchdog event in `same`, altered `partial` statuses, missing collision logs and a wrong clear in `any`. | The G7 table model supplies bucket and resize expectations. Quiet mode has no private helper sequence. |
+| C13 E3 E10 | The Go decoder projected incomplete records before checking the wire contract. | `editProjection`, `replay_rows`, `shape` and `Wire` validate original bytes before typed indexing. A missing public row passed the old Go consumer in all four combinations. Test missing fields, extra fields, numeric types and invalid byte encoding. | Existing transport byte, line, record and deadline limits apply. |
+| C14 C19 E17 | The edit printer bypassed error logs. The byte inventory missed the header. | `request_argument`, `print_result`, `byte_fields_test`, `printer_probes` and the Go inventory cover both call sites. Final format and growth failures changed bytes and returned success in all four old configurations. Both now stop with exit 91 before public output. | Generic printing retains its existing nonzero-status result contract. |
+| C17 E16 | Diagnostic and logger normalization admitted impossible context, severity or line values. | `diagnostic_queue` validates both channels before comparison. Invalid context and logger fields in `partial` and missing `collision` messages passed before. | Bootstrap search directories vary with the working directory. Only the informational message forms allow variable paths. |
+| C15 C16 E18 L19 | Rollback snapshots shared table cells. Weak references covered wrappers alone. | `Rollback`, `SavedCursor`, `watchEdit` and `Lifetime` check immutable cells, exact roots, cursor undo, raw nodes, bindings, page roots and successful reuse. In-place record corruption and a retained raw node both passed the old tests. Both fail the revised tests. | Live result storage and deliberately retained references must remain usable until released. |
+
+The old Python checker accepted 128 of 164 altered histories in the
+original 25 cases. The remaining 36 were already rejected. These are
+individual checks of the altered input. They include controls beyond the
+review examples. Matching truncation used a separate simulated transport.
+The Go tests used temporary compiler overlays for the three injected
+state faults. No fixture output was written to the corpus.
+
+### Verification of the 23 groups
+
+Both environments used UTC. The driver build and all large checks ran
+under the shared lock with `DEV_PLATFORM=linux/amd64`. Each `./dev`
+invocation read from `/dev/null`. The two make commands used a staged
+copy with matching worktree status and both drivers. The native Go
+selection ran with both driver variables and again with only
+`YANG_NATIVE_REGISTRATION_DRIVER`. Each run used
+`go test -tags oracle ./data -run '^TestNative|^TestValuePrefix' -count=1 -json -parallel=20 -timeout=60m`.
+
+| Command or status name | First exit | Repeat exit | Result |
+| --- | ---: | ---: | --- |
+| `bash build.sh` | 0 | | Both binaries built from the pinned source. |
+| `make ci` | 2 | 0 | The original change enlarged G1 records. The separate edit index restored both accounting controls. |
+| `make test-oracle oracle-check` | 2 | 0 | The first staged copy had the same accounting issue. The coverage reader also required the earlier case count. |
+| `native-both` and `native-both-evidence` | 1 | 0 | The first binary still required 25 cases and 100 refusals. The final stream passed 4954 tests, including all 784 required leaves, with zero skips. |
+| `native-primary` and `native-primary-evidence` | 0 | | 4954 tests passed, including all 784 required leaves, with zero skips. |
+| `python3 -B check.py --driver .build/driver --comparison-driver .build/driver-unmodified` | 0 | | 33 edit cases and 660 refused continuations per combination. Four zero skip counts. |
+| `python3 -B g2_mutants.py` | 0 | | All 54 controls passed. |
+| `python3 -B cost.py measure` | 0 | 0 | The second measurement used the final descriptor layout and coverage reader. See the frozen public measurement. |
+
+The focused controls included `TestNativeEdit`, `TestNativeCursorReports`,
+`TestNativePageTouchAccounting`, `TestNativeFirstBuildFrontierAccounting`,
+`TestNativeMovePairs`, `TestNativeProducerWork` and `TestNativeCopyWork`.
+The original refusal draft treated some valid case names as invalid first
+commands. The final control uses a command outside the case set. An early
+native probe depended on discovering the temporary diff in the comparison
+build. The revised probe counts callbacks directly. The initial keyless
+work probe exceeded the binding limit at 24 lists. Fourteen lists exercise
+growth and keep both forests within the existing limit.

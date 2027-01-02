@@ -20,6 +20,7 @@ type producerUnit struct {
 	undo              *producerUndo
 	running           bool
 	childRC, parentRC nativeStatus
+	observeTouch      func()
 }
 
 type producerUndo struct {
@@ -40,6 +41,9 @@ func (u *producerUnit) touch(c *nativeChild, t *nativeTable, n *Node) error {
 	}
 	if err := u.h.alloc(uint64(unsafe.Sizeof(producerUndo{})), 1); err != nil {
 		return err
+	}
+	if u.observeTouch != nil {
+		u.observeTouch()
 	}
 	a := &producerUndo{previous: u.undo, link: c, table: t, node: n}
 	if c != nil {
@@ -328,6 +332,13 @@ func (u *producerUnit) rehash(c *nativeChild) error {
 	first := c
 	if sn.Kind == schema.List {
 		first = c.first
+		if sn.Keyless() {
+			// lyd_hash finishes the empty key stream before the final mix.
+			if err := u.h.pay(1); err != nil {
+				return err
+			}
+			hash = types.FinishHash32(hash)
+		}
 	}
 	for x := first; x != nil; x = x.next {
 		if err := u.h.pay(1); err != nil {
@@ -382,6 +393,10 @@ func (u *producerUnit) insert(t, outer *nativeTable, p, c, before *nativeChild) 
 	if err := u.link(t, p, c, before); err != nil {
 		return err
 	}
+	return u.completeKey(outer, p, c)
+}
+
+func (u *producerUnit) completeKey(outer *nativeTable, p, c *nativeChild) error {
 	sn := p.node.schema
 	if sn == nil || sn.Kind != schema.List || c.node.schema == nil || c.node.schema.Parent != sn {
 		return nil
@@ -664,6 +679,12 @@ func (u *producerUnit) selectSchema(t *nativeTable, p *nativeChild, sn *schema.N
 				return nil, err
 			}
 			x := b[r.node]
+			if x == nil && u.h.keepDescriptors {
+				x, err = t.descriptors.read(u.h, i)
+				if err != nil {
+					return nil, err
+				}
+			}
 			if !u.h.frontierOwned(x) || x.node != r.node {
 				return nil, errInProgress
 			}

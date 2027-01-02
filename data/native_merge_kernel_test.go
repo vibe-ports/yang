@@ -16,9 +16,10 @@ import (
 // share the G1 owner. The G7 frame couples the G4 forest and G5 undo marks.
 type editUnit struct {
 	*moveUnit
-	notes   map[*nativeChild]editNote
-	compare func(*nativeChild, *nativeChild, bool)
-	phase   func(string, *nativeChild, *nativeChild)
+	defaults bool
+	notes    map[*nativeChild]editNote
+	compare  func(*nativeChild, *nativeChild, bool)
+	phase    func(string, *nativeChild, *nativeChild)
 }
 
 func (e *editUnit) trace(phase string, x, y *nativeChild) {
@@ -113,6 +114,10 @@ func (e *editUnit) release(x *nativeChild) error {
 }
 
 func (e *editUnit) copy(src *nativeChild, opts dupOpts) (*nativeChild, error) {
+	return e.duplicateEdit(src, opts, false)
+}
+
+func (e *editUnit) duplicateEdit(src *nativeChild, opts dupOpts, mark bool) (*nativeChild, error) {
 	if err := e.check(src); err != nil {
 		return nil, err
 	}
@@ -123,10 +128,49 @@ func (e *editUnit) copy(src *nativeChild, opts dupOpts) (*nativeChild, error) {
 	if rc != nativeOK || x == nil {
 		return nil, errInProgress
 	}
+	if err = e.copyNotes(src, x, opts, mark); err != nil {
+		return nil, err
+	}
 	if err = e.enroll(x); err != nil {
 		return nil, err
 	}
 	return x, nil
+}
+
+// Any payloads are duplicated separately with recursive metadata, even
+// when the surrounding operation suppresses annotations.
+func (e *editUnit) copyNotes(src, x *nativeChild, opts dupOpts, mark bool) error {
+	if err := e.check(src); err != nil {
+		return err
+	}
+	if err := e.check(x); err != nil {
+		return err
+	}
+	if opts&dupNoMeta == 0 {
+		if n, ok := e.notes[src]; ok {
+			if err := e.annotate(x, n); err != nil {
+				return err
+			}
+		}
+	}
+	if mark && x.node.flags&FlagNew == 0 {
+		if err := e.touch(nil, nil, x.node); err != nil {
+			return err
+		}
+		x.node.flags |= FlagNew
+	}
+	if isAny(src.node.schema) {
+		opts = dupRecursive
+		mark = false
+	}
+	c := src.first
+	for d := x.first; d != nil; d = d.next {
+		if err := e.copyNotes(c, d, opts, mark); err != nil {
+			return err
+		}
+		c = c.next
+	}
+	return nil
 }
 
 func (e *editUnit) equal(a, b *nativeChild, full bool) (bool, error) {
@@ -148,7 +192,10 @@ func (e *editUnit) equal(a, b *nativeChild, full bool) (bool, error) {
 	}
 	if s == nil {
 		r, err := nativePrefixPay(e.h.pay).compare(&a.binding.prefix, &b.binding.prefix)
-		return r.rc == nativeOK, err
+		if err != nil || r.rc != nativeOK || !full {
+			return r.rc == nativeOK, err
+		}
+		return e.equalChildren(a, b, true)
 	}
 	if s.Kind == schema.Leaf || s.Kind == schema.LeafList {
 		bound := max(types.HashLYBWorkBound(a.node.value), types.HashLYBWorkBound(b.node.value))
@@ -163,6 +210,13 @@ func (e *editUnit) equal(a, b *nativeChild, full bool) (bool, error) {
 	if isAny(s) && (a.binding.text != nil || b.binding.text != nil) {
 		return false, errInProgress
 	}
+	return e.equalChildren(a, b, full || isAny(s))
+}
+
+// lyd_compare_siblings_ advances both physical cursors even when a
+// system-ordered instance is selected elsewhere in the second run.
+func (e *editUnit) equalChildren(a, b *nativeChild, full bool) (bool, error) {
+	s := a.node.schema
 	x, y := a.first, b.first
 	for i := 0; ; i++ {
 		if !full && !isAny(s) && (s.Kind != schema.List || i == len(s.Keys)) {
@@ -171,7 +225,24 @@ func (e *editUnit) equal(a, b *nativeChild, full bool) (bool, error) {
 		if x == nil || y == nil {
 			return x == y, nil
 		}
-		ok, err := e.equal(x, y, full || isAny(s))
+		if err := e.check(x); err != nil {
+			return false, err
+		}
+		if err := e.check(y); err != nil {
+			return false, err
+		}
+		if x.node.schema != y.node.schema {
+			return false, nil
+		}
+		other := y
+		if full && sortedSupported(x.node) && !isDupInstList(x.node.schema) {
+			var err error
+			other, err = e.instance(y, x)
+			if err != nil || other == nil {
+				return false, err
+			}
+		}
+		ok, err := e.equal(x, other, full)
 		if err != nil || !ok {
 			return false, err
 		}
@@ -195,6 +266,7 @@ func (e *editUnit) bucket(t *nativeTable, target *nativeChild, next bool) (*nati
 		if err != nil {
 			return nil, err
 		}
+		slot := i
 		i = r.next
 		if r.hash != hash {
 			continue
@@ -204,6 +276,15 @@ func (e *editUnit) bucket(t *nativeTable, target *nativeChild, next bool) (*nati
 			continue
 		}
 		x := e.bindings[r.node]
+		if x == nil {
+			x, err = t.descriptors.read(e.h, slot)
+			if err != nil {
+				return nil, err
+			}
+			if x == nil || x.node != r.node {
+				return nil, errInProgress
+			}
+		}
 		if err := e.check(x); err != nil {
 			return nil, err
 		}
@@ -417,8 +498,13 @@ func (e *editUnit) consume(cache *editCache, x *nativeChild) (*nativeChild, erro
 		if err = e.h.alloc(uint64(unsafe.Sizeof(editEntry{})), 1); err != nil {
 			return nil, err
 		}
+		if members == nil {
+			return nil, errInProgress
+		}
+		// Release compares the query against the saved set's first
+		// member, even if rewinding found an earlier equal sibling.
 		old := *slot
-		item = &editEntry{first: x, hash: hash, remaining: members, next: old}
+		item = &editEntry{first: members.x, hash: hash, remaining: members, next: old}
 		a, err := e.rb.touchParse()
 		if err != nil {
 			return nil, err
@@ -498,11 +584,41 @@ func (e *editUnit) match(p, target *nativeChild, cache *editCache) (*nativeChild
 
 func (e *editUnit) place(p, x *nativeChild) error {
 	t := &p.binding.table
+	if sortedSupported(x.node) && x.node.schema.Kind == schema.LeafList {
+		leader, err := e.selectSchema(t, p, x.node.schema, e.bindings)
+		if err != nil {
+			return err
+		}
+		if leader != nil {
+			r := moveRun{e.moveUnit, parseDestination(p, t), leader, moveTree(leader)}
+			if err = r.prepare(); err != nil {
+				return err
+			}
+			return r.place(x, false)
+		}
+	}
 	before, err := e.anchor(t, p, x, e.bindings)
 	if err != nil {
 		return err
 	}
-	return e.insert(t, nil, p, x, before)
+	dst := p
+	if before != nil {
+		if err := e.check(before); err != nil {
+			return err
+		}
+		dst = before.parent
+		if !e.bound(dst) || dst.binding.ctx != p.binding.ctx || dst.node.schema != p.node.schema || !e.member(dst, before) {
+			return errInProgress
+		}
+	}
+	if err = e.link(&dst.binding.table, dst, x, before); err != nil {
+		return err
+	}
+	var outer *nativeTable
+	if p.parent != nil {
+		outer = &p.parent.binding.table
+	}
+	return e.completeKey(outer, p, x)
 }
 
 func (e *editUnit) children(p *nativeChild) (*nativeChild, error) {
@@ -529,9 +645,16 @@ func (e *editUnit) children(p *nativeChild) (*nativeChild, error) {
 }
 
 func (e *editUnit) replace(x, src *nativeChild) error {
+	return e.changeEdit(x, src, false)
+}
+
+func (e *editUnit) changeEdit(x, src *nativeChild, applying bool) error {
 	rc, err := e.change(&x.parent.binding.table, x, src.node.value, nil)
 	if err != nil {
 		return err
+	}
+	if applying && rc != nativeOK && rc != nativeExists {
+		return e.pathError(x, `Unexpected value of node "%s" in data.`)
 	}
 	if rc != nativeOK && rc != nativeExists && rc != 11 {
 		return errInProgress
@@ -551,6 +674,9 @@ func (e *editUnit) merge(dst, src *nativeChild) error {
 	if dst == src || dst.binding.ctx != src.binding.ctx || dst.node.schema != src.node.schema {
 		return errInProgress
 	}
+	if dst.parent == nil && src.parent == nil {
+		e.trace("merge", dst, src)
+	}
 	var cache editCache
 	child, err := e.children(src)
 	if err != nil {
@@ -565,9 +691,13 @@ func (e *editUnit) merge(dst, src *nativeChild) error {
 		if err != nil {
 			return err
 		}
-		e.trace("merge", x, child)
+		if first == nil {
+			e.trace("miss", nil, child)
+		} else {
+			e.trace("merge", x, child)
+		}
 		if x == nil {
-			x, err = e.copy(child, dupRecursive|dupWithFlags)
+			x, err = e.duplicateEdit(child, dupRecursive|dupWithFlags, true)
 			if err != nil {
 				return err
 			}
@@ -610,7 +740,12 @@ func (e *editUnit) merge(dst, src *nativeChild) error {
 				if rc != nativeOK {
 					return errInProgress
 				}
+				source := child.first
 				for c := x.first; c != nil; c = c.next {
+					if err = e.copyNotes(source, c, dupRecursive, false); err != nil {
+						return err
+					}
+					source = source.next
 					if err = e.enroll(c); err != nil {
 						return err
 					}

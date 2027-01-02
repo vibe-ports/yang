@@ -4,6 +4,8 @@
 package data
 
 import (
+	"fmt"
+	"strconv"
 	"unsafe"
 
 	"github.com/vibe-ports/yang/internal/schema"
@@ -13,18 +15,17 @@ import (
 // The fixed profile has one annotation, one string key and typed primitive
 // anchors. Results retain values, never the source nodes supplying them.
 type editAnchor struct {
-	pos   int
-	value types.Value
-	hash  uint32
+	kind, canonical string
 }
 
 type editNote struct {
-	explicit      bool
-	op            diffOp
-	orig          types.Value
-	dflt          Flags
-	prev, old     editAnchor
-	tag, from, to string
+	explicit                           bool
+	op                                 diffOp
+	orig                               types.Value
+	dflt                               Flags
+	prev, old                          editAnchor
+	tag, from, to                      string
+	hasTag, hasFrom, hasTo, hasDefault bool
 }
 
 func (e *editUnit) annotate(x *nativeChild, n editNote) error {
@@ -111,18 +112,23 @@ func (e *editUnit) order(first *nativeChild, key *schema.Node, runs **editRun) (
 }
 
 func (r *editRun) anchor(i int) editAnchor {
+	kind, _ := anchorNames(r.key)
 	if i == 0 {
-		return editAnchor{}
+		return editAnchor{kind: kind}
 	}
 	x := r.inst[i-1]
 	if isDupInstList(x.node.schema) {
-		return editAnchor{pos: i}
+		return editAnchor{kind: kind, canonical: strconv.Itoa(i)}
 	}
 	v := x.node.value
 	if x.node.schema.Kind == schema.List {
 		v = x.first.node.value
 	}
-	return editAnchor{value: v, hash: x.node.hash}
+	text := v.Canonical()
+	if kind == "key" {
+		text = "[k=" + quoted(text) + "]"
+	}
+	return editAnchor{kind: kind, canonical: text}
 }
 
 func (e *editUnit) attrs(r *editRun, a, b *nativeChild) (editNote, error) {
@@ -130,8 +136,16 @@ func (e *editUnit) attrs(r *editRun, a, b *nativeChild) (editNote, error) {
 	if err := e.h.pay(1); err != nil {
 		return n, err
 	}
+	node := a
+	if node == nil {
+		node = b
+	}
+	if err := e.check(node); err != nil {
+		return n, err
+	}
+	sn := node.node.schema
 	bad := func(reason string) (editNote, error) {
-		return editNote{}, &opError{"LY_EINVAL", "D-0121 (lyd_diff()) " + reason}
+		return editNote{}, &opError{"LY_EINVAL", fmt.Sprintf("Invalid arguments - the user-ordered instance bookkeeping of %q fails libyang's array precondition (%s) (D-0121) (lyd_diff()).", sn.Name, reason)}
 	}
 	i, j := 0, r.pos
 	if a != nil {
@@ -153,6 +167,9 @@ func (e *editUnit) attrs(r *editRun, a, b *nativeChild) (editNote, error) {
 		n.op = diffDelete
 	case a == nil:
 		if j > r.count {
+			if !isDupInstList(sn) {
+				return bad("anchor index")
+			}
 			return bad("insertion past the sequence")
 		}
 		if r.count == len(r.inst) {
@@ -167,7 +184,11 @@ func (e *editUnit) attrs(r *editRun, a, b *nativeChild) (editNote, error) {
 		if err != nil {
 			return n, err
 		}
-		if same && e.notes[a].tag == e.notes[b].tag {
+		changed, err := e.tagChange(a, b)
+		if err != nil {
+			return n, err
+		}
+		if same && !changed && (!e.defaults || (a.node.flags^b.node.flags)&FlagDefault == 0) {
 			r.pos++
 			return n, nil
 		}
@@ -178,13 +199,21 @@ func (e *editUnit) attrs(r *editRun, a, b *nativeChild) (editNote, error) {
 			}
 			n.op = diffReplace
 		}
-		n.dflt = a.node.flags & FlagDefault
+		if sn.Kind == schema.LeafList {
+			n.hasDefault = true
+			n.dflt = a.node.flags & FlagDefault
+		}
 	}
 	n.explicit = true
-	if a != nil {
+	if n.op != diffNone {
+		if err := e.h.alloc(1024, 2); err != nil {
+			return editNote{}, err
+		}
+	}
+	if a != nil && n.op != diffNone {
 		n.old = r.anchor(i)
 	}
-	if b != nil {
+	if b != nil && n.op != diffNone {
 		n.prev = r.anchor(j)
 	}
 	// At most one bounded page. Pay for every moved reference before writing.
@@ -217,6 +246,32 @@ func (e *editUnit) attrs(r *editRun, a, b *nativeChild) (editNote, error) {
 	return n, nil
 }
 
+func (e *editUnit) tagChange(a, b *nativeChild) (bool, error) {
+	for {
+		if err := e.check(a); err != nil {
+			return false, err
+		}
+		if err := e.check(b); err != nil {
+			return false, err
+		}
+		l, r := e.notes[a], e.notes[b]
+		if err := e.h.pay(1 + uint64(max(len(l.tag), len(r.tag)))); err != nil {
+			return false, err
+		}
+		if l.hasTag != r.hasTag || l.tag != r.tag {
+			return true, nil
+		}
+		if a.node.schema == nil || a.node.schema.Kind != schema.List || len(a.node.schema.Keys) == 0 {
+			return false, nil
+		}
+		// The private edit schema has one leading key.
+		if len(a.node.schema.Keys) != 1 {
+			return false, errInProgress
+		}
+		a, b = a.first, b.first
+	}
+}
+
 // Metadata matching uses instance lookup even for a terminal. In the
 // linear case this compares the value too, unlike schema-only lookup.
 func (e *editUnit) metadataDiff(a, b, d *nativeChild, keys bool) error {
@@ -224,8 +279,13 @@ func (e *editUnit) metadataDiff(a, b, d *nativeChild, keys bool) error {
 		return err
 	}
 	n := e.notes[d]
-	if left, right := e.notes[a].tag, e.notes[b].tag; left != right {
-		n.from, n.to = left, right
+	left, right := e.notes[a], e.notes[b]
+	if err := e.h.pay(1 + uint64(max(len(left.tag), len(right.tag)))); err != nil {
+		return err
+	}
+	if left.hasTag != right.hasTag || left.tag != right.tag {
+		n.from, n.to = left.tag, right.tag
+		n.hasFrom, n.hasTo = left.hasTag, right.hasTag
 		if err := e.annotate(d, n); err != nil {
 			return err
 		}
@@ -360,6 +420,9 @@ func (e *editUnit) addDiff(root **nativeChild, x *nativeChild, n editNote) (*nat
 			return nil, err
 		}
 	}
+	if top != d && n.op == diffNone {
+		n.explicit = false
+	}
 	if err = e.annotate(d, n); err != nil {
 		return nil, err
 	}
@@ -389,6 +452,9 @@ func (e *editUnit) nestedAnchors(d *nativeChild) error {
 			}
 			if r.count == len(r.inst) {
 				return e.h.refuse("nested order")
+			}
+			if err := e.h.alloc(512, 1); err != nil {
+				return err
 			}
 			if err := e.annotate(c, editNote{prev: r.anchor(r.count)}); err != nil {
 				return err
@@ -425,14 +491,15 @@ func (e *editUnit) generateLevel(root **nativeChild, a, b *nativeChild) error {
 			if err = e.check(x); err != nil {
 				return err
 			}
-			if x.node.schema == nil || x.node.flags&FlagDefault != 0 {
+			if x.node.schema == nil || !e.defaults && x.node.flags&FlagDefault != 0 {
 				continue
 			}
 			y, err := e.match(q, x, &cache)
+			e.trace("match", y, x)
 			if err != nil {
 				return err
 			}
-			if y != nil && y.node.flags&FlagDefault != 0 {
+			if !e.defaults && y != nil && y.node.flags&FlagDefault != 0 {
 				y = nil
 			}
 			left, right := x, y
@@ -462,10 +529,21 @@ func (e *editUnit) generateLevel(root **nativeChild, a, b *nativeChild) error {
 				if err != nil {
 					return err
 				}
+				if isAny(x.node.schema) {
+					return ErrUnsupported
+				}
+				changed, err := e.tagChange(left, right)
+				if err != nil {
+					return err
+				}
 				if !same {
-					n = editNote{explicit: true, op: diffReplace, orig: left.node.value, dflt: left.node.flags & FlagDefault}
-				} else if e.notes[left].tag != e.notes[right].tag {
+					n = editNote{explicit: true, op: diffReplace, orig: left.node.value}
+				} else if changed || e.defaults && (left.node.flags^right.node.flags)&FlagDefault != 0 {
 					n = editNote{explicit: true, op: diffNone}
+				}
+				if n.explicit && isTermEdit(left) {
+					n.hasDefault = true
+					n.dflt = left.node.flags & FlagDefault
 				}
 			}
 			if n.explicit {
@@ -516,12 +594,31 @@ func (e *editUnit) generate(a, b *nativeChild) (*nativeChild, error) {
 			if a.binding.ctx != b.binding.ctx || a.node.schema != b.node.schema {
 				return errInProgress
 			}
-			return e.generateLevel(root, a, b)
+			e.trace("match", b, a)
+			changed, err := e.tagChange(a, b)
+			if err != nil {
+				return err
+			}
+			if changed {
+				d, err := e.addDiff(root, b, editNote{explicit: true, op: diffNone})
+				if err != nil {
+					return err
+				}
+				if err = e.metadataDiff(a, b, d, true); err != nil {
+					return err
+				}
+			}
+			if err = e.generateLevel(root, a, b); err != nil {
+				return err
+			}
+			e.trace("match", a, b)
+			return nil
 		}
 		src, op := a, diffDelete
 		if a == nil {
 			src, op = b, diffCreate
 		}
+		e.trace("match", nil, src)
 		d, err := e.addDiff(root, src, editNote{explicit: true, op: op})
 		if err != nil {
 			return err
@@ -552,7 +649,7 @@ func (e *editUnit) preserve(d, src *nativeChild, old diffOp) error {
 		if err != nil {
 			return err
 		}
-		e.trace("presence", c, hit)
+		e.trace("presence", c, src)
 		if hit != nil {
 			n.explicit, n.op = true, old
 			if err = e.annotate(c, n); err != nil {
@@ -566,6 +663,10 @@ func (e *editUnit) preserve(d, src *nativeChild, old diffOp) error {
 // Compose a delete over an earlier create, including recursive elimination
 // of redundant changes. The incoming change remains an independent forest.
 func (e *editUnit) mergeDelete(d, src *nativeChild) (bool, error) {
+	e.trace("match", d, src)
+	if isAny(d.node.schema) && (e.notes[d].op == diffReplace || e.notes[src].op == diffReplace) {
+		return false, ErrUnsupported
+	}
 	same, err := e.equal(d, src, false)
 	if err != nil {
 		return false, err
@@ -577,6 +678,9 @@ func (e *editUnit) mergeDelete(d, src *nativeChild) (bool, error) {
 	n.op = diffNone
 	if err = e.annotate(d, n); err != nil {
 		return false, err
+	}
+	if isDupInstList(d.node.schema) {
+		return true, nil
 	}
 	if err = e.preserve(d, src, diffCreate); err != nil {
 		return false, err
@@ -622,13 +726,28 @@ func (e *editUnit) reverseLevel(src, d *nativeChild, inherited diffOp) error {
 		n.op = inherited
 	}
 	old := n.op
+	if isUserOrdered(d.node.schema) {
+		name, orig := anchorNames(d.node.schema)
+		if (old == diffDelete || old == diffReplace) && n.old.kind != name {
+			return e.missingMeta(d, orig)
+		}
+		if (old == diffCreate || old == diffReplace) && n.prev.kind != name {
+			return e.missingMeta(d, name)
+		}
+	}
 	switch old {
 	case diffCreate:
 		n.op, n.explicit = diffDelete, true
 	case diffDelete:
 		n.op, n.explicit = diffCreate, true
 	case diffReplace:
+		if isAny(d.node.schema) {
+			return ErrUnsupported
+		}
 		if d.node.schema.Kind == schema.Leaf {
+			if n.orig.Type() == nil {
+				return e.missingMeta(d, "orig-value")
+			}
 			if err := e.touch(nil, nil, d.node); err != nil {
 				return err
 			}
@@ -636,12 +755,16 @@ func (e *editUnit) reverseLevel(src, d *nativeChild, inherited diffOp) error {
 		}
 	}
 	if (old == diffReplace || old == diffNone) && isTermEdit(d) {
+		if !n.hasDefault {
+			return &opError{"LY_EINT", "Internal error."}
+		}
 		if err := e.touch(nil, nil, d.node); err != nil {
 			return err
 		}
 		n.dflt, d.node.flags = d.node.flags&FlagDefault, d.node.flags&^FlagDefault|n.dflt
 	}
 	n.from, n.to = n.to, n.from
+	n.hasFrom, n.hasTo = n.hasTo, n.hasFrom
 	n.prev, n.old = n.old, n.prev
 	if err := e.annotate(d, n); err != nil {
 		return err

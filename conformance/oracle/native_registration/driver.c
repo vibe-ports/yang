@@ -663,10 +663,22 @@ static cJSON *node_json(unsigned i, int command_boundary)
     }
     cJSON *slots=NULL;
     unsigned sorted=0, budget=4096;
+    cJSON *annotations=edit_mode ? cJSON_AddArrayToObject(j,"annotations") : NULL;
+    if(edit_mode && !annotations)exit(91);
     cJSON *metas=cJSON_AddArrayToObject(j,"metadata"); for(const struct lyd_meta *m=n->meta;m;m=m->next) {
         if(!budget--)exit(97);
         if(!cJSON_AddItemToArray(metas,raw_bytes_value(m->name)))exit(91);
         if(!strcmp(m->name,"lyds_tree"))++sorted;
+        else if(edit_mode) {
+            /* The RB annotation is a pointer. Only read fixed scalar
+             * annotations from the edit schema and the diff module. */
+            if(!m->annotation || !m->annotation->module)exit(90);
+            const char *canonical=lyd_get_meta_value(m);
+            cJSON *a=cJSON_CreateObject();
+            if(!canonical || !a || !cJSON_AddItemToArray(annotations,a))exit(91);
+            raw_bytes_or_null(a,"origin",m->annotation->module->name);
+            raw_bytes_or_null(a,"canonical",canonical);
+        }
     }
     budget=4096;
     if(sorted>1 && !(slots=cJSON_AddArrayToObject(j,"rb_slots")))exit(91);
@@ -2601,6 +2613,34 @@ static const char *const defined_move[] = {
     "attach 1 21", "schema 1 12", "print 1", NULL
 };
 
+static void request_argument(const char *arg)
+{
+    cJSON *item=bytes_value(arg);
+    if(!item || !cJSON_AddItemToArray(request_arguments,item))exit(91);
+}
+
+static LY_ERR print_result(const struct lyd_node *root)
+{
+    char *json=NULL;
+    LY_ERR rc=lyd_print_mem(&json,root,LYD_JSON,LYD_PRINT_SHRINK);
+    /* The JSON printer ignores some ly_print_ failures. These log
+     * with a NULL context and never reach the diagnostic queue. */
+    if(!rc) {
+        cJSON *entry;
+        if(!json)exit(91);
+        cJSON_ArrayForEach(entry,log_messages) {
+            const cJSON *level=cJSON_GetObjectItemCaseSensitive(entry,"level");
+            if(!level || level->valueint==LY_LLERR) {free(json);exit(91);}
+        }
+    }
+    if(rc && edit_mode){free(json);return rc;}
+    cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","public.result");
+    number(j,"operation",op);number(j,"rc",rc);
+    if(json)raw_bytes_or_null(j,"json",json);
+    emit(j);free(json);
+    return rc;
+}
+
 #include "edits.h"
 
 int main(int argc, char **argv)
@@ -2705,8 +2745,7 @@ int main(int argc, char **argv)
         cJSON_Delete(request_arguments);request_arguments=cJSON_CreateArray();
         for(unsigned i=0;i<=fields;++i) {
             const char *arg=i?request.args[i-1]:cmd;
-            cJSON *item=bytes_value(arg);
-            if(!item || !cJSON_AddItemToArray(request_arguments,item))exit(91);
+            request_argument(arg);
         }
         const struct lyd_node *directed_reuse=NULL;
         ++op; ordinal=0;pending_script=0;output_handle=output_generation=0; for(unsigned i=1;i<=read_context_count;++i)ly_err_clean((struct ly_ctx*)read_contexts[i],NULL);cJSON_Delete(log_messages);log_messages=NULL;
@@ -3103,22 +3142,7 @@ int main(int argc, char **argv)
         else if(!strcmp(cmd,"check-handle")) {if(!require_handle(a))return 4;}
         else if(!strcmp(cmd,"print")) {
             if(a>=4096||!require_handle(a))return 4;
-            char *json=NULL;
-            rc=lyd_print_mem(&json,nodes[a],LYD_JSON,LYD_PRINT_SHRINK);
-            /* The JSON printer ignores some ly_print_ failures. These log
-             * with a NULL context and never reach the diagnostic queue. */
-            if(!rc) {
-                cJSON *entry;
-                if(!json)return 91;
-                cJSON_ArrayForEach(entry,log_messages) {
-                    const cJSON *level=cJSON_GetObjectItemCaseSensitive(entry,"level");
-                    if(!level || level->valueint==LY_LLERR) {free(json);return 91;}
-                }
-            }
-            cJSON *j=cJSON_CreateObject();cJSON_AddStringToObject(j,"event","public.result");
-            number(j,"operation",op);number(j,"rc",rc);
-            if(json)raw_bytes_or_null(j,"json",json);
-            emit(j);free(json);
+            rc=print_result(nodes[a]);
         }
         else if(!strcmp(cmd,"dump")) { /* Snapshot below is the requested result. */ }
         else return 4;

@@ -122,17 +122,20 @@ def move_leaves():
 
 def edit_leaves():
     live = ('linear indexed state keyless pending nested any parent child create keys payload delete '
-            'anchor position remote partial ancestor generate metadata same compose reverse collision value').split()
+            'anchor position remote partial ancestor generate metadata same compose reverse collision value defaults empty stationary tag keycopy keylesscopy keylessdrop sorted').split()
     return {f'TestNativeEditLive/{case}/{role}/{mode}' for case in live
             for role in (0, 1) for mode in ('--quiet', '--events')}
 
 
 def private_edits():
-    names = 'Model Cache Cycle Run Rollback Lifetime Callback Presence Remote Work ActionWork'.split()
+    names = 'Model Cache Cycle Run Rollback Lifetime Callback Presence Remote Work ActionWork Wire SavedCursor Contracts Pending KeylessWork RetainedIndex'.split()
     required = {'TestNativeEdit'+name for name in names}
+    required |= {'TestNativeEditContracts/'+case for case in
+                 ('keyless composition cache remote fallback empty missing apply badtag annotations '
+                  'copy unsupported retained order opaque preconditions').split()}
     required |= {f'TestNativeEditRefusal/{role}/{mode}' for role in (0, 1) for mode in ('--quiet', '--events')}
     required |= {'TestNativeEditRollback/'+case for case in
-                 'reverse collision create anchor remote generate pending compose any delete metadata'.split()}
+                 'reverse collision create anchor remote generate pending compose any delete metadata sorted'.split()}
     return required
 
 

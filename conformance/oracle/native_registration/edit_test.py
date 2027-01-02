@@ -2,8 +2,11 @@
 """Finite G8 and G9 public-call controls. No trace files are inputs."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from drivers import verify_pair
+from edit_contract import History, seed, lookup, decisions
+from edit_mutations import mutations
 from producer_contract import storage
 from protocol import EDIT_EVENTS, EDIT_STEPS, encoded, messages, shape, text
 from transport import read_script, replay_rows, run
@@ -23,12 +26,16 @@ CASES = {
     'generate': ('generate', 114, 133), 'metadata': ('generate', 73, 48),
     'same': ('generate', 91, 31), 'compose': ('compose', 166, 59),
     'reverse': ('reverse', 235, 235), 'collision': ('reverse', 235, 225),
-    'value': ('reverse', 52, 15),
+    'value': ('reverse', 52, 15), 'defaults': ('reverse', 52, 15),
+    'empty': ('apply',60,17), 'stationary': ('generate',41,46),
+    'tag': ('generate',9,19), 'keycopy': ('merge',25,27),
+    'keylesscopy': ('merge',62,45), 'keylessdrop': ('compose',79,20),
+    'sorted': ('merge',39,44),
 }
 READY = 'driver.ready.actual-children-callback'
 STOP = {'parent': 1, 'child': 3, 'keys': 2}
 CALLS = dict(parent='c', child='cpq', create='cpqrsuuu', keys='cl', payload='ca',
-             delete='cp', anchor='cLL', position='cu', remote='cu', partial='c')
+             delete='cp', anchor='cLL', position='cu', remote='cu', partial='c', empty='cL')
 FOUR = dict(p='P', q='Q', r='R', s='S')
 NONE = {'@': {'yang:operation': 'none'}}
 TAG = {'@': {'m:tag': 'T'}}
@@ -43,7 +50,7 @@ def expected(case):
     def replace(value):
         return {'yang:operation': 'replace', 'yang:orig-default': False, 'yang:orig-value': value}
 
-    if case in ('same', 'compose'):
+    if case in ('same', 'compose', 'keylessdrop'):
         return '{}'
     if case in ('reverse', 'collision'):
         values = ORDER if case == 'reverse' else ['Qg==', 'KpfzBg==', 'QQ==', 'Qw==', 'RA==', 'RQ==', 'SA==']
@@ -66,6 +73,12 @@ def expected(case):
             'anchor': dict(ll=['Qw==', 'QQ==', 'Rw==', 'Qg=='] + ORDER[3:]),
             'position': dict(u=list('abc')), 'remote': FOUR,
             'partial': dict(p='P', q='Q', ll=['KpfzBg==', 'QQ==']),
+            'empty': dict(ll=['QQ==','']),
+            'stationary': NONE | {'l':[{'k':'B','@k':{'yang:meta-replace':'m:tag=new','yang:meta-orig':'m:tag=old'}}]},
+            'tag': {'@':{'yang:operation':'none','yang:meta-create':'m:tag=T'}},
+            'keycopy': {'l':[{'k':'K','@k':{'m:tag':'T'}}]},
+            'keylesscopy': FOUR | dict(n=[dict(x='a')]), 'keylessdrop': {},
+            'sorted': dict(v=[1,2,3,4]), 'defaults': NONE,
             'value': NONE | {'p': 'old', '@p': replace('new')},
             'ancestor': NONE | {'l': [{'k': 'K', 'x': '1', '@x': CREATE, 'y': '2', '@y': CREATE}]},
             'metadata': NONE | {'l': [{'@': {'yang:operation': 'replace', 'yang:key': [None],
@@ -132,7 +145,7 @@ def image(row, known):
             mapped['table'] = {k: v for k, v in table.items() if k not in ('identity', 'continuity', 'chains')}
             mapped['table']['chains'] = [{**rec, 'generation': known[rec['generation']], 'occurrence': None}
                                          for rec in table['chains']]
-        for k in ('schema','nodetype','key','context','context_generation','hash','flags','metadata','value','hints','id'):
+        for k in ('schema','nodetype','key','context','context_generation','hash','flags','metadata','annotations','value','hints','id'):
             if k in n:
                 mapped[k] = n[k]
         data[key] = mapped
@@ -214,11 +227,12 @@ def hooks(case, rows, setup):
                     prepare.append((next(iter(candidates), 0), g))
             prepare.append((a, b))
         else:
-            prepare = [(0, b)] * (2 if case == 'compose' else 1)
+            prepare = [(0, b)] * (2 if CASES[case][0] == 'compose' else 1)
     assert prepare == [(r['node_generation'], r['source_generation']) for r in rows
                        if r['operation'] == 1 and r['event'] == 'edit.match'], case
 
     expected_matches = {
+        'empty':'1/3','stationary':'2/1 20/10 10/20 1/2','tag':'2/1 1/2','keylessdrop':'3/4 30/40',
         'keys': '1/3', 'payload': '1/3', 'position': '1/3', 'remote': '4/3', 'partial': '4/3',
         'anchor': '1/3 12/30', 'delete': '1/3 10/30 12/31',
         'generate': '2/1 24/10 241/101 101/241 /20 /21 /22 /23 10/24 1/2',
@@ -267,11 +281,14 @@ def check(case, rows, role, events):
     lines = [[], [encoded(case)], [encoded(action)], [encoded('probe')]]
     counts = [0]*4
     step, stack, public, known, projections = 0, [], [], {}, []
+    history = History(case,action,role,private)
     for r in rows:
         event = r['event']
+        assert step < 4
         assert r['operation'] == step and r['request'] == lines[step]
         shape(r, False, False, edits=True)
         if event.endswith('address-reuse'):
+            history.reuse(r)
             continue
         counts[step] += 1
         if event == 'public.result':
@@ -281,6 +298,7 @@ def check(case, rows, role, events):
         if event == 'read.compare':
             assert private and step == 2 and action == 'collect'
             continue
+        history.snapshot(r,stack)
         assert r['allocation_scope'] == ('every-allocation' if role else 'survivors-and-observed-frees')
         assert r['node_count'] == len(r['nodes']) <= 64 and r['table_count'] == len(r['tables'])
         for i, n in enumerate(r['nodes'], 1):
@@ -299,7 +317,7 @@ def check(case, rows, role, events):
             assert stack.pop() == (event[:-6], r['node_generation'],r['source_generation'])
         if event in EDIT_STEPS or event == READY:
             assert not stack and event == [READY, 'edit.prepare', 'edit.action', 'edit.probe'][step]
-            assert not any(r[k] for k in ('node_generation','source_generation','output_handle','output_generation'))
+            assert not any(r[k] for k in ('node_generation','source_generation'))
             assert r['rc'] == (3 if step == 2 and (case in STOP or case == 'partial') else 0)
             if step:
                 assert r['visits'] == (list(CASES).index(case)+1 if step == 1 else 1)
@@ -332,21 +350,26 @@ def check(case, rows, role, events):
     assert step == 4 and len(public) == 1 and projections[1][0] == projections[2][0]
     assert counts[1:3] == ([prep_count,run_count] if private else
                           [1,1+len(CALLS.get(case,''))+5*(action=='collect')]), (case, counts)
+    assert not history.pending and not history.retiring and not history.storage.expected
+    assert [r['event'] for r in rows if r['operation']==3]==(
+        ([] if case in ('parent','same','compose','keylessdrop','tag') else ['edit.lookup'])+['public.result','edit.probe'])
+    decisions(case,action,rows,setup,completed,private)
     callbacks(case, rows, setup)
     if action == 'collect':
         check_collect(case, rows, setup, private)
     if private:
         hooks(case, rows, setup)
     lookups = [r for r in rows if r['event'] == 'edit.lookup']
-    assert len(lookups) == int(case not in ('parent','compose','same'))
+    assert len(lookups) == int(case not in ('parent','compose','same','tag','keylessdrop'))
     if lookups:
         row, = lookups
+        lookup(case,action,row)
         target = live(completed,row['source_generation'])
         winner = live(completed,row['node_generation'])
         assert not row['rc'] and winner['schema_identity'] == target['schema_identity']
         assert live(completed,target['parent'])['tail'] == target['generation']
         projections.append((known[target['generation']],known[winner['generation']]))
-    return projections
+    return projections+[seed(rows[0]),public]
 
 
 def sensitivity(case, rows):
@@ -370,8 +393,33 @@ def sensitivity(case, rows):
         raise AssertionError(('accepted altered edit evidence', case, row['event'], key))
 
 
+def boundaries(rows,out):
+    lines = out.splitlines(keepends=True)
+    assert len(lines)==len(rows)
+    ends, offset = [], 0
+    for line,row in zip(lines,rows,strict=True):
+        offset += len(line)
+        if row['event'] in EDIT_STEPS or row['event']==READY:
+            ends.append(offset)
+    assert len(ends)==4 and ends[-1]==len(out)
+    return ends
+
+
+def refusals(case,action,script):
+    for i,prefix in enumerate(('',case+'\n',case+'\n'+action+'\n',script)):
+        yield i,prefix,('dump\n', 'probe\n' if i!=2 else action+'\n',
+                        case+'\n' if i and (i!=1 or case!=action) else 'apply extra\n','probe\x00\n','x'*1024+'\n')
+
+
+def exact_prefix(want, before, after):
+    return ((before.returncode, after.returncode) == (0, 4)
+            and before.stdout == want == after.stdout)
+
+
 def verify(binary, plain):
+    from edit_api_test import verify_calls
     verify_pair(binary, plain)
+    verify_calls()
     root = Path(__file__).parent / 'cases' / 'edits'
     assert set(CASES) == {p.stem for p in root.glob('*.calls')}
     for case, (action, _, _) in CASES.items():
@@ -389,10 +437,40 @@ def verify(binary, plain):
                     sensitivity(case, rows)
                 assert peer is None or peer == current, (case,mode,role)
                 peer = current
-                # A second replay must reproduce every byte of the prefix.
-                for prefix in ('',case+'\n',case+'\n'+action+'\n',script):
-                    before = full if prefix == script else run(cmd,input=prefix)
-                    after = run(cmd,input=prefix+'dump\n')
-                    assert (before.returncode,after.returncode)==(0,4)
-                    assert full.stdout.startswith(before.stdout) and before.stdout==after.stdout, (case,mode,role)
-    print(json.dumps(dict(edit_cases=len(CASES),refusals=4*len(CASES),builds=2,modes=2)))
+                for name,bad in mutations(case,rows,role and mode=='--events'):
+                    try:
+                        check(case,bad,role,mode=='--events')
+                    except (AssertionError, KeyError, ValueError, IndexError, StopIteration):
+                        continue
+                    raise AssertionError(('accepted mutation',case,role,mode,name))
+                ends = boundaries(rows,full.stdout)
+                for i,prefix,invalid in refusals(case,action,script):
+                    want=full.stdout[:ends[i]]
+                    before=full if prefix==script else run(cmd,input=prefix)
+                    assert before.returncode==0 and before.stdout==want
+                    for line in invalid:
+                        after=run(cmd,input=prefix+line)
+                        assert exact_prefix(want,before,after), (case,mode,role,i)
+                    # Matching truncations used to pass the startswith check.
+                    short = full.stdout[:ends[i-1]] if i else b''
+                    assert not exact_prefix(want, SimpleNamespace(stdout=short,returncode=0),
+                                            SimpleNamespace(stdout=short,returncode=4))
+    print(json.dumps(dict(edit_cases=len(CASES),refusals=20*len(CASES),builds=2,modes=2)))
+
+
+if __name__=='__main__':
+    # The Go bridge passes the original bounded bytes before decoding any
+    # typed image. Return only the normalized cross-build projection.
+    import sys
+    from transport import MAX_STDOUT
+    case, role, mode = sys.argv[1:]
+    assert role in ('0','1') and mode in ('--events','--quiet')
+    raw=sys.stdin.buffer.read(MAX_STDOUT+1)
+    result=check(case,replay_rows(raw,role=='0'),role=='0',mode=='--events')
+    def stable(value):
+        if isinstance(value,dict):
+            return [(k,stable(v)) for k,v in sorted(value.items())]
+        if isinstance(value,(tuple,list)):
+            return [stable(x) for x in value]
+        return value
+    print(json.dumps(stable(result),ensure_ascii=True))

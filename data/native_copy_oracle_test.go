@@ -104,14 +104,20 @@ func checkCopyBindings(t *testing.T, row nativeDriverResult, p *nativeChild, n m
 	var nodes []*Node
 	first := n["first"]
 	previous := n["tail"]
+	var prior *nativeChild
 	if p.first == nil && previous != float64(0) {
 		t.Fatal("unexpected tail")
 	}
 	for c := p.first; c != nil; c = c.next {
-		if first == nil || first == float64(0) || position[first] != 0 || c.parent != p || c.prev == nil || c.next == nil && p.first.prev != c {
+		if first == nil || first == float64(0) || position[first] != 0 || c.parent != p || c.prev == nil || prior != nil && c.prev != prior || c.next == nil && p.first.prev != c {
 			t.Fatal("broken copied links")
 		}
-		child := all[int(first.(float64))-1].(map[string]any)
+		id, ok := first.(float64)
+		if !ok || id < 1 || id > float64(len(all)) || id != float64(int(id)) {
+			t.Fatal("invalid child generation")
+		}
+		child := all[int(id)-1].(map[string]any)
+		prior = c
 		if child["parent"] != n["generation"] || child["prev"] != previous || c.next == nil && first != n["tail"] {
 			t.Fatal("wrong native parent, previous or tail link")
 		}
